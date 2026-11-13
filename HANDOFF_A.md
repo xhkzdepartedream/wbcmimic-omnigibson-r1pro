@@ -1,7 +1,8 @@
 # A 组交接：环境、模型与动作映射（A1–A5）
 
 工程：`robotnet:/home/binjie/yyl/wbcmimic_og/`
-验收运行：`runs/A_final2_20261113_230147/`（A1–A5 在同一次进程里全部 PASS）
+验收运行：`runs/A_handoff_20261113_230412/`（A1–A5 在同一次进程里全部 PASS，墙钟 47.5 s，无异常退出）
+git：`f044a23`（工程首个提交；`runs/`、`logs/` 已 gitignore，证据留在磁盘不进门禁）
 本文件由副手（`w3:p3`）写，交付主代理（`w3:p1`）。
 
 ## 1 范围与地块划分
@@ -54,10 +55,13 @@ OMNIGIBSON_HEADLESS=True setsid nohup timeout 1500 \
   - 同一时刻机器人自带相机 `depth_linear` 有限像素占 76%–85%，唯一值上万 → 渲染链路本身正常，只是这两个相机没把几何栅格化进自己的 render product；
   - 复现证据：`runs/probe4b_225105/`（外部 vs 自带相机同帧对比）、`runs/probe5_225152/`（viewer_camera）、`runs/probe3_224933/`（重建 render product 无效）。
   - 这**不是**我的相机位姿算错：`probe_cam2` 里把机器人 `visible=False` 前后整帧差异满屏（环境贴图每次渲染随机旋转），`probe_cam3` 里重建 render product 后 `depth` 仍全 inf。
-- 因此**机器人可见的图片取自机器人自带相机**：把 `torso_joint1` 前倾 0.9 rad，头部 `zed` 相机与两侧 `realsense` 相机拍到机器人自身机体/夹指，并同时存 RGB、对比度拉伸版、深度着色版：
+- 再补一个受控对照：运行期用 `create_sensor(...)` 把**新相机挂到机器人 prim 下**（`/World/scene_0/controllable__r1pro__robot_0/inspect_cam`）仍然 `depth` 全 inf。三次独立对照（外部传感器 / `og.sim.viewer_camera` / 运行期新建）都是 0，而**加载阶段建好的** 3 个机器人相机都是有限深度。所以问题在创建时机（render product 早于场景 populate），不在相机位姿或挂载位置。
+- 因此**机器人可见的图片取自机器人自带相机**：把 `torso_joint1` 前倾 0.9 rad，此时头部 `zed` 相机 `depth_linear` **有限像素占 100%**（整屏都是机器人自身几何），左右 `realsense` 各 36%/35%（夹指与机身）；同时存 RGB、对比度拉伸版、深度着色版：
   - `evidence/A1_robot_cam_zed_link_{raw,contrast,depth}.png`
   - `evidence/A1_robot_cam_{left,right}_realsense_link_{raw,contrast,depth}.png`
+  - `evidence/A1_inspect_cam_*`（运行期新建相机的对照证据，可选）
   - `evidence/A1_external_sensor_raw.png`（外部相机只有天空，作为上条结论的原始证据）
+- 机器可读版本在 `A1_env.json:data.diagnostics`。
 - 后续若必须用外部视角出图（F 组的短视频），要么先修这个 render product 问题，要么在真实 BEHAVIOR 场景里用机器人自带相机 + 回放补采。**样本外推：我没有验证过带场景资产时外部相机是否同样为空。**
 
 ### A2 受控量与环境动作映射
@@ -161,7 +165,7 @@ from wbog.robot_model import R1ProModel, Q21_NAMES   # 21 列 FK/雅可比
 
 ## 5 三个已知缺口（不在 A 组验收内，但会影响 B/C/E）
 
-1. **外部相机渲染不到几何**（见 A1）。F 组的短视频需要另找出口，或先修 render product。
+1. **只有加载期建好的相机能渲染几何**（见 A1 与 `data.diagnostics`）。影响 F 组短视频：目前能出图的只有机器人自带的 3 个相机（`left_realsense_link`、`right_realsense_link`、`zed_link`）。若必须有第三人称视角，得在 `env_base._load_external_sensors` 之前建相机，或直接改 render product 的创建时机——这是环境层问题，我没有改共享源码。
 2. **`robot.action_space` 是 [-1,1]，且基座限幅 ±1.5 m/s**：B 组求解出的 `u` 是物理量，必须按第 3 节的公式转换，速度帽要单独夹。
 3. **`robot.get_joint_limits()` / `joint_names` 都不存在**：限位要用 `robot.joint_lower_limits / joint_upper_limits / joint_velocity_limits`（按 `robot.joints` 键序），控制器对象要从 `ControllerView.get_*` 拿，`robot._controllers` 只有 `(group_key, idx)` 元组。
 
