@@ -1,359 +1,140 @@
-"""WBCMimic whole-body QP, re-implemented for R1Pro / OmniGibson.
+"""WBCMimic velocity QP adapted to R1Pro, with actual-state feedback.
 
-Source of the method: ByteDance-Seed/manip-as-in-sim-suite, commit 757b2ea,
-`wbcmimic/source/isaaclab_mimic/isaaclab_mimic/utils/robots/wbc_controller_dual.py`
-(`DualArmWbcController.step_robot`, lines 90-304). Mapping of every term is recorded in
-`B1_qp_mapping.md` and in `acceptance.yaml`.
-
-Deliberate differences from the author file (all recorded, none of them removes a cost term):
-  * kinematic model: own URDF chain on R1Pro instead of `roboticstoolbox.Robot.URDF` on X7_2.urdf;
-  * `p_servo` / `tr2delta` re-implemented with the spatialmath first-order convention
-    (t = R0^T (p1-p0), r = 0.5 * vex(R0^T R1 - R1^T R0)); rtb's optional norm clip is not applied
-    (the author does not pass `limit`, and under this round's velocity caps the equality target is
-    saturated by the bounds either way);
-  * `joint_velocity_damper` re-implemented with the same piecewise formula;
-  * the position limits `qlim` are NOT used as velocity bounds (author bug); real velocity limits
-    intersected with this round's speed caps are used instead;
-  * retry counter increments (author bug: `tried_times` never increments) and the budget is 2
-    solver calls per step;
-  * a failed solve returns a failure status; the caller must not integrate or advance the waypoint.
+Method source (Apache-2.0, ByteDance 2025): manip-as-in-sim-suite@757b2ea,
+wbcmimic/.../utils/robots/wbc_controller_dual.py::step_robot.
+The RPY servo follows Robotics Toolbox p_servo(method="rpy").
+OSQP replaces ProxQP as a backend for the SAME convex QP. See B1_qp_mapping.md.
 """
-from __future__ import annotations
-
-import dataclasses
-from typing import Dict, List, Optional, Sequence
-
+from dataclasses import dataclass, asdict
 import numpy as np
+import scipy.sparse as sp
+from scipy.spatial.transform import Rotation
+import osqp
 
-from .robot_model import Q21_NAMES as Q21_NAMES_REF
-
-try:  # scipy is present in the BEHAVIOR conda env
-    import scipy.sparse as sp
-except Exception:  # pragma: no cover
-    sp = None
-
-
-STATUS_SOLVED = "SOLVED"
-STATUS_INFEASIBLE = "INFEASIBLE"
-STATUS_ERROR = "ERROR"
-
-
-@dataclasses.dataclass
+@dataclass
 class WbcConfig:
-    dt: float = 1.0 / 30.0
-    # cost (author values)
-    y_weight: float = 0.01
-    slack_weight_cap: float = 10.0
-    yaw_extra_weight: float = 200.0
-    gain_near: float = 7.0
-    gain_far: float = 3.0
-    gain_split_et: float = 0.1
+    dt: float = 1/30
+    y_weight: float = .01
+    slack_weight_cap: float = 10.
+    yaw_extra_weight: float = 200.
+    gain_near: float = 7.
+    gain_far: float = 3.
+    gain_split_et: float = .1
     angular_scale: float = 1.3
-    base_face_gain: float = 0.5
-    use_manipulability: bool = True
-    # limits
-    ps: float = 0.01
-    pi: float = 0.9
-    slack_bound: float = 1.0e6
+    base_face_gain: float = .5
+    ps: float = .01
+    pi: float = .9
+    slack_bound: float = 1e6
     max_solver_calls: int = 2
-    # this round's conservative speed caps (acceptance.yaml / task handoff)
-    cap_base_linear: float = 0.10
-    cap_base_yaw: float = 0.20
-    cap_joint_revolute: float = 0.30
-    cap_joint_prismatic: float = 0.05
-    # acceptance
-    pos_threshold_m: float = 0.010
-    rot_threshold_rad: float = np.deg2rad(3.0)
-    hold_time_s: float = 0.5
-    et_threshold: float = 0.02
+    cap_base_linear: float = .10
+    cap_base_yaw: float = .20
+    cap_joint_revolute: float = .30
+    cap_joint_prismatic: float = .05
 
 
-@dataclasses.dataclass
-class SolveResult:
-    status: str
-    qd: Optional[np.ndarray]
-    et: float
-    solver_calls: int
-    slack_norm: float = 0.0
-    eq_residual_max: float = 0.0
-    bound_violation_max: float = 0.0
-    message: str = ""
-    detail: Dict = dataclasses.field(default_factory=dict)
+def pose_error(T, target):
+    rel = np.linalg.solve(T, target)
+    return np.r_[rel[:3, 3], Rotation.from_matrix(rel[:3,:3]).as_euler('xyz')]
 
 
-# --------------------------------------------------------------------------- small math
-def _vex_skew(S):
-    return np.array([S[2, 1], S[0, 2], S[1, 0]])
+def actual_error(T, target):
+    return float(np.linalg.norm(target[:3,3]-T[:3,3])), float(
+        Rotation.from_matrix(T[:3,:3].T @ target[:3,:3]).magnitude())
 
 
-def tr2delta(Te, Tep):
-    """Differential motion from Te to Tep, expressed in the Te frame.
-
-    spatialmath convention: t = R0^T (p1 - p0), r = 0.5 * vex(R0^T R1 - R1^T R0)
-    """
-    R0 = Te[:3, :3]
-    R1 = Tep[:3, :3]
-    t = R0.T @ (Tep[:3, 3] - Te[:3, 3])
-    R = R0.T @ R1
-    r = 0.5 * _vex_skew(R - R.T)
-    return np.r_[t, r]
-
-
-def p_servo(Te, Tep, gain):
-    return gain * tr2delta(Te, Tep)
-
-
-def joint_velocity_damper(q, qmin, qmax, ps, pi):
-    """Same piecewise form as roboticstoolbox' joint_velocity_damper (velocity damper on limits)."""
-    n = len(q)
-    Ain = np.zeros((n, n))
-    bin_ = np.zeros(n)
-    for i in range(n):
-        if not np.isfinite(qmin[i]) or not np.isfinite(qmax[i]):
-            continue
-        if q[i] - qmin[i] <= pi:
-            Ain[i, i] = -1.0
-            bin_[i] = (q[i] - qmin[i] - ps) / (pi - ps)
-        elif qmax[i] - q[i] <= pi:
-            Ain[i, i] = 1.0
-            bin_[i] = (qmax[i] - q[i] - ps) / (pi - ps)
-    return Ain, bin_
-
-
-def manipulability_gradient(model, base_pose, q21, arm, cols, eps=1e-5):
-    """d sqrt(det(J J^T)) / dq for one arm subchain (columns @cols of the 21-vector).
-
-    Numerical central difference, matching the intent of roboticstoolbox' `jacobm`
-    (rtb is not installed on the target machine; the definition is recorded in B1).
-    """
-
-    def w_of(qv):
-        J = model.jacobian_eef(base_pose, qv)[arm][:, cols]
-        JJt = J @ J.T
-        det = np.linalg.det(JJt)
-        return float(np.sqrt(max(det, 1e-12)))
-
-    grad = np.zeros(len(cols))
-    for k, col in enumerate(cols):
-        qp_ = np.array(q21, dtype=np.float64, copy=True)
-        qm_ = np.array(q21, dtype=np.float64, copy=True)
-        qp_[col] += eps
-        qm_[col] -= eps
-        grad[k] = (w_of(qp_) - w_of(qm_)) / (2 * eps)
+def manipulability_gradient(model, base, q, arm):
+    # Author's subchain jacobm excludes the three virtual base axes. Torso is shared.
+    cols = model.trunk_cols + model.arm_cols[arm]
+    grad = np.zeros(21)
+    for j in cols:
+        vals=[]
+        for sign in (1., -1.):
+            qq=q.copy(); qq[j]+=sign*1e-5
+            J=model.jacobian_eef(base, qq)[arm][:,cols]
+            vals.append(float(np.prod(np.linalg.svd(J, compute_uv=False))))
+        grad[j]=(vals[0]-vals[1])/2e-5
     return grad
 
 
-def velocity_bounds(model, cfg, q21):
-    """Real velocity limits intersected with this round's conservative caps."""
-    lower, upper, vel = model.joint_limits()
-    cap = np.full(len(q21), cfg.cap_joint_revolute)
-    cap[0] = cfg.cap_base_linear
-    cap[1] = cfg.cap_base_linear
-    cap[2] = cfg.cap_base_yaw
-    for i, name in enumerate(Q21_NAMES_REF[3:], start=3):
-        if model.joints[name].type == "prismatic":
-            cap[i] = cfg.cap_joint_prismatic
-    lim = np.where(vel > 0, np.minimum(vel, cap), cap)
-    return -lim, lim, vel
+def build_problem(model, cfg, base, q, goals, frozen=()):
+    q=np.asarray(q,dtype=float)
+    if q.shape!=(21,) or not goals or set(goals)-{'left','right'}:
+        raise ValueError('Expected 21 actual state variables and left/right goals')
+    poses=model.fk(base,q); jac=model.jacobian_eef(base,q)
+    et=float(np.mean([np.abs(np.linalg.solve(poses[a],T)[:3,3]).sum()
+                      for a,T in goals.items()]))
+    k=min(max(et,1e-3)**-4,cfg.slack_weight_cap)
+    nv=21+6*len(goals)
+    diag=np.r_[np.full(21,cfg.y_weight),np.full(nv-21,k)]
+    diag[:3]*=k; diag[2]*=cfg.yaw_extra_weight
+    c=np.zeros(nv)
+    for a in goals: c[:21]-=manipulability_gradient(model,base,q,a)
+    c[2]=-cfg.base_face_gain*np.mean([np.arctan2(*np.linalg.solve(base,poses[a])[:2,3][::-1]) for a in goals])
+    E=np.zeros((nv-21,nv)); desired=[]
+    gain=cfg.gain_near if et<cfg.gain_split_et else cfg.gain_far
+    for i,(a,T) in enumerate(goals.items()):
+        E[6*i:6*i+6,:21]=jac[a]
+        E[6*i:6*i+6,21+6*i:21+6*i+6]=np.eye(6)
+        v=gain*pose_error(poses[a],T); v[3:]*=cfg.angular_scale
+        desired.extend(v)
+    desired=np.asarray(desired)
+    qmin,qmax,urdf_speed=model.joint_limits()
+    cap=np.r_[cfg.cap_base_linear,cfg.cap_base_linear,cfg.cap_base_yaw,
+              [min(cfg.cap_joint_prismatic if model.joints[n].type=='prismatic' else cfg.cap_joint_revolute,
+                   model.joints[n].velocity) for n in model.col_index if model.col_index[n]>=3]]
+    if not np.all(cap>0): raise ValueError('Missing positive URDF velocity limits')
+    # Hard speed bounds AND one-control-step position feasibility.
+    vlo=np.maximum(-cap,(qmin-q)/cfg.dt)
+    vhi=np.minimum(cap,(qmax-q)/cfg.dt)
+    bound_lo=np.r_[vlo,np.full(nv-21,-cfg.slack_bound)]
+    bound_hi=np.r_[vhi,np.full(nv-21,cfg.slack_bound)]
+    rows=[E,np.eye(nv)]; lows=[desired,bound_lo]; highs=[desired,bound_hi]
+    for j in range(3,21):
+        for direction,distance in ((-1.,q[j]-qmin[j]),(1.,qmax[j]-q[j])):
+            if distance<=cfg.pi:
+                row=np.zeros((1,nv)); row[0,j]=direction
+                rows.append(row); lows.append(np.array([-np.inf])); highs.append(np.array([(distance-cfg.ps)/(cfg.pi-cfg.ps)]))
+    frozen=sorted(set(frozen))
+    if frozen:
+        rows.append(np.eye(nv)[frozen]); lows.append(np.zeros(len(frozen))); highs.append(np.zeros(len(frozen)))
+    A=np.vstack(rows); lo=np.concatenate(lows); hi=np.concatenate(highs)
+    if not all(np.isfinite(v).all() for v in (diag,c,E,desired,base,q)):
+        raise ValueError('Non-finite input/matrix')
+    return dict(diag=diag,c=c,A=A,lo=lo,hi=hi,E=E,desired=desired,
+                velocity_lo=vlo,velocity_hi=vhi,cap=cap,et=et,k=k,gain=gain,
+                frozen=frozen,nv=nv,goals=list(goals))
 
 
-# --------------------------------------------------------------------------- solver
-def _osqp_solve(P, q, Ain, bin_, Aeq, beq, lb, ub, nvars):
-    if sp is None:
-        raise RuntimeError("scipy.sparse is required for the OSQP backend")
-    import osqp
-
-    rows_A = []
-    rows_l = []
-    rows_u = []
-    if Ain is not None and Ain.size:
-        rows_A.append(Ain)
-        rows_l.append(np.full(Ain.shape[0], -np.inf))
-        rows_u.append(bin_)
-    if Aeq is not None and Aeq.size:
-        rows_A.append(Aeq)
-        rows_l.append(beq)
-        rows_u.append(beq)
-    rows_A.append(np.eye(nvars))
-    rows_l.append(lb)
-    rows_u.append(ub)
-    A = sp.csc_matrix(np.vstack(rows_A))
-    l = np.concatenate(rows_l)
-    u = np.concatenate(rows_u)
-    Pcsc = sp.csc_matrix(sp.diags(P))
-    qv = np.asarray(q, dtype=np.float64)
-    solver = osqp.OSQP()
-    solver.setup(
-        P=Pcsc,
-        q=qv,
-        A=A,
-        l=l,
-        u=u,
-        verbose=False,
-        eps_abs=1e-9,
-        eps_rel=1e-9,
-        max_iter=20000,
-        polish=True,
-    )
-    res = solver.solve()
-    x = getattr(res, "x", None)
-    status = None
-    info = getattr(res, "info", None)
-    if info is not None:
-        status = getattr(info, "status", None)
-        status_val = getattr(info, "status_val", None)
-        if status is None and status_val is not None:
-            status = {1: "solved", 2: "solved inaccurate"}.get(int(status_val), str(status_val))
-    elif isinstance(res, tuple):  # osqp < 1.0
-        x = res[0]
-        status = res[5]
-    ok = x is not None and status is not None and str(status).lower().startswith("solved")
-    return (np.asarray(x, dtype=np.float64) if ok else None), str(status), {}
+def osqp_backend(problem):
+    solver=osqp.OSQP()
+    solver.setup(P=sp.diags(problem['diag'],format='csc'),q=problem['c'],
+                 A=sp.csc_matrix(problem['A']),l=problem['lo'],u=problem['hi'],
+                 verbose=False,eps_abs=1e-8,eps_rel=1e-8,max_iter=20000,
+                 polishing=True,check_termination=10)
+    result=solver.solve(raise_error=False)
+    return result.info.status, result.x, result.info.iter
 
 
-def solve_wbc(model, cfg, base_pose, q21, goals, mode="dual", freeze_upper=False, extra_meta=None):
-    """One joint velocity solve.
-
-    goals: dict arm -> 4x4 world target pose. mode: "dual" or "single" (one goal only).
-    freeze_upper: bound trunk + both arms velocities to zero (base-only test, C3).
-    """
-    ees = list(goals.keys())
-    n_j = len(q21)
-    n_slack = 6 * len(ees)
-    total = n_j + n_slack
-
-    fk = model.fk(base_pose, q21)
-    J = model.jacobian_eef(base_pose, q21)
-
-    et = 0.0
-    for ee in ees:
-        eTep = np.linalg.inv(fk[ee]) @ goals[ee]
-        et += float(np.sum(np.abs(eTep[:3, -1])))
-    et /= len(ees)
-
-    et_safe = max(et, 1e-3)
-    k = min(1.0 / (et_safe**4), cfg.slack_weight_cap)
-
-    Q = np.ones(total)
-    Q[:n_j] *= cfg.y_weight
-    Q[0:3] *= k
-    for i in range(len(ees)):
-        s = n_j + i * 6
-        Q[s : s + 6] = k
-    Q[2] *= cfg.yaw_extra_weight
-
-    Aeq = np.zeros((6 * len(ees), total))
-    beq = np.zeros(6 * len(ees))
-    for i, ee in enumerate(ees):
-        gain = cfg.gain_near if et < cfg.gain_split_et else cfg.gain_far
-        v = p_servo(fk[ee], goals[ee], gain)
-        v[3:] *= cfg.angular_scale
-        Aeq[i * 6 : (i + 1) * 6, :n_j] = J[ee]
-        s = n_j + i * 6
-        Aeq[i * 6 : (i + 1) * 6, s : s + 6] = np.eye(6)
-        beq[i * 6 : (i + 1) * 6] = v
-
-    # joint limit velocity damper
-    lower, upper, _ = model.joint_limits()
-    Ain_d, bin_d = joint_velocity_damper(q21, lower, upper, cfg.ps, cfg.pi)
-    Ain = np.zeros((n_j + n_slack, total))
-    bin_ = np.zeros(n_j + n_slack)
-    Ain[:n_j, :n_j] = Ain_d
-    bin_[:n_j] = bin_d
-
-    # linear cost: manipulability + base facing
-    c = np.zeros(total)
-    if cfg.use_manipulability:
-        for ee in ees:
-            cols = model.arm_cols[ee]
-            grad = manipulability_gradient(model, base_pose, q21, ee, cols)
-            c[cols] += -grad
-    thetas = []
-    for ee in ees:
-        bTe = np.linalg.inv(base_pose) @ fk[ee]
-        thetas.append(np.arctan2(bTe[1, 3], bTe[0, 3]))
-    c[2] = -cfg.base_face_gain * float(np.mean(thetas))
-
-    vlow, vhigh, raw_vel = velocity_bounds(model, cfg, q21)
-    lb = np.r_[vlow, -cfg.slack_bound * np.ones(n_slack)]
-    ub = np.r_[vhigh, cfg.slack_bound * np.ones(n_slack)]
-    applied = {"freeze_upper": False, "idle_arm_zero": None}
-    if freeze_upper:
-        for col in model.trunk_cols + model.arm_cols["left"] + model.arm_cols["right"]:
-            lb[col] = 0.0
-            ub[col] = 0.0
-        applied["freeze_upper"] = True
-    if mode == "single":
-        busy = set(ees)
-        for arm in ("left", "right"):
-            if arm not in busy:
-                for col in model.arm_cols[arm]:
-                    lb[col] = 0.0
-                    ub[col] = 0.0
-                applied["idle_arm_zero"] = arm
-
-    calls = 0
-    ps_tmp = cfg.ps
-    x = None
-    status = None
-    while calls < cfg.max_solver_calls:
-        calls += 1
+def solve_problem(problem,cfg,backend=osqp_backend):
+    for call in range(1,cfg.max_solver_calls+1):
         try:
-            x, status, _ = _osqp_solve(np.asarray(Q), c, Ain, bin_, Aeq, beq, lb, ub, total)
-        except Exception as exc:  # solver backend failure
-            return SolveResult(
-                STATUS_ERROR,
-                None,
-                et,
-                calls,
-                message=f"solver exception: {exc!r}",
-                detail={"mode": mode, "ees": ees, "et": et},
-            )
-        if x is not None:
-            break
-        ps_tmp *= 0.1
-        Ain_d, bin_d = joint_velocity_damper(q21, lower, upper, ps_tmp, cfg.pi)
-        Ain[:n_j, :n_j] = Ain_d
-        bin_[:n_j] = bin_d
+            status,x,iters=backend(problem)
+        except Exception as exc:
+            return dict(status='ERROR',solver_calls=call,message=repr(exc),u=None)
+        if status.lower()=='solved' and x is not None and np.isfinite(x).all():
+            activity=problem['A']@x
+            viol=float(max(0,np.max(problem['lo']-activity),np.max(activity-problem['hi'])))
+            eq=float(np.max(np.abs(problem['E']@x-problem['desired'])))
+            if eq>1e-5 or viol>1e-6:
+                return dict(status='NUMERICAL_FAILURE',u=None,solver_calls=call,eq_residual=eq,bound_violation=viol)
+            return dict(status='SOLVED',u=x[:21],slack=x[21:],solver_calls=call,
+                        eq_residual=eq,bound_violation=viol,iterations=int(iters),
+                        et=problem['et'],gain=problem['gain'],k=problem['k'])
+    return dict(status='INFEASIBLE' if 'infeasible' in status.lower() else 'NOT_SOLVED',
+                u=None,solver_calls=call,message=status)
 
-    if x is None:
-        return SolveResult(
-            STATUS_INFEASIBLE,
-            None,
-            et,
-            calls,
-            message=f"qp status={status}",
-            detail={"mode": mode, "ees": ees, "et": et, "status": status},
-        )
 
-    qd = x[:n_j]
-    slack = x[n_j:]
-    eq_res = float(np.max(np.abs(Aeq @ x - beq)))
-    bound_viol = float(np.max(np.abs(x - np.clip(x, lb, ub))))
-    detail = {
-        "mode": mode,
-        "ees": ees,
-        "et": et,
-        "k_slack_weight": k,
-        "gain": cfg.gain_near if et < cfg.gain_split_et else cfg.gain_far,
-        "Q_diag_head": Q[:6].tolist(),
-        "velocity_bounds_lo": vlow.tolist(),
-        "velocity_bounds_hi": vhigh.tolist(),
-        "model_velocity_limits": raw_vel.tolist(),
-        "applied": applied,
-        "slack": slack.tolist(),
-        "ps_used": ps_tmp,
-        "solver_status": status,
-        "extra": extra_meta or {},
-    }
-    return SolveResult(
-        STATUS_SOLVED,
-        qd,
-        et,
-        calls,
-        slack_norm=float(np.linalg.norm(slack)),
-        eq_residual_max=eq_res,
-        bound_violation_max=bound_viol,
-        message="ok",
-        detail=detail,
-    )
+def solve_wbc(model,cfg,base,q,goals,frozen=(),backend=osqp_backend):
+    try: problem=build_problem(model,cfg,base,q,goals,frozen)
+    except Exception as exc: return dict(status='INPUT_ERROR',u=None,solver_calls=0,message=repr(exc))
+    return solve_problem(problem,cfg,backend)
