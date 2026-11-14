@@ -85,21 +85,8 @@ def track(sim,cfg,goals,out,name,frozen=(),duration=5.,hold=.5,idle=None):
 def reset_fixture(sim,out,name,yaw_deg=0.):
     """Independent no-contact fixture, not a task-state recovery claim."""
     sim.env.reset(get_obs=False)
-    from run_a_all import to_np
-    root=Path(__file__).resolve().parent
-    fixture=json.loads((root/'runs/A_handoff_20261113_230412/A3_fk.json').read_text())['data']['configs'][2]['actual']['q21']
-    q=np.asarray(fixture)
-    full=to_np(sim.robot.get_joint_positions()).copy()
-    full[sim.trunk_idx]=q[3:7]
-    full[sim.arm_idx['left']]=q[7:14]; full[sim.arm_idx['right']]=q[14:21]
-    sim.robot.set_joint_positions(sim.th.tensor(full,dtype=sim.th.float32))
-    sim.robot.set_joint_velocities(sim.th.zeros_like(sim.robot.get_joint_positions()))
-    initial=sim.read(); ref=q.copy()
-    for _ in range(30):
-        st=sim.read(); a=sim.action(st,np.zeros(21))
-        a[sim.action_idx['trunk']]=ref[3:7]
-        for arm in ('left','right'): a[sim.action_idx['arm_'+arm]]=ref[sim.model.arm_cols[arm]]
-        sim.act(a)
+    st=sim.read(); ref=sim.q21(st)
+    sim.hold(30)
     if yaw_deg:
         # Rotate through ordinary commands, keeping the fixed upper configuration.
         for _ in range(600):
@@ -108,8 +95,6 @@ def reset_fixture(sim,out,name,yaw_deg=0.):
             if abs(e)<np.deg2rad(.5): break
             u=np.zeros(21);u[2]=np.clip(2*e,-.20,.20)
             a=sim.action(st,u)
-            a[sim.action_idx['trunk']]=ref[3:7]
-            for arm in ('left','right'): a[sim.action_idx['arm_'+arm]]=ref[sim.model.arm_cols[arm]]
             sim.act(a)
         sim.hold(15)
     st=sim.read(); q=sim.q21(st); lo,hi,_=sim.model.joint_limits()
