@@ -28,6 +28,20 @@ def main():
     actions=original['actions']
     if len(saved_states)!=len(actions)+1 or len(original['q'])!=len(actions)+1:
         raise ValueError('Require N actions and N+1 saved states')
+    # A separate camera makes the base, arms and drawer visible together.
+    cabinet_pos=original['cabinet_pose'][0,:3,3]
+    base_pos=original['base'][0,:3,3]
+    away=base_pos-cabinet_pos;away[2]=0.;away/=np.linalg.norm(away)
+    side=np.cross([0.,0.,1.],away)
+    look=(base_pos+cabinet_pos)/2;look[2]=.65
+    camera=look+1.5*away+1.7*side+[0.,0.,1.2]
+    z=(camera-look)/np.linalg.norm(camera-look)
+    x=np.cross([0.,0.,1.],z);x/=np.linalg.norm(x);y=np.cross(z,x)
+    cfg['env']['external_sensors']=[dict(sensor_type='VisionSensor',name='contact_review',
+        position=camera.tolist(),orientation=Rotation.from_matrix(np.column_stack([x,y,z])).as_quat().tolist(),
+        pose_frame='world',include_in_obs=False,modalities=['rgb'],
+        sensor_kwargs=dict(image_height=384,image_width=512,horizontal_aperture=40.))]
+    (args.out/'config.json').write_text(json.dumps(cfg,indent=2))
     result=dict(stage='INDEPENDENT_ACTION_REPLAY',status='RUNNING',input=str(args.input),
                 executed_actions=0,whole_task_success=False)
     env=None;records=[];started=time.monotonic();final_info=None
@@ -47,10 +61,10 @@ def main():
         cabinet=env.task.object_scopes[0]['cabinet.n.01_1']
         adapter=BehaviorSim(env,cfg['robots'][0],cabinet)
         records.append(adapter.record())
-        head=next(s for name,s in robot.sensors.items() if 'zed_link' in name)
+        review=env._external_sensors[0]['contact_review']
         def image(k):
             from PIL import Image
-            obs,_=head.get_obs()
+            obs,_=review.get_obs()
             Image.fromarray(array(obs['rgb'])[...,:3].astype('uint8')).save(args.out/'frames'/f'{k:06d}.png')
         image(0)
         for k,action in enumerate(actions):
@@ -82,7 +96,9 @@ def main():
         print(result['traceback'],flush=True)
     finally:
         if records:
-            np.savez_compressed(args.out/'actual_trajectory.npz',**{k:np.stack([r[k] for r in records]) for k in records[0]})
+            fields={k:np.stack([r[k] for r in records]) for k in records[0]}
+            np.savez_compressed(args.out/'actual_trajectory.npz',**fields)
+            np.savez_compressed(args.out/'trajectory.npz',**fields,actions=actions[:len(records)-1])
         result['wall_seconds']=time.monotonic()-started
         (args.out/'summary.json').write_text(json.dumps(result,indent=2))
         print('REPLAY_FINISH',json.dumps(result),flush=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch a bounded source replay from tmux and persist its PID, log and exit code."""
+"""Launch a detached, bounded source replay and persist its PID, log and exit code."""
 import argparse
 import os
 import json

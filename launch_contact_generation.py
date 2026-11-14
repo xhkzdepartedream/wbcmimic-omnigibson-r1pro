@@ -15,7 +15,7 @@ root=Path(__file__).resolve().parent
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--name',required=True)
 p.add_argument('--detach',action='store_true')
-p.add_argument('--slack-weight-cap',type=float,default=10.)
+p.add_argument('--slack-weight-cap',type=float,default=1000.)
 p.add_argument('--translation',type=float,nargs=3,default=[0.,0.,0.])
 p.add_argument('--replay-input',type=Path)
 a=p.parse_args()

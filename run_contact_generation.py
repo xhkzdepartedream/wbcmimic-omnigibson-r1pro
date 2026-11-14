@@ -32,7 +32,7 @@ def main():
     ap.add_argument('--out',type=Path,required=True)
     ap.add_argument('--start-frame',type=int,default=4451)
     ap.add_argument('--end-frame',type=int,default=4919)
-    ap.add_argument('--slack-weight-cap',type=float,default=10.)
+    ap.add_argument('--slack-weight-cap',type=float,default=1000.)
     ap.add_argument('--translation',type=float,nargs=3,default=[0.,0.,0.])
     args=ap.parse_args()
     args.out.mkdir(parents=True,exist_ok=False)
