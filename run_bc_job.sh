@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-set -e
 cd /home/binjie/yyl/wbcmimic_og
 run_name="${1:?usage: run_bc_job.sh RUN_NAME}"
 out="runs/${run_name}"
