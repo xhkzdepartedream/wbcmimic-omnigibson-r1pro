@@ -1,6 +1,6 @@
 # 2026-11-14 WBCMimic / R1Pro checkpoint
 
-Main implementation commit: be230a8 plus the root05 reset-fixture correction. This is an incomplete augmentation checkpoint, not a successful contact-generation release.
+Main implementation commits: be230a8, 670dc24, and 523f6cd. This is an incomplete augmentation checkpoint, not a successful contact-generation release.
 
 ## Resume from the last finished result
 
