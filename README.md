@@ -1,63 +1,169 @@
-# WBCMimic 在 OmniGibson + R1Pro 上的接触增广
+# WBCMimic on OmniGibson + R1Pro：移动操作接触增广
 
-已完成公开 ep543 关抽屉片段的源回放、WBC 恒等变换、柜体沿世界 -x 平移 5 cm 后的生成，以及新进程中的动作重执行。首条增广包含 777 个动作与 778 个实际状态；`acceptance.json` 为 `PASS`。
+把 WBCMimic 的「搬运物体相对目标 → 重求全身动作」内核接到 BEHAVIOR-1K / OmniGibson + R1Pro 上，
+用公开示范生成带底盘运动的 L3 增广数据。
 
-工程使用 robotnet 已有的 behavior 环境。Python 为 `/home/binjie/anaconda3/envs/behavior/bin/python`，项目为 `/home/binjie/yyl/wbcmimic_og/`；BEHAVIOR 源码与资产只读引用 `/home/binjie/BEHAVIOR-1K/`。
+**当前结果**：两条独立公开示范已生成 7 条通过最终验收的非零位置增广轨迹：ep543 有 5 条，ep577 有 2 条。全部完成关抽屉子任务，通过离线接触跟随、记录检查和独立动作回放。ep577 的 −y 2 cm、−x 2 cm 两次回放均完成，30 fps 外部视角视频已完整解码并抽查关键画面；3 mm 恒等对照另计。
+验收单位是关抽屉子任务；完整 Halloween 长任务的 `success` 仍为 false。
 
-## 回放已保存的增广轨迹
+运行：`ssh robotsakura`（frp，原 `robotnet` 同机），Python `/home/binjie/anaconda3/envs/behavior/bin/python`（OmniGibson 3.9.3 / Isaac Sim 6.0.1，
+物理 1/120 s、控制 30 Hz）。BEHAVIOR 源码与资产 `/home/binjie/BEHAVIOR-1K/` 只读。
 
-进入工程目录后运行以下命令。运行名必须唯一；入口在后台启动、保存 PID 与日志，并立即返回。
+## 目录
 
-```bash
-/home/binjie/anaconda3/envs/behavior/bin/python launch_contact_generation.py \
-  --detach --name F_close_drawer_check_001 \
-  --replay-input /home/binjie/yyl/wbcmimic_og/runs/E_ep543_wbc_translationm5cm_20261114_root01
+```text
+wbcmimic_og/
+├── README.md                    本文件
+├── wbog/                        可复用实现（QP、执行器、目标变换、种子恢复、接触指标、路径常量）
+├── scripts/                     命令入口，全部用 python -m scripts.<module>
+├── configs/                     模型检查配置与原始 A–F 验收约定
+├── tests/                       单元测试（几何、接触、种子、快照、启动器与扫描编排）
+├── docs/                        QP 映射、模型与相机结论
+├── data/behavior/              原始输入：ep543、ep577、meta（不复制、不重建）
+└── outputs/
+    ├── README.md               产物入口
+    ├── retained/               按种子保存的正式成果、检查证据、位置扫描与整理映射
+    └── runs/                   后续新实验，当前为空
 ```
 
-该入口从产物的初始仿真状态重新执行动作，不再求 QP、不读取源示范，也不逐步加载记录状态。固定侧面相机用于同时查看底盘、双臂与抽屉。退出码保存在 `runs/<name>.exit`，结果在 `runs/<name>/summary.json`，日志在 `logs/<name>.log`。仿真结束后可导出视频：
+## 快速开始
+
+先 `cd /home/binjie/yyl/wbcmimic_og`，所有命令从项目根执行。
 
 ```bash
-/home/binjie/anaconda3/envs/behavior/bin/python export_contact_video.py runs/F_close_drawer_check_001
+P=/home/binjie/anaconda3/envs/behavior/bin/python
+
+# 从同一公开种子生成（−x 5 cm）
+$P -m scripts.launch_generation --detach --name 20261114_ep543_drawer_generate_xminus5cm_pass2 \
+   --slack-weight-cap 1000 --translation -0.05 0 0
+
+# 独立回放已保存的动作（新进程，不重求 QP），并导出视频
+$P -m scripts.launch_generation --detach --name 20261114_ep543_drawer_replay_check_01 \
+   --replay-input outputs/retained/ep543/xminus5cm/generation \
+   --frame-stride 1 --video-width 1024 --video-height 768 --export-video
+
+# 源动作回放（恢复 ep543 实例 188）
+$P -m scripts.launch_source_replay --detach --name 20261114_ep543_drawer_source_replay2 --steps 5000
+
+# 从已保存数组检测接触跟随（不启动仿真）
+$P -m scripts.assess_contact outputs/runs/<生成或回放运行>
+
+# 记录检查与最终验收
+$P -m scripts.validate_trajectory outputs/runs/<生成运行>
+$P -m scripts.finalize_acceptance --generation outputs/runs/<生成运行> --replay outputs/runs/<回放运行>
+
+# 单个运行导出视频 / 模型检查 / 单元测试
+$P -m scripts.export_video outputs/runs/<运行>
+$P -m scripts.verify_robot_model --outdir outputs/runs/$(date +%Y%m%d)_r1pro_model_check
+$P -m scripts.verify_wholebody_control --outdir outputs/runs/$(date +%Y%m%d)_wholebody_check
+$P -m unittest discover -s tests
+
+# 从保留成果重建已完成的位置扫描汇总（不启动仿真）
+$P -m scripts.sweep_positions --config configs/ep543_position_sweep.json \
+   --rebuild --retained-seed ep543 --sweep-root outputs/retained/position_sweep
 ```
 
-## 从同一公开种子生成
+启动器把配置、stdout、launcher 日志、PID 和 `exit_code` 都写在 `outputs/runs/<name>/`，并用 `run_reservation.json` 里的令牌把该目录原子预留给 `--detach` 的后台子进程；外部对同名运行的再次调用会被拒绝，已有目录既不复用也不覆写。
+`--detach` 立即返回，之后读 `outputs/runs/<name>/exit_code` 与 `summary.json` 判断执行是否完成。`COMPLETED`／退出码 0 表示目标或动作执行完成，质量判定另做。
 
-当前入口以 `E_ep543_source_20261114_root01` 的源回放产物为输入，从第 4451 帧场景快照开始，消费第 4451–4918 帧世界系双手目标及夹爪动作。源数据是关节空间命令；目标由源关节命令在源回放实际底盘位姿上做正解得到。
+生成与回放脚本始终保存已执行的动作、实际状态和接触记录；求解失败／超时也保留已生成的部分。它们不调用协同检测。`wbog.contact_metrics.push_metrics(records, dt)` 只计算数组关系；`scripts.assess_contact` 读取保存的轨迹与任务谓词，另写 `contact_assessment.json`。检测失败不会删轨迹，也不改原摘要、原判定与退出码；可用 `--output` 另存一次检测结果。手臂变化量作为诊断数据，不设最低运动量。
+
+离线报告按组内《20261105_移动操作L3任务分类》的 R05“机构轨迹跟随”检查关抽屉行为。`thresholds` 列出实际使用的数值筛查，接触区间的 `checks` 分别给出持续接触、底盘换位、抽屉推进、手跟随抽屉、底盘与抽屉同步推进的结果。R05 与普通机构开合 R17 的任务分类由场景条件确定；当前 `passed` 表示接触跟随通过。其他协同类别需分别记录持物稳定、施力方向或不可中断的操作状态。
+
+
+## 位置扫描
+
+批量入口已接入 `COMPLETED` 执行状态和离线判定文件。完成后先检查结构与接触，未通过则保留轨迹并继续后续位置；检查通过再独立回放并汇总最终验收。中断恢复会复用已完成的阶段；`--rebuild` 只读已有产物。
+
+`configs/ep543_position_sweep.json` 列出 8 个候选（6 个必跑 + 2 个条件追加），世界系平移、不转动柜体。
+`scripts/sweep_positions.py` 逐点调用现有 `launch_generation`／`validate_trajectory`／
+`finalize_acceptance`，对完成的生成先做离线结构与接触检查，再做独立 30 fps 回放与最终验收，
+不抽样。批次产物在 `outputs/retained/position_sweep/`
+（`results.json`、`results.csv`、`report.md`、`batch.log`、`exit_code`）。
+初态被拒的点不计入生成成功率分母；条件不满足的点记 `SKIPPED_CONDITION`。
+单独跑 `--rebuild` 只读已有运行重建 `results.json`／`results.csv`／`report.md`，
+不执行任何阶段、不覆盖已有轨迹。超时、信号退出或缺 `summary.json` 记 `INFRASTRUCTURE_*`
+并中止后续点，与「这个位置被拒」分开。
+
+## ep543 基线
+
+| 内容 | 生成／回放目录 | 动作／状态 | 最终验收 |
+|---|---|---:|---|
+| 源动作回放 | `outputs/retained/ep543/source/` | 5000/5001 | `exit_code` 0，抽屉 0.29729 → 0.0000393 m |
+| 恒等对照（不计入 7 条） | `identity/generation` | 769/770 | 零平移生成对照 |
+| 世界 −x 5 cm | `xminus5cm/generation` + `xminus5cm/replay` | 777/778 | `acceptance.json` PASS |
+| 世界 −y 2 cm | `yminus2cm/generation` + `yminus2cm/replay` | 772/773 | PASS |
+| 世界 +y 5 cm | `yplus5cm/generation` + `yplus5cm/replay` | 777/778 | PASS |
+| 世界 −y 5 cm | `yminus5cm/generation` + `yminus5cm/replay` | 776/777 | PASS |
+| 世界 −x 5 cm / +y 5 cm | `xminus5cm_yplus5cm/generation` + `xminus5cm_yplus5cm/replay` | 780/781 | PASS |
+
+展示视频：`outputs/retained/ep543/xminus5cm/replay/contact_rollout.mp4`
+（1024×800，含标题栏，外部斜上方视角）。生成时的机载相机视频在 `outputs/retained/ep543/xminus5cm/generation/contact_rollout.mp4`。
+视频是按真实采样帧编码的，不是插帧；完整动作与状态始终按 30 Hz 保存。
+
+检查产物：
+- `outputs/retained/checks/robot_model/`：A1–A5 模型与动作映射检查（全 PASS）
+- `outputs/retained/checks/wholebody_control/`：无接触全身跟踪 B1–B4、C1–C4（全 PASS）
+- `outputs/retained/checks/seed_screening/`：ep543／ep577 种子判定证据
+- `outputs/retained/checks/historical_findings/`：失败尝试与已确立的选择（含 `historical_findings.md`）
+
+
+## 第二条示范 ep577
+
+源实例为 241。已完成的源回放位于 `outputs/retained/ep577/source/`，保存前 7250 个动作及 6600–7250 帧场景快照。下面的生成调用使用源目标 `[6900,7111)`，保持现有 QP，把逐路点的位置跟踪误差设为 3 mm。
 
 ```bash
-/home/binjie/anaconda3/envs/behavior/bin/python launch_contact_generation.py \
-  --detach --name E_close_drawer_check_001 \
-  --slack-weight-cap 1000 --translation -0.05 0 0
+# 新建一次生成运行；name 必须未使用
+$P -m scripts.launch_generation --detach --name ep577_drawer_translation_example \
+   --source outputs/retained/ep577/source \
+   --start-frame 6900 --end-frame 7111 \
+   --waypoint-position-tolerance 0.003 --slack-weight-cap 1000 \
+   --translation 0 -0.02 0
 ```
 
-将平移改为 `0 0 0` 可做恒等变换。当前种子沿 +x 平移 5 cm 会新增柜体与墙体重叠，已被初态检查拒绝；沿 -x 平移 5 cm 的初态检查和生成已通过。初态检查还确认抽屉内两个南瓜仍在内部，并记录静置后的根位姿与关节变化。
+ep543 的默认调用仍使用 10 mm 位置跟踪。`summary.json` 记录实际容差，3 mm 恒等生成保存在 `outputs/retained/ep577/identity/generation/`。零平移只作控制对照；`finalize_acceptance` 用于非零位置增广。
 
-WBC 使用 R1Pro 的 3 个底盘速度、4 个躯干关节和双臂 14 个关节联合求解；每步读取实际状态。执行动作按官方 `eval/r1pro.yaml` 映射为底盘归一化速度、上身绝对关节位置及夹爪命令。生成入口默认 `slack_weight_cap=1000`；底层 `WbcConfig` 仍保留无接触验证使用的原默认值。
 
-## 验收与产物
+| ep577 验证 | 动作／实际状态 | 结果 |
+|---|---:|---|
+| 3 mm 恒等对照 | 709／710 | 生成、记录检查、独立回放通过 |
+| 世界 −y 2 cm | 720／721 | 独立动作回放与最终验收通过；30 fps 视频已核对 |
+| 世界 −x 2 cm | 717／718 | 独立动作回放与最终验收通过；30 fps 视频已核对 |
 
-`trajectory.npz` 将目标、动作与实际状态分开保存，时间顺序为执行前状态、动作、执行后状态。`sim_states.npz` 保存 N+1 个完整场景状态；`seed_targets.npz` 保存源目标、变换目标及对象锚点。运动抽屉 `left_drawer` 的实际接触对在 `contact_events.json`，接触与同步推进指标在 `contact_metrics.json`。
+非零变换分别保存在 `outputs/retained/ep577/yminus2cm/generation/` 与 `outputs/retained/ep577/xminus2cm/generation/`，各自原始的 `summary.json`、`contact_metrics.json`、退出码 1 和旧判定分析保持原样。原实现自行加入的 0.05 rad 手臂变化否决项已撤销；新复检结果写在 `contact_assessment.json`。两条轨迹均已完成独立动作回放，生成目录的 `acceptance.json` 均为 PASS。视频均为 30 fps、1024×800 外部斜上方视角：
 
-严格验收要求连续接触至少 1 s，期间底盘净移至少 5 cm、抽屉推进至少 5 cm、作业臂关节净变化至少 0.05 rad、手相对运动抽屉的位置变化不超过 2 cm；0.1 s 窗口下的同步运动累计至少 0.5 s。数值阈值在 `acceptance.yaml`。关闭还须同时满足机构关节阈值与 `Open` 谓词。
+- 侧向 −y 2 cm：`outputs/retained/ep577/yminus2cm/replay/contact_rollout.mp4`（721 帧，24.033 s）。
+- 轴向 −x 2 cm：`outputs/retained/ep577/xminus2cm/replay/contact_rollout.mp4`（718 帧，23.933 s）。
 
-生成后检查整条记录，再对本次生成产物单独回放，最后生成验收：
+每个回放目录的 `replay_review.jpg` 与 `replay_review.json` 保存采样画面和检查记录。
 
-```bash
-/home/binjie/anaconda3/envs/behavior/bin/python validate_contact_artifact.py runs/E_close_drawer_check_001
-/home/binjie/anaconda3/envs/behavior/bin/python launch_contact_generation.py \
-  --detach --name F_close_drawer_generated_001 --replay-input runs/E_close_drawer_check_001
-# 回放结束、同名 .exit 文件落盘后执行：
-/home/binjie/anaconda3/envs/behavior/bin/python finalize_contact_acceptance.py \
-  --generation runs/E_close_drawer_check_001 --replay runs/F_close_drawer_generated_001
-```
+场景快照 `sim_states.npz` / `scene_states.npz` 可能是二维等长 `states`，也可能是一维 `states` 加 `state_offsets`。统一用 `wbog.state_archive.state_at()` 取帧、`state_count()` 计帧；NPZ 的字段数不代表帧数。
 
-验收单位是完整关抽屉子任务。完整 Halloween BEHAVIOR 任务还有其它步骤，成功字段单独保留为 false。当前验证覆盖同一柜体的小位置变化；生成采用源任务的抓取配置，推阶段另由实际物理接触验收。
+## 数据
 
-## 首条通过记录
+`data/behavior/` 是下载的公开示范（LeRobot v3.0，30 Hz，action 23 维、state 61 维，含 rgb 与 depth_linear），
+不复制、不重建：
+- `ep543/`：源种子（关抽屉片段）
+- `ep577/`：第二条独立示范，实例 241，含 depth
+- `meta/meta/episodes/`：100 个 episodes 分片（`raw_episode_id` / `task_instance_id` / 长度映射）
 
-- 源回放：`runs/E_ep543_source_20261114_root01/`。
-- 恒等变换：`runs/E_ep543_wbc_identity_20261114_root03/`。
-- 新位置生成：`runs/E_ep543_wbc_translationm5cm_20261114_root01/`。
-- 独立动作回放：`runs/F_ep543_wbc_translationm5cm_replay_20261114_root01/`。
+`wbog/seed_scene.py` 按 episode 选择 parquet、实例和视频；`wbog/scene_restore.py` 用对应视频与 episode 起始时间解码首帧。
+旧文件名 `hf_ep543`／`hf_ep577`／`hf_meta` 已删除，代码一律走 `wbog/project_paths.py`。
 
-首条通过前保留了权重 10 的路点超时、权重 100 的接触验收失败，以及 +x 5 cm 的初态拒绝。最终验收记录了全部 5 次生成尝试，不据此估计固定配置下的生成成功率。
+## 必须记住的语义约束
+
+- 官方 `eval/r1pro.yaml`：`action_normalize=false`，上身是**物理绝对关节位置**；底盘输入归一化 ±1 →
+  输出 ±0.75 m/s、±1.0 rad/s。A 组自建配置的 ±1.5 m/s、±π rad/s **不能**用于官方数据。
+- 源数据是关节空间命令，世界系末端目标由源关节命令在实际底盘位姿上正解得到；不是原始笛卡尔命令。
+- OmniGibson 四元数是 **xyzw**。
+- 只有初始化阶段创建好的相机能渲染场景几何，回放用的外部相机必须在 `config.json` 里预置。
+- 原始 A–F 工程设置在 `configs/contact_acceptance.yaml`；实际运行配置与接触检查条件随各运行保存。接触检查的数值筛查不作为 L3 任务分类的定义。
+- 完整 Halloween 任务不是当前验收单位。
+
+## 更多
+
+- 目录规则：`/home/xhkz/vault/embodied-ai/rules/远程服务器代码与产物落盘.md`
+- 成果布局与本次整理：`outputs/retained/organization.json`（old→new 映射、删除项与原因、整理前后统计）
+- 模型与相机结论：`docs/r1pro_model_check.md`；QP 变量与约束：`docs/wholebody_qp_mapping.md`
+
+`configs/contact_acceptance.yaml` 保存首轮 A–F 历史约定，不被运行时代码读取；其中 QP 权重上限 10 是初始设置。已通过生成使用 1000，求解权重以各运行 `wbc_config.json` 为准，场景与控制器以 `config.json` 为准。

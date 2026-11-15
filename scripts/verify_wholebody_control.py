@@ -6,6 +6,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 from wbog.wbc_qp import WbcConfig,build_problem,solve_problem,solve_wbc,actual_error
 from wbog.robot_model import R1ProModel
+from wbog.project_paths import BEHAVIOR, CHECK_MODEL
 
 def clean(x):
     if isinstance(x,np.ndarray): return x.tolist()
@@ -17,18 +18,17 @@ def clean(x):
 def dump(p,obj): p.write_text(json.dumps(clean(obj),indent=2,allow_nan=False))
 
 def numerical_tests(out):
-    root=Path(__file__).resolve().parent
-    ar=json.loads((root/'runs/A_handoff_20261113_230412/A3_fk.json').read_text())['data']['configs'][2]
+    ar=json.loads((CHECK_MODEL/'A3_fk.json').read_text())['data']['configs'][2]
     from wbog.util import pose_to_mat_xyzw
     q=np.array(ar['actual']['q21']); base=pose_to_mat_xyzw(ar['actual']['base_pos'],ar['actual']['base_quat_xyzw'])
-    model=R1ProModel('/home/binjie/BEHAVIOR-1K/datasets/omnigibson-robot-assets/models/r1pro/urdf/r1pro.urdf')
+    model=R1ProModel(str(BEHAVIOR/'datasets/omnigibson-robot-assets/models/r1pro/urdf/r1pro.urdf'))
     cfg=WbcConfig(); goals=model.fk(base,q)
     goals={a:T.copy() for a,T in goals.items()}
     for T in goals.values(): T[:3,3]+=[.02,-.01,.01]
     p=build_problem(model,cfg,base,q,goals)
     result=solve_problem(p,cfg)
     rows={}
-    rows['B1']={'status':'PASS','mapping':'B1_qp_mapping.md','variables':p['nv'],'backend':'osqp'}
+    rows['B1']={'status':'PASS','mapping':'docs/wholebody_qp_mapping.md','variables':p['nv'],'backend':'osqp'}
     rows['B2']={'status':'PASS' if result['status']=='SOLVED' else 'FAIL', 'solve':result,
                 'finite_matrices':all(np.isfinite(p[k]).all() for k in ('diag','c','E','desired'))}
     # An actual infeasible QP: force the same physical base rate to +.05 and -.05.

@@ -1,16 +1,16 @@
-"""Restore the downloaded ep543 scene without changing installed BEHAVIOR files.
+"""Restore the downloaded ep543/ep577 scenes without changing BEHAVIOR files.
 
-The source is LeRobot joint-space data, not WBCMimic Cartesian teleop. World
-command targets are recovered by FK of each recorded joint command at the actual
-replayed base pose. The initial scene uses template 0 + instance 188 TRO state.
+Both seeds are LeRobot joint-space data. World command targets are recovered by
+FK of each recorded joint command at the actual replayed base pose. The original
+ep543 / instance 188 entry points and defaults remain supported.
 """
-from pathlib import Path
-import copy
+from dataclasses import dataclass
 import json
+from pathlib import Path
 import numpy as np
 
-ROOT = Path('/home/binjie/yyl/wbcmimic_og')
-BEHAVIOR = Path('/home/binjie/BEHAVIOR-1K')
+from .project_paths import (BEHAVIOR, EP543_DATA, EP577_DATA, EP543_ZED_RGB,
+                            EP577_ZED_RGB, SOURCE_EPISODE_START_S, PROJECT as ROOT)
 TASK = 'putting_away_Halloween_decorations'
 SCENE = 'house_double_floor_lower'
 INSTANCE_DIR = BEHAVIOR / f'datasets/2026-challenge-task-instances/scenes/{SCENE}/json'
@@ -20,11 +20,37 @@ def array(x):
     return np.asarray(x.detach().cpu() if hasattr(x, 'detach') else x, dtype=float)
 
 
-def episode543():
+@dataclass(frozen=True)
+class SourceEpisode:
+    episode: int
+    instance_id: int
+    data: Path
+    video: Path
+    video_start_s: float
+    milestone_frames: tuple
+
+
+def source_episode(episode=543):
+    """Select a verified episode/instance/video tuple; never infer one from a name."""
+    sources = {
+        543: SourceEpisode(543, 188, EP543_DATA, EP543_ZED_RGB,
+                           SOURCE_EPISODE_START_S, (4451, 4641, 4793, 4919)),
+        577: SourceEpisode(577, 241, EP577_DATA, EP577_ZED_RGB,
+                           1495.0333333333333, (6690, 6930, 7130, 7197)),
+    }
+    try:
+        return sources[episode]
+    except KeyError:
+        raise ValueError(f'Unsupported source episode: {episode}') from None
+
+
+def load_episode(episode=543):
     import pandas as pd
-    path = ROOT / 'hf_ep543/data/chunk-002/file-009.parquet'
+    path = source_episode(episode).data
     df = pd.read_parquet(path, columns=['episode_index', 'frame_index', 'timestamp', 'action', 'observation.state'])
-    df = df[df.episode_index == 543].sort_values('frame_index')
+    df = df[df.episode_index == episode].sort_values('frame_index')
+    if len(df) < 2:
+        raise ValueError(f'Episode {episode} has fewer than two source frames')
     if not np.array_equal(df.frame_index.to_numpy(), np.arange(len(df))):
         raise ValueError('Non-contiguous episode frames')
     actions, states = np.stack(df.action), np.stack(df['observation.state'])
@@ -37,7 +63,12 @@ def episode543():
     return actions, states
 
 
-def configuration(resolution=256):
+def episode543():
+    """Compatibility entry point for the accepted ep543 augmentation runs."""
+    return load_episode(543)
+
+
+def configuration(resolution=256, instance_id=188):
     import yaml
     spec = yaml.safe_load((BEHAVIOR / 'OmniGibson/omnigibson/eval/r1pro.yaml').read_text())
     spec.pop('eval', None)
@@ -56,7 +87,7 @@ def configuration(resolution=256):
                   'load_room_types': None, 'load_room_instances': None, 'include_robots': False},
         'robots': [spec],
         'task': {'type': 'BehaviorTask', 'activity_name': TASK, 'activity_definition_id': 0,
-                 'activity_instance_id': 188, 'online_object_sampling': False,
+                 'activity_instance_id': instance_id, 'online_object_sampling': False,
                  'debug_object_sampling': False, 'use_presampled_robot_pose': True,
                  'randomize_presampled_pose': False, 'highlight_task_relevant_objects': False,
                  'termination_config': {'max_steps': 20000},
@@ -64,12 +95,12 @@ def configuration(resolution=256):
     }
 
 
-def restore(env, source_state):
+def restore(env, source_state, instance_id=188):
     import torch
     import omnigibson as og
     from omnigibson.utils.python_utils import recursively_convert_to_torch
     from .robot_model import ARM_JOINT_NAMES, TRUNK_JOINT_NAMES
-    path = INSTANCE_DIR / f'{SCENE}_task_{TASK}_instances/{SCENE}_task_{TASK}_0_188_template-tro_state.json'
+    path = INSTANCE_DIR / f'{SCENE}_task_{TASK}_instances/{SCENE}_task_{TASK}_0_{instance_id}_template-tro_state.json'
     tro = json.loads(path.read_text())
     robot = env.scene.robots[0]
     # This is the collection mass, explicitly set by JoyLo og_robot.py and replay_data.py.

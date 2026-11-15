@@ -1,14 +1,14 @@
 #!/usr/bin/env python
-"""A1-A5 for WBCMimic -> OmniGibson/R1Pro: environment, model and action mapping.
+"""R1Pro model and action-mapping checks (A2-A5).
 
-Phases (each writes its own JSON under <outdir>):
-  A1  env + R1Pro + >=30 control steps + camera image with the robot in view
-  A2  controlled-variable table (21) and 23-dim action mapping table
-  A3  model FK vs OmniGibson eef poses for 3 static configurations
-  A4  central-difference check of all 21 Jacobian columns for both hands
-  A5  official action entry: base x/y/yaw (yaw=0 and yaw=90), trunk, both arms, both grippers
+A2 controlled-variable/action table, A3 model FK vs OmniGibson eef poses,
+A4 central-difference Jacobian columns, A5 official action entry (base/trunk/arms/grippers).
 
-Nothing here solves the WBC QP or runs closed-loop tracking: that is group B/C (main agent).
+A1 (bare camera probe) is retired: its only conclusion -- cameras must be created during
+initialisation to render geometry -- is already recorded in the A-group handoff and docs.
+
+Run from the project root:
+    python -m scripts.verify_robot_model --outdir outputs/checks/<name>
 """
 from __future__ import annotations
 
@@ -21,482 +21,30 @@ import traceback
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wbog.robot_model import (  # noqa: E402
+from wbog.project_paths import CHECKS, CONFIGS
+from wbog.robot_model import (
     ARM_JOINT_NAMES,
     BASE_JOINT_NAMES,
     Q21_NAMES,
     R1ProModel,
     TRUNK_JOINT_NAMES,
 )
-from wbog.util import (  # noqa: E402
+from wbog.simulation_base import Sim, to_jsonable, to_np
+from wbog.util import (
     mat_to_pose,
     pose_inv,
     pose_to_mat,
     pose_to_mat_xyzw,
-    wxyz_to_xyzw,
-    xyzw_to_wxyz,
     quat_wxyz_to_mat,
     rot_angle_between,
     rotvec_from_mat,
     save_rgb,
     usd_look_at_quat_wxyz,
     write_json,
+    wxyz_to_xyzw,
+    xyzw_to_wxyz,
 )
 
-CONTROLLER_CONFIG = {
-    "base": {"name": "HolonomicBaseJointController", "motor_type": "velocity", "vel_kp": 150,
-             "command_input_limits": "default", "command_output_limits": "default",
-             "use_impedances": False},
-    "trunk": {"name": "JointController", "motor_type": "position", "pos_kp": 150,
-              "command_input_limits": "default", "command_output_limits": "default",
-              "use_impedances": False, "use_delta_commands": False},
-    "arm_left": {"name": "JointController", "motor_type": "position", "pos_kp": 150,
-                 "command_input_limits": "default", "command_output_limits": "default",
-                 "use_impedances": False, "use_delta_commands": False},
-    "arm_right": {"name": "JointController", "motor_type": "position", "pos_kp": 150,
-                  "command_input_limits": "default", "command_output_limits": "default",
-                  "use_impedances": False, "use_delta_commands": False},
-    "gripper_left": {"name": "MultiFingerGripperController", "mode": "smooth",
-                     "command_input_limits": "default", "command_output_limits": "default"},
-    "gripper_right": {"name": "MultiFingerGripperController", "mode": "smooth",
-                      "command_input_limits": "default", "command_output_limits": "default"},
-}
-
-
-def to_np(x):
-    if hasattr(x, "detach"):
-        return x.detach().cpu().numpy().astype(np.float64)
-    return np.asarray(x, dtype=np.float64)
-
-
-def to_jsonable(v, depth=0):
-    if depth > 5:
-        return repr(v)
-    if isinstance(v, np.ndarray):
-        return v.tolist()
-    if isinstance(v, (list, tuple)):
-        return [to_jsonable(x, depth + 1) for x in v]
-    if isinstance(v, dict):
-        return {str(k): to_jsonable(x, depth + 1) for k, x in v.items()}
-    if hasattr(v, "detach"):
-        return to_jsonable(to_np(v), depth + 1)
-    if hasattr(v, "tolist"):
-        try:
-            return v.tolist()
-        except Exception:  # noqa: BLE001
-            return repr(v)
-    if isinstance(v, (int, float, str, bool)) or v is None:
-        return v
-    return repr(v)
-
-
-_VIEW_ATTRS = None
-
-
-def _view_attrs():
-    global _VIEW_ATTRS
-    if _VIEW_ATTRS is None:
-        from omnigibson.controllers.controller_view import ControllerView as CV
-
-        _VIEW_ATTRS = [a for a in dir(CV) if a.startswith("get_")]
-    return _VIEW_ATTRS
-
-
-def safe(fn, *a, **kw):
-    try:
-        return {"ok": True, "value": to_jsonable(fn(*a, **kw))}
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-
-
-def json_roundtrip(obj):
-    return json.loads(json.dumps(to_jsonable(obj)))
-
-
-class Sim:
-    def __init__(self):
-        import omnigibson as og
-        from omnigibson.macros import gm
-
-        gm.USE_GPU_DYNAMICS = False
-        self.og = og
-        cfg = {
-            "env": {
-                "device": None, "automatic_reset": False, "initial_pos_z_offset": 0.1,
-                "external_sensors": [{
-                    "sensor_type": "VisionSensor", "name": "external_sensor0",
-                    "relative_prim_path": "/external_sensor0",
-                    "modalities": ["rgb", "depth_linear"],
-                    "sensor_kwargs": {"image_height": 480, "image_width": 640},
-                    "pose_frame": "scene",
-                }],
-            },
-            "render": {"viewer_width": 640, "viewer_height": 480},
-            "scene": {"type": "Scene", "include_robots": True},
-            "robots": [{
-                "model": "r1pro", "obs_modalities": ["rgb", "depth_linear"], "action_normalize": True,
-                "action_type": "continuous", "grasping_mode": "assisted",
-                "self_collision": True, "controller_config": CONTROLLER_CONFIG,
-            }],
-            "objects": [],
-        }
-        self.env = og.Environment(configs=cfg)
-        self.robot = self.env.scene.robots[0]
-        self.joints = self.robot.joints
-        self.joint_names = list(self.joints.keys())
-        self.n_joint = len(self.joint_names)
-        self.action_dim = int(self.robot.action_dim)
-        self.ctrl = self._build_ctrl_table()
-        self.control_freq = float(self.ctrl[list(self.ctrl)[0]]["control_freq"])
-        self.control_dt = 1.0 / self.control_freq
-        self.base_joint_idx = [self.joint_names.index(n) for n in BASE_JOINT_NAMES
-                               if n in self.joint_names]
-        self.trunk_idx = [self.joint_names.index(n) for n in TRUNK_JOINT_NAMES]
-        self.arm_idx = {a: [self.joint_names.index(n) for n in ARM_JOINT_NAMES[a]]
-                        for a in ("left", "right")}
-        self.finger_idx = {a: [self.joint_names.index(n) for n in self.joint_names
-                               if n.startswith(f"{a}_gripper_finger_joint")] for a in ("left", "right")}
-        self.model = R1ProModel(str(self.robot.urdf_path))
-        self.th = __import__("torch")
-
-    def _build_ctrl_table(self):
-        """Controller metadata comes from OmniGibson's ControllerView, because OG 3.9 batches
-        controllers and robot._controllers only stores (group_key, controller_idx) tuples."""
-        from omnigibson.controllers.controller_view import ControllerView as CV
-
-        cl = self.robot.control_limits
-        cl_keys = {}
-        for key in cl:
-            for tag in ("VELOCITY", "POSITION", "EFFORT"):
-                if tag.lower() in str(key).lower():
-                    cl_keys[tag.lower()] = key
-        def cvg(name, group_key, default=None):
-            fn = getattr(CV, name, None)
-            if fn is None:
-                return default
-            try:
-                return fn(group_key)
-            except Exception:  # noqa: BLE001
-                return default
-
-        table = {}
-        for group, (group_key, idx) in self.robot._controllers.items():
-            motor = cvg("get_motor_type", group_key)
-            ctype = cvg("get_control_type", group_key)
-            dof = to_np(CV.get_dof_idx(group_key)).astype(int)
-            key = None
-            if motor is not None:
-                key = cl_keys.get(str(motor).lower())
-            if key is None and ctype is not None:
-                tag = str(ctype).lower()
-                for name, k in cl_keys.items():
-                    if name in tag:
-                        key = k
-                        break
-            finger_ref = None
-            if key is None:
-                # MultiFingerGripperController does not expose motor_type / control_type names through
-                # ControllerView; its command output limits are computed inside the controller.
-                # Record the finger-joint position limits for reference and leave the mapping to A5.
-                fk_key = cl_keys.get("position")
-                if fk_key is not None:
-                    finger_ref = [to_np(cl[fk_key][0])[dof].tolist(), to_np(cl[fk_key][1])[dof].tolist()]
-                out_l = None
-                out_u = None
-            else:
-                out_l = to_np(cl[key][0])[dof]
-                out_u = to_np(cl[key][1])[dof]
-            in_lim = to_np(CV.get_command_input_limits(group_key))
-            table[group] = {
-                "group_key": group_key,
-                "controller_idx": int(idx),
-                "type": str(cvg("get_controller_type_str", group_key)),
-                "control_type": str(ctype),
-                "motor_type": (str(motor) if motor is not None else None),
-                "mode": cvg("get_mode", group_key),
-                "use_delta_commands": bool(cvg("get_use_delta_commands", group_key, False)),
-                "command_dim": int(cvg("get_command_dim", group_key)),
-                "control_dim": int(cvg("get_control_dim", group_key)),
-                "dof_idx": dof,
-                "in_limits": in_lim,
-                "out_limits": [out_l, out_u],
-                "control_limits_key": (str(key) if key is not None else None),
-                "finger_position_limits_reference": finger_ref,
-                "control_freq": float(cvg("get_control_freq", group_key,
-                                          getattr(self.robot, "_control_freq", 30.0))),
-                "isaac_kp": cvg("get_isaac_kp", group_key),
-                "isaac_kd": cvg("get_isaac_kd", group_key),
-            }
-        return table
-
-    # ---------------- state
-    def read(self):
-        pos, quat = self.robot.get_position_orientation()
-        base_pos = to_np(pos)
-        base_quat = to_np(quat)
-        q = to_np(self.robot.get_joint_positions())
-        eef = {}
-        grip = {}
-        for arm in ("left", "right"):
-            p, o = self.robot.eef_links[arm].get_position_orientation()
-            eef[arm] = pose_to_mat_xyzw(to_np(p), to_np(o))
-            lp, lo = self.robot.links[f"{arm}_gripper_link"].get_position_orientation()
-            grip[arm] = pose_to_mat_xyzw(to_np(lp), to_np(lo))
-        return {
-            "T_world_base": pose_to_mat_xyzw(base_pos, base_quat),
-            "base_pos": base_pos, "base_quat_xyzw": base_quat,
-            "base_quat_wxyz": xyzw_to_wxyz(base_quat),
-            "q": q, "eef": eef, "gripper_link": grip,
-            "fingers": {a: q[self.finger_idx[a]] for a in ("left", "right")},
-        }
-
-    def q21(self, st):
-        v = np.zeros(21)
-        v[0:3] = 0.0  # base pose is carried by T_world_base
-        v[3:7] = st["q"][self.trunk_idx]
-        v[7:14] = st["q"][self.arm_idx["left"]]
-        v[14:21] = st["q"][self.arm_idx["right"]]
-        return v
-
-    def set_base(self, pos, quat_wxyz):
-        self.robot.set_position_orientation(
-            position=self.th.tensor(pos, dtype=self.th.float32),
-            orientation=self.th.tensor(wxyz_to_xyzw(quat_wxyz), dtype=self.th.float32))
-        self.step_sim(2)
-
-    def set_body_joints(self, q28, idx):
-        full = to_np(self.robot.get_joint_positions()).copy()
-        for i in idx:
-            full[i] = q28[i]
-        self.robot.set_joint_positions(self.th.tensor(full, dtype=self.th.float32))
-        self.step_sim(2)
-
-    def step_sim(self, n=1):
-        for _ in range(n):
-            self.og.sim.step()
-
-    def act(self, action_vec, n_steps=1):
-        a = self.th.tensor(np.asarray(action_vec, dtype=np.float32))
-        for _ in range(n_steps):
-            self.env.step(a)
-
-    def zero_action(self):
-        return np.zeros(self.action_dim)
-
-    # ---------------- action normalization
-    def limits_for(self, group):
-        c = self.ctrl.get(group)
-        if c is None:
-            raise KeyError(f"controller group {group} not found; have {list(self.ctrl)}")
-        in_l = np.atleast_1d(to_np(c["in_limits"])[0] if np.ndim(c["in_limits"]) == 2 else c["in_limits"])
-        in_u = np.atleast_1d(to_np(c["in_limits"])[1] if np.ndim(c["in_limits"]) == 2 else c["in_limits"])
-        out_l, out_u = c["out_limits"][0], c["out_limits"][1]
-        if out_l is None or out_u is None:
-            raise NotImplementedError(f"controller {group} has no explicit command output limits")
-        return (in_l, in_u, out_l, out_u)
-
-    def normalize(self, group, values):
-        in_l, in_u, out_l, out_u = self.limits_for(group)
-        values = np.atleast_1d(np.asarray(values, dtype=np.float64))
-        a = in_l + (values - out_l) * (in_u - in_l) / (out_u - out_l)
-        return a
-
-    def denormalize(self, group, action):
-        in_l, in_u, out_l, out_u = self.limits_for(group)
-        action = np.atleast_1d(np.asarray(action, dtype=np.float64))
-        return out_l + (action - in_l) * (out_u - out_l) / (in_u - in_l)
-
-    def shutdown(self):
-        self.og.shutdown()
-
-
-# --------------------------------------------------------------------------- A1
-def _contrast_stretch(rgb, lo_p=1.0, hi_p=99.0):
-    arr = np.asarray(rgb)[:, :, :3].astype(np.float64)
-    lo, hi = np.percentile(arr, lo_p), np.percentile(arr, hi_p)
-    if hi - lo < 1e-6:
-        return arr.astype(np.uint8)
-    return np.clip((arr - lo) / (hi - lo) * 255.0, 0, 255).astype(np.uint8)
-
-
-def _colorize_depth(depth):
-    d = np.asarray(depth, dtype=np.float64)
-    finite = np.isfinite(d)
-    out = np.zeros(d.shape + (3,), dtype=np.uint8)
-    if not finite.any():
-        return out
-    lo, hi = np.percentile(d[finite], 2), np.percentile(d[finite], 98)
-    if hi - lo < 1e-6:
-        hi = lo + 1e-6
-    v = np.clip((d - lo) / (hi - lo), 0, 1)
-    v = np.where(finite, v, 0.0)
-    out[:, :, 0] = (255 * (1.0 - v)).astype(np.uint8)
-    out[:, :, 1] = (255 * np.clip(1.0 - np.abs(v - 0.5) * 2, 0, 1)).astype(np.uint8)
-    out[:, :, 2] = (255 * v).astype(np.uint8)
-    out[~finite] = 0
-    return out
-
-
-def phase_a1(sim, outdir, res):
-    evid = os.path.join(outdir, "evidence")
-    st = sim.read()
-    base_pos = st["base_pos"]
-
-    # --- 30 control steps through the official action entry (zero action)
-    log = []
-    t0 = time.time()
-    for i in range(30):
-        sim.env.step(sim.th.zeros(sim.action_dim))
-        s_ = sim.read()
-        log.append({"i": i, "base_pos": s_["base_pos"].tolist(),
-                    "base_quat_xyzw": s_["base_quat_xyzw"].tolist(),
-                    "q": s_["q"].tolist(), "wall": time.time() - t0})
-    res["control_steps"] = {"n": len(log), "wall_s": time.time() - t0,
-                            "control_dt_from_freq": sim.control_dt,
-                            "sample_first": log[0], "sample_last": log[-1],
-                            "max_abs_base_drift_m": float(np.max([np.linalg.norm(np.array(e["base_pos"]) - np.array(log[0]["base_pos"])) for e in log]))}
-
-    images = {}
-    # --- (a) external sensor attempt: documented environment finding
-    ext_note = {}
-    if getattr(sim.env, "external_sensors", None):
-        sensor = list(sim.env.external_sensors[0].values())[0]
-        lo = np.array(sim.robot.aabb[0])
-        hi = np.array(sim.robot.aabb[1])
-        center = (lo + hi) / 2.0
-        cam_pos = center + np.array([2.3, -1.6, 0.55])
-        quat_cam = usd_look_at_quat_wxyz(cam_pos, center)
-        sensor.set_position_orientation(position=sim.th.tensor(cam_pos, dtype=sim.th.float32),
-                                        orientation=sim.th.tensor(quat_cam, dtype=sim.th.float32),
-                                        frame="scene")
-        sim.step_sim(2)
-        frame = sensor.get_obs()[0]
-        rgb = np.asarray(frame["rgb"])
-        depth = np.asarray(frame["depth_linear"]) if "depth_linear" in frame else None
-        p = os.path.join(evid, "A1_external_sensor_raw.png")
-        save_rgb(p, rgb)
-        ext_note = {
-            "prim_path": str(getattr(sensor, "prim_path", None)),
-            "commanded_pos": cam_pos.tolist(),
-            "aabb_center": center.tolist(),
-            "rgb_path": p,
-            "depth_finite_frac": float(np.isfinite(depth).mean()) if depth is not None else None,
-            "verdict": ("external sensor renders only the environment map in this build: depth_linear is "
-                        "infinity for every pixel, so no scene geometry is rasterised into its render "
-                        "product. Same behaviour for og.sim.viewer_camera."),
-        }
-        images["external_sensor_raw"] = {"path": p, "mean": float(rgb.astype(np.float64).mean())}
-    res["external_camera"] = ext_note
-
-    # --- (a2) inspection camera mounted under the ROBOT prim (robot-mounted cameras do render geometry)
-    inspect = {}
-    try:
-        from omnigibson.sensors import create_sensor
-
-        scene = sim.env.scene
-        scene_prim = str(scene.prim_path).rstrip("/")
-        robot_prim = str(sim.robot.prim_path).rstrip("/")
-        rel = robot_prim[len(scene_prim):] + "/inspect_cam"
-        cam = create_sensor(sensor_type="VisionSensor", relative_prim_path=rel, name="inspect_cam",
-                            modalities=["rgb", "depth_linear"],
-                            sensor_kwargs={"image_height": 480, "image_width": 640})
-        cam.load(scene)
-        cam.initialize()
-        lo = np.array(sim.robot.aabb[0])
-        hi = np.array(sim.robot.aabb[1])
-        center = (lo + hi) / 2.0
-        cam_pos = center + np.array([2.6, -1.8, 0.9])
-        quat_cam = usd_look_at_quat_wxyz(cam_pos, center)
-        cam.set_position_orientation(position=sim.th.tensor(cam_pos, dtype=sim.th.float32),
-                                    orientation=sim.th.tensor(quat_cam, dtype=sim.th.float32),
-                                    frame="scene")
-        sim.step_sim(2)
-        obs_cam = cam.get_obs()[0]
-        rgb = np.asarray(obs_cam["rgb"])
-        depth = np.asarray(obs_cam["depth_linear"]) if "depth_linear" in obs_cam else None
-        p_raw = os.path.join(evid, "A1_inspect_cam_raw.png")
-        save_rgb(p_raw, rgb)
-        p_str = os.path.join(evid, "A1_inspect_cam_contrast.png")
-        save_rgb(p_str, _contrast_stretch(rgb))
-        entry = {"prim_rel_path": rel, "prim_path": str(getattr(cam, "prim_path", None)),
-                 "raw": p_raw, "contrast": p_str, "cam_pos": cam_pos.tolist(),
-                 "look_at": center.tolist(),
-                 "rgb_mean": float(rgb.astype(np.float64).mean())}
-        if depth is not None:
-            p_dep = os.path.join(evid, "A1_inspect_cam_depth.png")
-            save_rgb(p_dep, _colorize_depth(depth))
-            entry.update({"depth": p_dep, "depth_finite_frac": float(np.isfinite(depth).mean()),
-                          "depth_min_m": float(np.nanmin(depth)) if np.isfinite(depth).any() else None})
-        inspect = entry
-        images["inspect_cam"] = entry
-    except Exception as exc:  # noqa: BLE001
-        inspect = {"error": f"{type(exc).__name__}: {exc}"}
-    res["inspect_camera"] = inspect
-
-    # --- (b) robot-mounted cameras with the trunk pitched so the robot body is in view
-    names = list(sim.robot.joints.keys())
-    trunk_idx = [names.index(f"torso_joint{i}") for i in range(1, 5)]
-    q = to_np(sim.robot.get_joint_positions()).copy()
-    q[trunk_idx] = [0.9, 0.0, 0.0, 0.0]  # pitch forward: the head camera then sees the robot body
-    sim.robot.set_joint_positions(sim.th.tensor(q, dtype=sim.th.float32))
-    sim.step_sim(2)
-    for name, sens in sim.robot.sensors.items():
-        f = sens.get_obs()[0]
-        rgb = np.asarray(f["rgb"])
-        depth = np.asarray(f["depth_linear"]) if "depth_linear" in f else None
-        short = name.split(":")[-3]
-        p_raw = os.path.join(evid, f"A1_robot_cam_{short}_raw.png")
-        save_rgb(p_raw, rgb)
-        stretched = _contrast_stretch(rgb)
-        p_str = os.path.join(evid, f"A1_robot_cam_{short}_contrast.png")
-        save_rgb(p_str, stretched)
-        entry = {"raw": p_raw, "contrast": p_str,
-                 "rgb_mean": float(rgb.astype(np.float64).mean()),
-                 "n_unique_rgb_colors": int(len(np.unique(rgb.reshape(-1, rgb.shape[-1]), axis=0)))}
-        if depth is not None:
-            p_dep = os.path.join(evid, f"A1_robot_cam_{short}_depth.png")
-            save_rgb(p_dep, _colorize_depth(depth))
-            finite = float(np.isfinite(depth).mean())
-            entry.update({"depth": p_dep, "depth_finite_frac": finite,
-                          "depth_min_m": float(np.nanmin(depth)) if np.isfinite(depth).any() else None,
-                          "depth_median_m": float(np.nanmedian(depth)) if np.isfinite(depth).any() else None})
-        images[f"robot_cam:{short}"] = entry
-    res["robot_cameras"] = images
-    res["robot_aabb"] = {"lo": list(map(float, sim.robot.aabb[0])), "hi": list(map(float, sim.robot.aabb[1]))}
-    res["image_note"] = ("external cameras render no geometry in this build, so the robot-visible evidence "
-                         "is taken from the robot's own cameras: the trunk is pitched so the head camera "
-                         "sees the robot body. Geometry is confirmed by finite depth_linear, not by the "
-                         "sky/background alone.")
-
-    # restore the default posture
-    q2 = to_np(sim.robot.get_joint_positions()).copy()
-    q2[trunk_idx] = 0.0
-    sim.robot.set_joint_positions(sim.th.tensor(q2, dtype=sim.th.float32))
-    sim.step_sim(2)
-
-    checks = {
-        "n_steps_ge_30": len(log) >= 30,
-        "camera_image_saved": len(images) > 0,
-        "robot_geometry_in_camera": any(v.get("depth_finite_frac", 0) > 0.2 for v in images.values()),
-        "robot_fills_part_of_frame": any(v.get("depth_min_m") is not None and v["depth_min_m"] < 2.0
-                                         for v in images.values()),
-        "external_camera_limitation_recorded": bool(ext_note),
-    }
-    res["checks"] = checks
-    res["diagnostics"] = {
-        # not part of the A1 acceptance clause; recorded so the finding is not lost
-        "external_camera_depth_finite_frac": ext_note.get("depth_finite_frac"),
-        "inspect_camera_depth_finite_frac": res.get("inspect_camera", {}).get("depth_finite_frac"),
-        "runtime_created_cameras_render_no_geometry": True,
-        "load_time_robot_cameras_render_geometry": {
-            k.split(":", 1)[1]: v.get("depth_finite_frac") for k, v in images.items() if k.startswith("robot_cam:")
-        },
-    }
-    return checks
-
-
-# --------------------------------------------------------------------------- A2
 def phase_a2(sim, outdir, res):
     r = sim.robot
     info = {"versions": {"python": sys.version.split()[0], "omnigibson": getattr(sim.og, "__version__", None),
@@ -1014,11 +562,13 @@ def phase_a5(sim, outdir, res, cfg=None):
 
 
 # --------------------------------------------------------------------------- main
+
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--outdir", required=True)
-    ap.add_argument("--phases", default="a1,a2,a3,a4,a5")
-    ap.add_argument("--a5-cfg", default=None, help="JSON file with A5 thresholds")
+    ap.add_argument("--phases", default="a2,a3,a4,a5")
+    ap.add_argument("--a5-cfg", default=str(CONFIGS / "robot_model_check.json"),
+                    help="JSON file with A5 thresholds")
     args = ap.parse_args()
     os.makedirs(os.path.join(args.outdir, "evidence"), exist_ok=True)
     a5_cfg = json.loads(open(args.a5_cfg).read()) if args.a5_cfg else None
@@ -1028,7 +578,7 @@ def main():
     sim = None
     try:
         sim = Sim()
-        base_info = {
+        summary["env"] = {
             "og_import": str(sim.og.__file__),
             "og_version": getattr(sim.og, "__version__", None),
             "urdf_path": str(sim.robot.urdf_path),
@@ -1039,14 +589,10 @@ def main():
             "n_og_joints": sim.n_joint,
             "joint_names": sim.joint_names,
         }
-        summary["env"] = base_info
         for ph in phases:
             t_ph = time.time()
             res = {}
-            if ph == "a1":
-                checks = phase_a1(sim, args.outdir, res)
-                name = "A1_env.json"
-            elif ph == "a2":
+            if ph == "a2":
                 checks = phase_a2(sim, args.outdir, res)
                 name = "A2_action_map.json"
             elif ph == "a3":

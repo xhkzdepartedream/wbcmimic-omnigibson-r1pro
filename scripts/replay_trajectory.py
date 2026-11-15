@@ -12,22 +12,33 @@ import traceback
 import numpy as np
 from scipy.spatial.transform import Rotation
 from wbog.seed_scene import array
-from wbog.contact_metrics import push_metrics
+from wbog.state_archive import state_at, state_count
+
+
+def validate_replay_input(original, saved_states):
+    """Require N actions and N+1 actual robot and serialized scene states."""
+    actions = original['actions']
+    if state_count(saved_states) != len(actions) + 1 or len(original['q']) != len(actions) + 1:
+        raise ValueError('Require N actions and N+1 saved states')
+    return actions
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--input',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--frame-stride',type=int,default=1,help='Save one real image every N control steps (30/N fps)')
+    p.add_argument('--video-width',type=int,default=1024)
+    p.add_argument('--video-height',type=int,default=768)
     args=p.parse_args()
-    args.out.mkdir(parents=True,exist_ok=False)
-    (args.out/'frames').mkdir()
+    if args.frame_stride<1 or min(args.video_width,args.video_height)<16:
+        p.error('Frame stride must be positive and image dimensions at least 16')
+    args.out.mkdir(parents=True,exist_ok=True)
+    (args.out/'frames').mkdir(exist_ok=True)
     cfg=json.loads((args.input/'config.json').read_text())
     original=np.load(args.input/'trajectory.npz')
-    saved_states=np.load(args.input/'sim_states.npz')['states']
-    actions=original['actions']
-    if len(saved_states)!=len(actions)+1 or len(original['q'])!=len(actions)+1:
-        raise ValueError('Require N actions and N+1 saved states')
+    saved_states=np.load(args.input/'sim_states.npz')
+    actions=validate_replay_input(original,saved_states)
     # A separate camera makes the base, arms and drawer visible together.
     cabinet_pos=original['cabinet_pose'][0,:3,3]
     base_pos=original['base'][0,:3,3]
@@ -40,9 +51,9 @@ def main():
     cfg['env']['external_sensors']=[dict(sensor_type='VisionSensor',name='contact_review',
         position=camera.tolist(),orientation=Rotation.from_matrix(np.column_stack([x,y,z])).as_quat().tolist(),
         pose_frame='world',include_in_obs=False,modalities=['rgb'],
-        sensor_kwargs=dict(image_height=384,image_width=512,horizontal_aperture=40.))]
+        sensor_kwargs=dict(image_height=args.video_height,image_width=args.video_width,horizontal_aperture=40.))]
     (args.out/'config.json').write_text(json.dumps(cfg,indent=2))
-    result=dict(stage='INDEPENDENT_ACTION_REPLAY',status='RUNNING',input=str(args.input),
+    result=dict(stage='INDEPENDENT_ACTION_REPLAY',status='RUNNING',input=str(args.input.resolve()),
                 executed_actions=0,whole_task_success=False)
     env=None;records=[];started=time.monotonic();final_info=None
     try:
@@ -56,12 +67,16 @@ def main():
         robot=env.scene.robots[0]
         og.sim.stop();robot.base_footprint_link.mass=250.;og.sim.play()
         env.reset(get_obs=False)
-        og.sim.load_state(torch.tensor(saved_states[0],dtype=torch.float32),serialized=True)
+        og.sim.load_state(torch.tensor(state_at(saved_states,0),dtype=torch.float32),serialized=True)
         og.sim.render()
         cabinet=env.task.object_scopes[0]['cabinet.n.01_1']
         adapter=BehaviorSim(env,cfg['robots'][0],cabinet)
         records.append(adapter.record())
         review=env._external_sensors[0]['contact_review']
+        capture=dict(control_dt=adapter.control_dt,frame_stride=args.frame_stride,
+                     fps=1/(adapter.control_dt*args.frame_stride),camera='external_oblique',
+                     width=args.video_width,height=args.video_height)
+        (args.out/'video_capture.json').write_text(json.dumps(capture,indent=2))
         def image(k):
             from PIL import Image
             obs,_=review.get_obs()
@@ -72,7 +87,7 @@ def main():
             final_info=infos[0]
             records.append(adapter.record())
             result['executed_actions']=k+1
-            if (k+1)%15==0 or k+1==len(actions): image(k+1)
+            if (k+1)%args.frame_stride==0 or k+1==len(actions): image(k+1)
             if (k+1)%150==0: print('REPLAY_PROGRESS',k+1,records[-1]['cabinet_q'].tolist(),flush=True)
             if bool(array(terminated).any()) or bool(array(truncated).any()):
                 raise RuntimeError('ENVIRONMENT_TERMINATED')
@@ -84,13 +99,9 @@ def main():
                 actual['base'][k,:3,3]-original['base'][k,:3,3])),base_orientation_error_rad=angle,
                 joint_max_error_rad=float(np.max(np.abs(actual['q'][k]-original['q'][k]))),
                 cabinet_joint_max_error_m=float(np.max(np.abs(actual['cabinet_q'][k]-original['cabinet_q'][k])))))
-        metrics=push_metrics(actual,adapter.control_dt)
-        (args.out/'contact_metrics.json').write_text(json.dumps(metrics,indent=2))
-        final=checks[-1]
-        closed=metrics['closed'] and not bool(cabinet.states[Open].get_value())
-        passed=closed and final['base_position_error_m']<=.02 and final['base_orientation_error_rad']<=np.deg2rad(3.) and final['cabinet_joint_max_error_m']<=.01
-        result.update(status='PASS' if passed else 'ACCEPTANCE_FAILED',samples=checks,subtask_closed=closed,
-                      contact_coordination=metrics['passed'],final_task_info=str(final_info))
+        result.update(status='COMPLETED',samples=checks,
+                      closed_predicate=not bool(cabinet.states[Open].get_value()),
+                      final_task_info=str(final_info))
     except BaseException as exc:
         result.update(status='FAILED',error=repr(exc),traceback=traceback.format_exc())
         print(result['traceback'],flush=True)

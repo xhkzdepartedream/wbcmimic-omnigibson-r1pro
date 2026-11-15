@@ -3,7 +3,7 @@ from pathlib import Path
 import copy
 import numpy as np
 from .robot_model import R1ProModel,TRUNK_JOINT_NAMES,ARM_JOINT_NAMES
-from run_a_all import Sim,to_np
+from .simulation_base import Sim,to_np
 
 class OfficialSim(Sim):
     def __init__(self):

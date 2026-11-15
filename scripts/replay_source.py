@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute ep543 source actions and preserve actual world targets / contact states.
+"""Execute selected source actions and preserve world targets / contact states.
 
 Run on robotnet only, via launch_source_replay.py. This checks source recovery,
 not augmentation. A truncated close-drawer prefix is not whole-task success.
@@ -13,27 +13,34 @@ import traceback
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
-from wbog.seed_scene import (ROOT, array, configuration, episode543, restore, robot_record)
+from wbog.seed_scene import (array, configuration, load_episode, source_episode, restore, robot_record)
 from wbog.robot_model import R1ProModel
+from wbog.state_archive import save_states
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--out', type=Path, required=True)
+    ap.add_argument('--episode', type=int, choices=[543, 577], default=543)
     ap.add_argument('--steps', type=int, default=5000)
     ap.add_argument('--snapshot-start', type=int, default=4400)
     ap.add_argument('--resolution', type=int, default=256)
     args = ap.parse_args()
-    args.out.mkdir(parents=True, exist_ok=False)
+    if args.steps <= 0 or args.snapshot_start < 1 or args.resolution <= 0:
+        ap.error('steps and resolution must be positive; snapshot-start must be >= 1')
+    seed = source_episode(args.episode)
+    args.out.mkdir(parents=True, exist_ok=True)
     frames = args.out / 'frames'
-    frames.mkdir()
-    actions, source = episode543()
+    frames.mkdir(exist_ok=True)
+    actions, source = load_episode(seed.episode)
     n = min(args.steps, len(actions))
     if not 0 <= n <= len(actions):
         raise ValueError('Invalid replay length')
-    cfg = configuration(args.resolution)
+    cfg = configuration(args.resolution, instance_id=seed.instance_id)
     (args.out / 'config.json').write_text(json.dumps(cfg, indent=2))
-    result = {'stage': 'SOURCE_REPLAY', 'episode': 543, 'requested_actions': n,
+    result = {'stage': 'SOURCE_REPLAY', 'episode': seed.episode, 'instance_id': seed.instance_id, 'requested_actions': n,
+              'source_data': str(seed.data), 'source_video': str(seed.video),
+              'source_video_start_s': seed.video_start_s, 'snapshot_start': args.snapshot_start,
               'total_source_actions': len(actions), 'completed_actions': 0, 'status': 'STARTING',
               'target_semantics': 'FK of source absolute joint-position command at actual replayed base pose',
               'whole_task_success': False, 'camera_head_aperture': 40., 'collection_base_mass_kg': 250.}
@@ -47,6 +54,11 @@ def main():
         (args.out / 'summary.json').write_text(json.dumps(result, indent=2))
 
     def flush():
+        result['completed_actions'] = max(0, len(records) - 1)
+        if snapshots:
+            lengths = [len(s) for s in snapshots]
+            result['snapshot_state_length_range'] = [min(lengths), max(lengths)]
+        write_summary()
         if records:
             arrays = {k: np.stack([s[k] for s in records]) for k in records[0]}
             np.savez_compressed(args.out / 'trajectory.npz', **arrays,
@@ -54,8 +66,7 @@ def main():
                                 command_eef_world=np.asarray(command_goals),
                                 source_observation=source[:len(records)])
         if snapshots:
-            np.savez_compressed(args.out / 'scene_states.npz', frame=np.asarray(snapshot_frames),
-                                states=np.stack(snapshots))
+            save_states(args.out / 'scene_states.npz', snapshots, frame=np.asarray(snapshot_frames))
         (args.out / 'contact_events.json').write_text(json.dumps(contact_events))
         write_summary()
 
@@ -67,7 +78,7 @@ def main():
         gm.USE_GPU_DYNAMICS = False
         print('REPLAY_STEP creating_environment', flush=True)
         env = og.Environment(configs=cfg)
-        robot, idx, cabinet, tro = restore(env, source[0])
+        robot, idx, cabinet, tro = restore(env, source[0], instance_id=seed.instance_id)
         model = R1ProModel(str(robot.urdf_path))
         np.savez_compressed(args.out / 'initial_sim_state.npz', state=array(og.sim.dump_state(serialized=True)))
         first = robot_record(robot, idx, cabinet)
@@ -93,14 +104,16 @@ def main():
             return a
 
         rgb = image(0)
-        import run_restore_ep543 as old
-        src,_,_ = old.source_frame()
+        from wbog.scene_restore import source_frame as _source_frame
+        src,src_frame,src_ms = _source_frame(video=seed.video, episode_start_s=seed.video_start_s)
+        result['source_video_decoded_frame'] = src_frame
+        result['source_video_decoded_ms'] = src_ms
         src_im = Image.fromarray(src).resize((512,512))
         sim_im = Image.fromarray(rgb).resize((512,512))
         panel = Image.new('RGB', (1024,540), 'white')
         panel.paste(src_im, (0,28)); panel.paste(sim_im, (512,28))
         d=ImageDraw.Draw(panel)
-        d.text((10,6),'Source ep543 first frame',fill='black')
+        d.text((10,6),f'Source ep{seed.episode} first frame',fill='black')
         d.text((522,6),'Restored; head aperture=40.0',fill='black')
         panel.save(args.out / 'first_frame_comparison.png')
         if result['initial_actual_joint_max_error_rad'] > .005 or max(result['initial_relative_eef_error_m']) > .01:
@@ -124,7 +137,7 @@ def main():
                     'interval_pairs': sorted(RigidContactAPI.get_contact_pairs(0, links, {cabinet}, current_only=False))}
                     for side,links in hand_links.items()}
                 contact_events.append({'frame':i+1,'contacts':events})
-            if (i+1) % 150 == 0 or i+1 in [4451,4641,4793,4919,n]:
+            if (i+1) % 150 == 0 or i+1 in (*seed.milestone_frames, n):
                 image(i+1)
                 errs=[float(np.linalg.norm(current['eef_relative'][j,:3,3]-source[min(i+1,len(source)-1),s:s+3]))
                       for j,s in enumerate([17,42])]
@@ -151,10 +164,17 @@ def main():
         print(result['traceback'],flush=True)
         raise
     finally:
-        flush()
-        if env is not None:
-            print('REPLAY_STEP shutdown',flush=True)
-            og.shutdown()
+        try:
+            flush()
+        except Exception as exc:
+            result.update(status='FAILED', artifact_write_error=repr(exc),
+                          artifact_write_traceback=traceback.format_exc())
+            write_summary()
+            raise
+        finally:
+            if env is not None:
+                print('REPLAY_STEP shutdown',flush=True)
+                og.shutdown()
 
 if __name__=='__main__':
     main()

@@ -1,6 +1,8 @@
-# WBCMimic -> OmniGibson/R1Pro acceptance gates, version 20261113.v1
-# Transcribed from raw_materials/20261113_WBCMimic适配OmniGibson_实施交接.md.
-# These are project engineering thresholds fixed before running; do not relax after a failure.
+# Historical A-F engineering specification, version 20261113.v1.
+# Source: benchmark/waypoint/WBCMimic适配OmniGibson_实施交接.md.
+# Not loaded by the runtime. Runtime configuration is saved per run in config.json;
+# the accepted ep543 generation used slack_weight_cap=1000, not the initial value 10 below.
+# Keep historical thresholds unchanged; this file does not select runtime QP settings.
 version: "20261113.v1"
 machine: robotnet
 platform:

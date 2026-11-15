@@ -2,3 +2,10 @@ runs/
 logs/
 __pycache__/
 *.pyc
+data/
+hf_ep543
+hf_ep577
+hf_meta
+
+# 实验产物：轨迹、帧、视频、快照。只保留代码与索引文档。
+outputs/
