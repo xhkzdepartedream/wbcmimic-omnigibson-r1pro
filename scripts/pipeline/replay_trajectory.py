@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Independently restore a saved initial simulator state and re-execute its actions.
+"""独立复原保存的初始仿真状态，再把这串动作重放一遍。
 
-No QP, source demonstrations or per-step state resets are used. Five time
-samples and the final drawer/base errors are compared with the saved rollout.
+不用 QP、不用源示范，也不在每一步之间重置状态。回放结束后抽 5 个时间点，
+连同终点一起比较底盘位姿、关节角与抽屉关节相对保存轨迹的误差。
 """
 import argparse
 import json
@@ -16,7 +16,7 @@ from wbog.state_archive import state_at, state_count
 
 
 def validate_replay_input(original, saved_states):
-    """Require N actions and N+1 actual robot and serialized scene states."""
+    """要求 N 个动作配 N+1 个实际机器人状态与 N+1 个序列化场景状态。"""
     actions = original['actions']
     if state_count(saved_states) != len(actions) + 1 or len(original['q']) != len(actions) + 1:
         raise ValueError('Require N actions and N+1 saved states')
@@ -39,7 +39,7 @@ def main():
     original=np.load(args.input/'trajectory.npz')
     saved_states=np.load(args.input/'sim_states.npz')
     actions=validate_replay_input(original,saved_states)
-    # A separate camera makes the base, arms and drawer visible together.
+    # 单独架一台相机，让底盘、双臂和抽屉同时进入画面。
     cabinet_pos=original['cabinet_pose'][0,:3,3]
     base_pos=original['base'][0,:3,3]
     away=base_pos-cabinet_pos;away[2]=0.;away/=np.linalg.norm(away)

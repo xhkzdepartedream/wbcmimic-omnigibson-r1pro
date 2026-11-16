@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
-"""Start one bounded WBC contact-generation attempt and persist its real result.
+"""启动一次有界 WBC 接触增广尝试，并把真实结果落盘。
 
-Use --detach from SSH. All stdio is detached; a zero Python process status alone
-is insufficient: the worker must report COMPLETED (or legacy PASS).
-Quality assessment is a separate offline step and never changes this exit code.
+从 SSH 里调用时用 ``--detach``：标准输入输出全部脱离，只看 Python 进程返回 0
+不够——worker 还必须报告 COMPLETED（或旧版的 PASS）。质量评估是另一条离线步骤，
+不会改变这里的退出码。
 
-The run directory is reserved atomically by whichever process runs first; the detached
-child inherits the reservation token and uses that same directory. A later call with the
-same name is refused and never overwrites existing files.
+运行目录由先跑起来的那个进程原子预留，detach 出来的子进程继承同一个 token、
+使用同一个目录。之后再用同样的名字调用会被拒绝，绝不覆盖已有文件。
 """
 import argparse
 import json
 import sys
 from pathlib import Path
 
-from scripts import _common
+from scripts.tools import _common
 from wbog.project_paths import RUN_SOURCE_REPLAY
 
 
@@ -43,7 +42,7 @@ def main():
     exit_path=out/'exit_code'
     log=out/'launch.log'
     if a.detach:
-        child=_common.launch_child('scripts.launch_generation',
+        child=_common.launch_child('scripts.tools.launch_generation',
             ['--name',a.name,'--source',str(a.source),
              '--start-frame',str(a.start_frame),'--end-frame',str(a.end_frame),
              '--slack-weight-cap',str(a.slack_weight_cap),
@@ -56,12 +55,12 @@ def main():
         print(json.dumps({'launcher_pid':child.pid,'run':str(out),'log':str(log)}))
         return 0
     if a.replay_input:
-        rc=_common.run_worker(_common.worker_spec('scripts.replay_trajectory'),
+        rc=_common.run_worker(_common.worker_spec('scripts.pipeline.replay_trajectory'),
             ['--input',str(a.replay_input),'--out',str(out),
              '--frame-stride',str(a.frame_stride),'--video-width',str(a.video_width),
              '--video-height',str(a.video_height)],out,token)
     else:
-        rc=_common.run_worker(_common.worker_spec('scripts.generate_trajectory'),
+        rc=_common.run_worker(_common.worker_spec('scripts.pipeline.generate_trajectory'),
             ['--out',str(out),'--source',str(a.source),
              '--start-frame',str(a.start_frame),'--end-frame',str(a.end_frame),
              '--slack-weight-cap',str(a.slack_weight_cap),

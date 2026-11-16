@@ -1,4 +1,11 @@
-"""R1Pro adapter using the installed official eval/r1pro.yaml, not A's custom limits."""
+"""使用已安装的官方 eval/r1pro.yaml（而非 A 组的自定义限位）的 R1Pro 适配器。
+
+继承 ``Sim``，直接按官方配置搭建只含 R1Pro 的 OmniGibson 环境，并把官方
+动作语义暴露成 21 维速度指令：``action(st, u, grippers, idle_reference)`` 取
+21 维速度（前 3 维为底盘、其后 18 维为上半身关节）与 23 维机器人动作之间的
+映射，底盘按控制器输入限位归一化，上半身关节为物理弧度。同样校验 action_dim
+必须为 23 且 action_normalize 必须为 False。
+"""
 from pathlib import Path
 import copy
 import numpy as np
@@ -15,7 +22,7 @@ class OfficialSim(Sim):
         self.config_path=Path(og.__file__).parent/'eval/r1pro.yaml'
         spec=yaml.safe_load(self.config_path.read_text())
         spec.pop('eval',None)
-        # Only sensor resolution changes; all robot/controller action semantics remain official.
+        # 只改传感器分辨率；机器人/控制器的动作语义全部保持官方设定。
         spec['sensor_config']['VisionSensor']['sensor_kwargs'].update(image_height=128,image_width=128)
         spec['obs_modalities']=['proprio','rgb','depth_linear']
         self.robot_config=copy.deepcopy(spec)
@@ -43,7 +50,7 @@ class OfficialSim(Sim):
     def action(self,st,u,grippers=None,idle_reference=None):
         u=np.asarray(u,dtype=float)
         if u.shape!=(21,) or not np.isfinite(u).all(): raise ValueError('invalid speed')
-        # Base stays locally normalized by its controller. Upper joints are physical radians.
+        # 底盘仍由它自己的控制器做局部归一化；上半身关节是物理弧度。
         a=np.zeros(23)
         low,high=self.base_output; il,ih=self.base_input
         a[self.action_idx['base']]=il+(u[:3]-low)*(ih-il)/(high-low)

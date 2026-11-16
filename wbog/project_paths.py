@@ -1,9 +1,8 @@
-"""Single source of project-root-relative paths.
+"""项目根目录相对路径的唯一来源。
 
-Everything that used to be hard-coded (``Path('/home/binjie/yyl/wbcmimic_og')``,
-the retired ``hf_*`` aliases, ``root / 'runs'``) resolves through this module.
-The root is located from this file's position, so the project can be moved
-without touching call sites.
+以前硬编码的路径（``Path('/home/binjie/yyl/wbcmimic_og')``、已废弃的 ``hf_*`` 别名、
+``root / 'runs'``）现在都经由本模块解析。根目录由本文件所在位置推导，因此整个项目
+可以整体搬移而不必改动任何调用点。
 """
 from pathlib import Path
 
@@ -25,7 +24,7 @@ DOCS = PROJECT / "docs"
 
 BEHAVIOR = Path("/home/binjie/BEHAVIOR-1K")
 
-# Downloaded LeRobot episode shards (structure preserved from the HF mirror download).
+# 已下载的 LeRobot episode 分片（保留自 HuggingFace 镜像下载时的目录结构）。
 EP543_DATA = EP543 / "data" / "chunk-002" / "file-009.parquet"
 EP577_DATA = EP577 / "data" / "chunk-002" / "file-011.parquet"
 EP543_ZED_RGB = (
@@ -36,11 +35,11 @@ EP577_ZED_RGB = (
 )
 META_EPISODES = META / "meta" / "episodes"
 
-# Source episode 543 starts at this offset of the zed video; used for the first-frame panel.
+# 源 episode 543 在 zed 视频中的起始偏移；用于首帧对比图。
 SOURCE_EPISODE_START_S = 1909.5
 
-# Retained results. New experiments still write to RUNS; a run is promoted into
-# RETAINED after acceptance and selection. See outputs/retained/organization.json.
+# 保留的结果。新实验仍然写入 RUNS；一次运行在通过验收与筛选之后才被提升进
+# RETAINED。参见 outputs/retained/organization.json。
 RETAINED = OUTPUTS / "retained"
 
 RUN_SOURCE_REPLAY = RETAINED / "ep543" / "source"

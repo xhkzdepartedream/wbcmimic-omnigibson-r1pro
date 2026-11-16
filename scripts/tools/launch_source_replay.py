@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
-"""Launch a detached, bounded source replay and persist its PID, log and exit code.
+"""启动一次有界的源示范回放（detach），并把 PID、日志与退出码落盘。
 
-Everything for one run lives in ``outputs/runs/<name>/``: config, stdout, launcher log,
-PID and exit code. The run directory is reserved atomically by whichever process runs
-first; the detached child inherits the reservation token. A later call with the same
-name is refused and never overwrites existing files.
+一次运行的全部文件都在 ``outputs/runs/<name>/``：配置、标准输出、启动器日志、
+PID 与退出码。运行目录由先跑起来的进程原子预留，detach 出来的子进程继承同一个
+token。之后再用同样的名字调用会被拒绝，绝不覆盖已有文件。
 """
 import argparse
 import json
 import sys
 
-from scripts import _common
+from scripts.tools import _common
 
 
 def checked_source_rc(out, rc):
-    """Kit can exit zero after a Python error; require a complete saved result."""
+    """Kit 有时在 Python 已经出错之后仍然返回 0，所以还要看结果是否完整。"""
     if rc:
         return rc
     try:
@@ -49,11 +48,11 @@ def main():
     pid=out/'launch.pid'
     exit_path=out/'exit_code'
     if a.detach:
-        child=_common.launch_child('scripts.launch_source_replay',
+        child=_common.launch_child('scripts.tools.launch_source_replay',
             ['--name',a.name,*replay_args],out/'launcher.log',token)
         print(json.dumps({'launcher_pid':child.pid,'run':str(out),'log':str(out/'launch.log')}))
         return 0
-    rc=_common.run_worker(_common.worker_spec('scripts.replay_source'),
+    rc=_common.run_worker(_common.worker_spec('scripts.pipeline.replay_source'),
         ['--out',str(out),*replay_args],out,token)
     rc=checked_source_rc(out,rc)
     exit_path.write_text(str(rc)+'\n')

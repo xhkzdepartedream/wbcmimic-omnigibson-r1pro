@@ -1,4 +1,13 @@
-"""Shared helpers: pose math, run directories, JSON evidence."""
+"""公共工具：位姿数学、运行目录、JSON 证据。
+
+三块内容：
+- 旋转/位姿：四元数（w, x, y, z）与旋转矩阵互换、位姿矩阵求逆、两旋转夹角（rad）、
+  SO(3) 对数映射、相机朝向四元数。
+- 证据落盘：``make_run_dir`` 按 ``<tag>_<时间戳>`` 建运行目录并预建 evidence 子目录，
+  ``write_json`` / ``read_json`` / ``save_rgb`` 读写结果。
+- 四元数次序：OmniGibson 用 (x, y, z, w)，本模块的 ``xyzw_to_wxyz`` / ``wxyz_to_xyzw``
+  与 ``pose_to_mat_xyzw`` 把这一转换收在一处，避免调用点各自手写。
+"""
 from __future__ import annotations
 
 import json
@@ -8,7 +17,7 @@ import time
 import numpy as np
 
 
-# ----------------------------------------------------------------------------- rotations
+# ----------------------------------------------------------------------------- 旋转
 def quat_wxyz_to_mat(q):
     w, x, y, z = [float(v) for v in q]
     n = np.sqrt(w * w + x * x + y * y + z * z)
@@ -79,14 +88,14 @@ def pose_inv(T):
 
 
 def rot_angle_between(R1, R2):
-    """Relative rotation angle in radians (never subtract quaternions)."""
+    """相对旋转角，单位 rad（绝不要用四元数相减）。"""
     R = np.asarray(R1, dtype=np.float64).T @ np.asarray(R2, dtype=np.float64)
     c = (np.trace(R) - 1.0) / 2.0
     return float(np.arccos(np.clip(c, -1.0, 1.0)))
 
 
 def rotvec_from_mat(R):
-    """Logarithm map SO(3) -> rotation vector (axis * angle)."""
+    """对数映射 SO(3) -> 旋转向量（轴 * 角度，单位 rad）。"""
     R = np.asarray(R, dtype=np.float64)
     c = np.clip((np.trace(R) - 1.0) / 2.0, -1.0, 1.0)
     theta = float(np.arccos(c))
@@ -95,7 +104,7 @@ def rotvec_from_mat(R):
             [R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]]
         ) * 0.5
     if np.pi - theta < 1e-6:
-        # near pi: use the symmetric part
+        # 接近 pi：用对称部分求解
         A = (R + np.eye(3)) / 2.0
         axis = np.sqrt(np.clip(np.diag(A), 0.0, None))
         k = int(np.argmax(axis))
@@ -108,9 +117,8 @@ def rotvec_from_mat(R):
 
 
 def look_at_quat_wxyz(eye, target, up=(0.0, 0.0, 1.0)):
-    """Camera convention used by OmniGibson VisionSensor: +Z forward, +X right? We return a
-    quaternion whose columns are (x=right, y=down, z=forward) following the standard
-    USD camera frame (-Y up, +Z forward)."""
+    """OmniGibson VisionSensor 所用的相机约定：+Z 朝前、+X 朝右？返回的四元数对应
+    列向量为 (x=右, y=下, z=前) 的旋转，遵循标准 USD 相机坐标系（-Y 朝上、+Z 朝前）。"""
     eye = np.asarray(eye, dtype=np.float64)
     target = np.asarray(target, dtype=np.float64)
     up = np.asarray(up, dtype=np.float64)
@@ -125,7 +133,7 @@ def look_at_quat_wxyz(eye, target, up=(0.0, 0.0, 1.0)):
     return mat_to_quat_wxyz(R)
 
 
-# ----------------------------------------------------------------------------- evidence
+# ----------------------------------------------------------------------------- 证据
 def make_run_dir(root, tag):
     os.makedirs(root, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
@@ -166,7 +174,7 @@ def save_rgb(path, rgb):
 
 
 def usd_look_at_quat_wxyz(eye, target, up=(0.0, 0.0, 1.0)):
-    """Quaternion for a USD camera prim (looks along -Z, +Y is up)."""
+    """USD 相机 prim 的四元数（朝 -Z 方向看，+Y 朝上）。"""
     eye = np.asarray(eye, dtype=np.float64)
     target = np.asarray(target, dtype=np.float64)
     up = np.asarray(up, dtype=np.float64)
@@ -192,5 +200,5 @@ def wxyz_to_xyzw(q):
 
 
 def pose_to_mat_xyzw(pos, quat_xyzw):
-    """OmniGibson stores quaternions as (x, y, z, w); this helper keeps the conversion in one place."""
+    """OmniGibson 把四元数存为 (x, y, z, w)；这个辅助函数把该转换收在一处。"""
     return pose_to_mat(pos, xyzw_to_wxyz(quat_xyzw))

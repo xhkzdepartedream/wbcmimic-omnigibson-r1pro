@@ -1,4 +1,12 @@
-"""Reject a moved cabinet if it introduces external overlap or loses contained items."""
+"""柜体被移动后，若引入外部重叠或丢失其内部容纳物体，则拒绝这次搬移。
+
+``external_overlaps`` 用 OmniGibson 物理后端的 overlap 查询枚举与柜体几何体
+相交的其他刚体（按 (link 路径, rigid body) 去重）；``move_cabinet`` 平移柜体后
+先做重叠检查，再让适配器空跑若干步让物理状态稳定，最后核对原先在柜体内的物体
+是否仍在、柜体根位姿与关节位置是否仍然稳定。返回的 report 字典里记录平移量、
+源/目标世界位姿、重叠集合、丢失的物体、稳定后的误差（m / rad）以及 valid 与
+reason 字段；任何失败都用 reason 字符串说明。
+"""
 import numpy as np
 from .seed_scene import array
 from .util import pose_to_mat_xyzw

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Run WBCMimic target replay in a selected restored close-drawer scene.
+"""在一个指定的、已复原的关抽屉场景里跑 WBCMimic 目标重放。
 
-Use the saved source command-FK targets, never source observed poses as targets.
-Run identity first. This entry always saves N actions with N+1 actual states,
-physical drawer-link contacts and serialized simulator states for replay.
-COMPLETED means all targets were executed and records saved, regardless of quality.
-Assess the saved arrays separately with scripts.assess_contact / validate_trajectory.
+目标是源示范里关节位置指令的正运动学结果，绝不拿源观测位姿当目标。先跑恒等那一条。
+本入口始终保存 N 个动作与 N+1 个实际状态，含物理抽屉接触对和可回放的序列化仿真状态。
+COMPLETED 只表示所有目标都执行完、记录已落盘，不含质量结论；质量要另外用
+``scripts.eval.assess_contact`` 与 ``scripts.eval.validate_trajectory`` 评估。
 """
 import argparse
 from dataclasses import asdict
@@ -99,14 +98,14 @@ def main():
         robot,idx,cabinet,tro=restore(env,initial_source_states[0],instance_id=seed.instance_id)
         og.sim.load_state(torch.tensor(state_at(snapshots,int(matches[0])),dtype=torch.float32),serialized=True)
         adapter=BehaviorSim(env,cfg['robots'][0],cabinet)
-        # A simulator step is necessary after load_state for OG spatial-state caches.
-        # Use the source command from the immediately preceding control interval.
+        # load_state 之后必须走一步仿真，OG 的空间状态缓存才会刷新。
+        # 这一步用的是紧邻的上一个控制周期里那条源指令。
         env.step(torch.tensor(source_actions[args.start_frame-1],dtype=torch.float32))
         first=adapter.record()
         restored_error=dict(base_m=float(np.linalg.norm(first['base'][:3,3]-source['base'][args.start_frame,:3,3])),
                             joint_rad=float(np.max(np.abs(first['q']-source['q'][args.start_frame]))))
         result['restored_after_refresh_error']=restored_error
-        # One refresh interval can move the robot. Reject gross state/layout mismatch.
+        # 一个刷新周期就可能让机器人偏移，这里拦的是明显的状态或布局不匹配。
         if restored_error['base_m']>.02 or restored_error['joint_rad']>.03:
             raise RuntimeError(f'Snapshot restoration mismatch: {restored_error}')
         old_object=first['cabinet_pose'].copy()

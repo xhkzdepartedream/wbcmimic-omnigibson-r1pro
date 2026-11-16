@@ -7,7 +7,7 @@ A1–A5 的实测结论归并。历史交接全文（`HANDOFF_A.md`）已删除�
 
 ```bash
 cd /home/binjie/yyl/wbcmimic_og
-/home/binjie/anaconda3/envs/behavior/bin/python -m scripts.verify_robot_model \
+/home/binjie/anaconda3/envs/behavior/bin/python -m scripts.checks.verify_robot_model \
   --outdir outputs/checks/$(date +%Y%m%d)_r1pro_model_recheck
 ```
 

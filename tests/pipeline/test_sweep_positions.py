@@ -1,9 +1,9 @@
-"""Sweep orchestration tests: classification, sequencing, resume and process cleanup.
+"""扫描编排测试：结局分类、阶段顺序、断点续跑与进程清理。
 
-Every simulation stage is replaced by a fake runner that fabricates exactly the files the
-real script would leave behind. This exercises what the sweep decides, not the
-simulator. The one test that really spawns processes only runs a short sleep worker, so
-no OmniGibson instance is ever created.
+每个仿真阶段都被替换成假 runner，只精确伪造真实脚本会留下的那些文件，因此测的是扫描的
+判定逻辑而不是仿真器。唯一真正派生子进程的用例只跑一个 sleep worker，不会创建 OmniGibson
+实例。夹具是本文件的 ``BASE`` 配置、``make_runner()`` 假阶段、``run_sweep()`` 驱动器、
+``_seed_*`` 预置目录助手和 ``SLOW_WORKER`` 脚本。
 """
 import contextlib
 import io as _io
@@ -19,10 +19,11 @@ from unittest import mock
 
 import numpy as np
 
-PROJECT = Path(__file__).resolve().parent.parent
+PROJECT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT))
 
-from scripts import sweep_positions as sweep  # noqa: E402
+from scripts.batch import sweep_positions as sweep_cli  # noqa: E402
+from wbog.evaluation import sweep  # noqa: E402
 
 BASE = {
     "sweep_id": "test_sweep",
@@ -49,7 +50,7 @@ BASE = {
 GEOM_REJECT = dict(valid=False, reason="NEW_EXTERNAL_OVERLAP", gen_rc=1, status="FAILED", actions=0)
 REL_REJECT = dict(valid=False, reason="INITIAL_RELATION_OR_STATE_CHANGED", gen_rc=1,
                   status="FAILED", actions=0)
-# New interface: COMPLETED means every target ran; quality comes from the offline check.
+# 新接口约定：COMPLETED 只表示所有目标点都跑过，质量由离线检查判定。
 FULL_PASS = dict(valid=True, gen_rc=0, status="COMPLETED", actions=777, waypoints=468,
                  structure=True, contact=True, closed=True, final="PASS")
 GEN_FAIL = dict(valid=True, gen_rc=1, status="FAILED", actions=12, waypoints=3,
@@ -63,6 +64,7 @@ FINAL_FAIL = dict(valid=True, gen_rc=0, status="COMPLETED", actions=777, waypoin
 
 
 def tag_of(directory):
+    """从 run 目录名 ``..._generate_<tag>_scan`` 中取出点位 tag。"""
     return Path(directory).name.split("_generate_")[1].rsplit("_scan", 1)[0]
 
 
@@ -74,12 +76,11 @@ CONTACT_METRICS = {"assessment_criterion": "r05_contact_following_v1",
 
 
 def make_runner(scenario, runs_root, calls):
-    """Fabricate exactly the files the current real stages leave behind.
+    """按当前真实阶段各自会留下的文件精确伪造产出。
 
-    The generator and replay write only completion records: status=COMPLETED, no contact
-    metrics and no contact_coordination. The validator owns the contact verdict and the
-    intermediate acceptance.json (INCOMPLETE / PENDING). The finalizer writes the final
-    PASS/FAIL.
+    生成与回放只写完成记录：status=COMPLETED，没有接触指标也没有 contact_coordination；
+    validator 负责接触结论和中间的 acceptance.json（INCOMPLETE / PENDING）；finalizer 写
+    最终的 PASS/FAIL。
     """
 
     def fake_run_command(cmd, log_path, timeout_s):
@@ -90,7 +91,7 @@ def make_runner(scenario, runs_root, calls):
         def arg(flag):
             return argv[argv.index(flag) + 1]
 
-        if module == "scripts.launch_generation":
+        if module == "scripts.tools.launch_generation":
             name = arg("--name")
             out = runs_root / name
             out.mkdir(parents=True, exist_ok=True)
@@ -139,7 +140,7 @@ def make_runner(scenario, runs_root, calls):
             (out / "exit_code").write_text(f"{spec['gen_rc']}\n")
             return spec["gen_rc"]
 
-        if module == "scripts.validate_trajectory":
+        if module == "scripts.eval.validate_trajectory":
             spec = scenario[tag_of(argv[-1])]
             run = Path(argv[-1])
             if spec.get("non_object_validation"):
@@ -156,7 +157,7 @@ def make_runner(scenario, runs_root, calls):
                 "strict_contact_coordination": bool(spec.get("contact")),
                 "assessment_criterion": "r05_contact_following_v1",
                 "contact_assessment": metrics}))
-            # The real validator always leaves this intermediate verdict.
+            # 真实 validator 总会留下这个中间结论。
             (run / "acceptance.json").write_text(json.dumps({
                 "artifact": bool(spec.get("structure")),
                 "subtask_closed": bool(spec.get("closed")),
@@ -164,7 +165,7 @@ def make_runner(scenario, runs_root, calls):
                 "independent_replay": "PENDING", "overall": "INCOMPLETE"}))
             return spec.get("check_rc", 0)
 
-        if module == "scripts.finalize_acceptance":
+        if module == "scripts.eval.finalize_acceptance":
             spec = scenario[tag_of(arg("--generation"))]
             overall = spec.get("final", "FAIL")
             (Path(arg("--generation")) / "acceptance.json").write_text(json.dumps({
@@ -180,6 +181,7 @@ def make_runner(scenario, runs_root, calls):
 
 
 def run_sweep(tmp, scenario, only=None):
+    """在临时目录里布置配置与 runs/sweep 根，跑一次 ``sweep.main()`` 并读回 results.json。"""
     runs_root = tmp / "runs"
     sweep_root = tmp / "sweep"
     runs_root.mkdir(parents=True, exist_ok=True)
@@ -195,13 +197,13 @@ def run_sweep(tmp, scenario, only=None):
     with mock.patch.object(sys, "argv", argv), \
          mock.patch.object(sweep, "run_command", side_effect=fake), \
          contextlib.redirect_stdout(buffer):
-        rc = sweep.main()
+        rc = sweep_cli.main()
     results = json.loads((sweep_root / "results.json").read_text())
     return rc, results, calls, runs_root, sweep_root
 
 
 def pid_alive(pid):
-    """Alive and not a zombie."""
+    """进程存活且不是僵尸。"""
     try:
         state = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0]
     except OSError:
@@ -219,15 +221,20 @@ time.sleep(120)
 
 
 class SweepTests(unittest.TestCase):
+    """扫描编排的判定测试：每个仿真阶段都用 ``make_runner()`` 伪造，不启动仿真。"""
+
     def setUp(self):
+        """为每个用例建一个临时目录，承载配置、runs 根与 sweep 根。"""
         self.tmp = Path(tempfile.mkdtemp(prefix="wbog_sweep_"))
 
     def tearDown(self):
+        """递归删除临时目录，忽略已有错误。"""
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    # --- classification and statistics -------------------------------------------
+    # --- 结局分类与统计 -----------------------------------------------------------
 
     def test_full_classification_and_statistics(self):
+        """六种结局各给一个样本并核对计数与比值，防止分类标签、分母口径或条件跳过被改动。"""
         scenario = {"xplus2cm": GEOM_REJECT, "yminus2cm": REL_REJECT, "yplus5cm": FULL_PASS,
                     "xminus8cm": GEN_FAIL, "xminus10cm": CHECK_FAIL,
                     "xminus5cm_yplus5cm": FINAL_FAIL}
@@ -257,6 +264,7 @@ class SweepTests(unittest.TestCase):
             self.assertTrue((sweep_root / name).exists(), name)
 
     def test_no_trajectory_means_null_states_not_one(self):
+        """没跑任何动作的点其 actual_states 必须是空串，防止把「没有轨迹」写成 1 个状态虚高统计。"""
         scenario = {"xplus2cm": GEOM_REJECT, "yminus2cm": REL_REJECT, "yplus5cm": FULL_PASS,
                     "xminus8cm": GEOM_REJECT, "xminus10cm": GEOM_REJECT,
                     "xminus5cm_yplus5cm": GEOM_REJECT}
@@ -269,6 +277,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(rows["yplus5cm"]["actual_states"], 778)
 
     def test_report_keeps_zero_values_visible(self):
+        """报告里 0 个动作必须打印成 0，防止 falsy 判断把 0 变成空单元格掩盖失败点。"""
         scenario = {"xplus2cm": GEOM_REJECT, "yminus2cm": REL_REJECT, "yplus5cm": FULL_PASS,
                     "xminus8cm": GEOM_REJECT, "xminus10cm": GEOM_REJECT,
                     "xminus5cm_yplus5cm": GEOM_REJECT}
@@ -277,9 +286,10 @@ class SweepTests(unittest.TestCase):
         rejected = [line for line in report.splitlines() if "| xplus2cm |" in line][0]
         self.assertIn("| 0 |", rejected, "a zero action count must print as 0")
 
-    # --- reuse verification -------------------------------------------------------
+    # --- 复用校验 -------------------------------------------------------
 
     def _seed_done(self, runs_root, tag, summary_extra, geom=None, wbc=True, exit_code=1):
+        """在 runs 根下预置一个「已跑完」的生成目录，用于验证复用判定。"""
         out = runs_root / f"20261114_ep543_drawer_generate_{tag}_scan"
         out.mkdir(parents=True, exist_ok=True)
         base = {"status": "FAILED", "translation": [0.02, 0.0, 0.0],
@@ -296,6 +306,7 @@ class SweepTests(unittest.TestCase):
         return out
 
     def test_reused_run_reports_its_real_exit_code(self):
+        """复用已有 run 时 generation_rc 必须取自该目录自己的 exit_code 且不重跑，防止历史失败被记成成功。"""
         runs_root = self.tmp / "runs"
         self._seed_done(runs_root, "xplus2cm", {},
                         geom={"valid": False, "reason": "NEW_EXTERNAL_OVERLAP",
@@ -309,6 +320,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(calls, [], "a completed run must not be executed again")
 
     def test_geometry_rejected_reuse_does_not_require_wbc_config(self):
+        """几何被拒的 run 没有 wbc_config 也应可复用，防止把与几何无关的缺文件当成不可复用。"""
         runs_root = self.tmp / "runs"
         self._seed_done(runs_root, "xplus2cm", {},
                         geom={"valid": False, "reason": "NEW_EXTERNAL_OVERLAP",
@@ -319,6 +331,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(results["rows"][0]["outcome"], "GEOMETRY_REJECTED")
 
     def test_missing_translation_refuses_reuse(self):
+        """summary 缺 translation 时必须判 REFUSED_UNVERIFIED 且批次退出 1，防止来历不明的目录被当作同一点。"""
         runs_root = self.tmp / "runs"
         out = runs_root / "20261114_ep543_drawer_generate_xplus2cm_scan"
         out.mkdir(parents=True)
@@ -333,6 +346,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_solver_run_without_wbc_config_refuses_reuse(self):
+        """求解阶段的 run 缺 wbc_config 时必须拒绝复用，防止 slack 权重未知的轨迹被混进结果。"""
         runs_root = self.tmp / "runs"
         self._seed_done(runs_root, "yplus5cm",
                         {"status": "PASS", "executed_actions": 777, "translation": [0, 0.05, 0]},
@@ -346,6 +360,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_different_slack_weight_cap_refuses_reuse(self):
+        """历史 run 的 slack_weight_cap 与本次配置不同必须拒绝复用，防止不同约束下的轨迹被合并。"""
         runs_root = self.tmp / "runs"
         self._seed_done(runs_root, "yplus5cm",
                         {"status": "PASS", "executed_actions": 777, "translation": [0, 0.05, 0]},
@@ -358,9 +373,10 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(results["rows"][0]["outcome"], "REFUSED_UNVERIFIED")
         self.assertIn("slack_weight_cap", results["rows"][0]["error"])
 
-    # --- infrastructure failures --------------------------------------------------
+    # --- 基础设施故障 --------------------------------------------------
 
     def test_missing_summary_stops_the_batch(self):
+        """缺 summary 属基础设施故障：批次必须停在坏点之后、后续点不启动且退出码为 1。"""
         scenario = {"xplus2cm": GEOM_REJECT,
                     "yminus2cm": dict(valid=True, gen_rc=0, status="PASS", actions=0,
                                       no_summary=True)}
@@ -369,11 +385,12 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(rows[-1]["outcome"], "INFRASTRUCTURE_NO_SUMMARY")
         self.assertEqual(rc, 1)
         self.assertEqual((sweep_root / "exit_code").read_text().strip(), "1")
-        # No point after the broken one may have been started.
+        # 坏点之后的点一个都不能被启动。
         started = [c[c.index("--name") + 1] for c in calls if "--name" in c]
         self.assertNotIn("20261114_ep543_drawer_generate_yplus5cm_scan", started)
 
     def test_nonzero_replay_exit_code_blocks_usable(self):
+        """终审 PASS 但独立回放退出码非 0 时必须判 FINAL_FAILED，防止只看 acceptance.json 就放行。"""
         scenario = {"xplus2cm": GEOM_REJECT, "yminus2cm": GEOM_REJECT,
                     "yplus5cm": dict(FULL_PASS, replay_rc=1)}
         _rc, results, _c, _r, _s = run_sweep(self.tmp, scenario, only=["yplus5cm"])
@@ -383,6 +400,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(row["outcome"], "FINAL_FAILED")
 
     def test_missing_video_blocks_usable(self):
+        """回放视频缺失时即使终审 PASS 也不能算 USABLE，防止没有视频证据的轨迹进入可用集。"""
         scenario = {"xplus2cm": GEOM_REJECT, "yminus2cm": GEOM_REJECT,
                     "yplus5cm": dict(FULL_PASS, no_video=True)}
         _rc, results, _c, _r, _s = run_sweep(self.tmp, scenario, only=["yplus5cm"])
@@ -392,6 +410,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(row["outcome"], "FINAL_FAILED")
 
     def test_generation_failure_continues_to_next_point(self):
+        """普通生成失败不得中断批次，后续点要照跑，防止一次失败炸掉整批扫描。"""
         scenario = {"xplus2cm": GEN_FAIL, "yminus2cm": FULL_PASS}
         rc, results, calls, _r, _s = run_sweep(self.tmp, scenario, only=["xplus2cm", "yminus2cm"])
         self.assertEqual(rc, 0, "a normal generation failure is not an infrastructure stop")
@@ -400,6 +419,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(rows["yminus2cm"]["outcome"], "USABLE")
 
     def test_incomplete_directory_is_refused_not_overwritten(self):
+        """目标目录已存在但无完成记录时必须拒绝且不覆盖，也不触发回放，防止半成品被当作可续跑。"""
         runs_root = self.tmp / "runs"
         stale = runs_root / "20261114_ep543_drawer_generate_yplus5cm_scan"
         stale.mkdir(parents=True)
@@ -415,9 +435,10 @@ class SweepTests(unittest.TestCase):
         self.assertFalse(any("--replay-input" in c for c in calls))
 
 
-    # --- second review: no fabricated stage codes, stricter reuse, rc classification ---
+    # --- 第二轮评审：不编造阶段码、复用条件更严、退出码分类 ---
 
     def _seed_reusable_pass(self, runs_root, tag="yplus5cm", *, geometry=True, wbc=True):
+        """造一对可复用的生成/回放目录，证据文件齐全。"""
         gen = runs_root / f"20261114_ep543_drawer_generate_{tag}_scan"
         rep = runs_root / f"20261114_ep543_drawer_replay_{tag}_scan"
         gen.mkdir(parents=True)
@@ -450,6 +471,7 @@ class SweepTests(unittest.TestCase):
         return gen, rep
 
     def test_reuse_without_stage_codes_does_not_invent_zero(self):
+        """复用时没有历史阶段码必须留空串，防止把「没记录」当成「成功」而虚增可用轨迹。"""
         runs_root = self.tmp / "runs"
         self._seed_reusable_pass(runs_root)
         scenario = {"yplus5cm": FULL_PASS}
@@ -465,6 +487,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(calls, [], "nothing may be re-run to fill the gap")
 
     def test_reused_stage_codes_come_from_this_sweeps_own_record(self):
+        """阶段码只认本次 sweep 自己的 stage_rcs.json，且非 0 的终审码要把该点判成 FINAL_FAILED。"""
         runs_root = self.tmp / "runs"
         self._seed_reusable_pass(runs_root)
         sweep_root = self.tmp / "sweep"
@@ -481,6 +504,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(rc, 0)
 
     def test_pass_run_without_geometry_file_still_needs_solver_config(self):
+        """缺几何文件可以容忍，但缺 wbc_config 仍必须拒绝复用，防止复用条件被放宽成「有 PASS 就行」。"""
         runs_root = self.tmp / "runs"
         self._seed_reusable_pass(runs_root, geometry=False, wbc=False)
         scenario = {"yplus5cm": FULL_PASS}
@@ -492,6 +516,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_inner_timeout_code_124_stops_the_batch(self):
+        """子阶段退出码 124 视为基础设施超时，批次要停在坏点之后，防止把超时当普通失败继续跑。"""
         scenario = {"xplus2cm": GEOM_REJECT,
                     "yminus2cm": dict(valid=True, gen_rc=124, status="FAILED", actions=40,
                                       waypoints=2, error="intermediate")}
@@ -503,6 +528,7 @@ class SweepTests(unittest.TestCase):
         self.assertNotIn("20261114_ep543_drawer_generate_yplus5cm_scan", started)
 
     def test_signal_exit_on_replay_stops_the_batch(self):
+        """回放被信号杀死（退出码 -15）同样终止批次，后续点不得启动，防止环境异常被当成质量失败。"""
         scenario = {"xplus2cm": GEOM_REJECT, "yminus2cm": GEOM_REJECT,
                     "yplus5cm": dict(FULL_PASS, replay_rc=-15), "xminus8cm": FULL_PASS}
         rc, results, calls, _r, _s = run_sweep(self.tmp, scenario,
@@ -514,6 +540,7 @@ class SweepTests(unittest.TestCase):
         self.assertFalse(any("xminus8cm" in name for name in started))
 
     def test_non_object_summary_is_not_accepted(self):
+        """summary.json 不是 JSON 对象（这里是数组）时判 INFRASTRUCTURE_NO_SUMMARY，防止解析异常被降级成普通失败。"""
         scenario = {"xplus2cm": dict(valid=True, gen_rc=0, non_object_summary=True,
                                      status="PASS", actions=0)}
         rc, results, _c, _r, _s = run_sweep(self.tmp, scenario, only=["xplus2cm"])
@@ -521,6 +548,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(rc, 1)
 
     def test_non_object_validation_is_not_evidence(self):
+        """artifact_validation.json 非对象时不得当作证据，判 INFRASTRUCTURE_NO_EVIDENCE。"""
         scenario = {"xplus2cm": dict(valid=True, gen_rc=0, status="PASS", actions=777,
                                      waypoints=468, check_passed=True,
                                      non_object_validation=True)}
@@ -529,6 +557,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(rc, 1)
 
     def test_malformed_validation_with_contact_evidence_is_infrastructure_failure(self):
+        """有接触证据但 validation 文件损坏时判 NO_EVIDENCE、不重跑也不改轨迹，防止覆盖已有的有效数据。"""
         gen, _rep = self._seed_reusable_pass(self.tmp / "runs")
         (gen / "artifact_validation.json").write_text("[]")
         before = (gen / "trajectory.npz").read_bytes()
@@ -540,22 +569,24 @@ class SweepTests(unittest.TestCase):
         self.assertEqual((gen / "trajectory.npz").read_bytes(), before)
 
     def test_running_summary_is_incomplete_not_a_normal_failure(self):
+        """summary 仍为 RUNNING 时算未完成而非普通失败，批次以 1 退出，防止把中断当质量结论。"""
         scenario = {"xplus2cm": dict(valid=True, gen_rc=0, status="RUNNING", actions=0)}
         rc, results, _c, _r, _s = run_sweep(self.tmp, scenario, only=["xplus2cm"])
         self.assertEqual(results["rows"][0]["outcome"], "INFRASTRUCTURE_INCOMPLETE")
         self.assertEqual(rc, 1)
 
 
-    # --- third/fourth review: validator intermediate state, COMPLETED contract -------
+    # --- 第三/四轮评审：validator 中间态与 COMPLETED 契约 -------
 
     def test_first_run_reaches_finalizer_in_order(self):
+        """首次运行必须按 generate → validate → replay → finalize 走完，中间的 INCOMPLETE 不得拦住终审。"""
         scenario = {"xplus2cm": FULL_PASS}
         rc, results, calls, runs_root, _s = run_sweep(self.tmp, scenario, only=["xplus2cm"])
         modules = [c[c.index("-m") + 1] for c in calls]
-        self.assertEqual(modules, ["scripts.launch_generation",
-                                   "scripts.validate_trajectory",
-                                   "scripts.launch_generation",
-                                   "scripts.finalize_acceptance"],
+        self.assertEqual(modules, ["scripts.tools.launch_generation",
+                                   "scripts.eval.validate_trajectory",
+                                   "scripts.tools.launch_generation",
+                                   "scripts.eval.finalize_acceptance"],
                          "the intermediate INCOMPLETE acceptance must not block the finalizer")
         self.assertEqual(results["rows"][0]["outcome"], "USABLE")
         self.assertEqual(rc, 0)
@@ -563,6 +594,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(json.loads((gen / "acceptance.json").read_text())["overall"], "PASS")
 
     def test_completed_but_contact_failed_keeps_trajectory(self):
+        """接触判失败时必须保留轨迹、不触发独立回放与终审且后续点继续，防止质量失败被当基础设施故障。"""
         scenario = {"xplus2cm": CONTACT_FAIL, "yminus2cm": FULL_PASS}
         rc, results, calls, runs_root, _s = run_sweep(
             self.tmp, scenario, only=["xplus2cm", "yminus2cm"])
@@ -574,7 +606,7 @@ class SweepTests(unittest.TestCase):
                         "a quality rejection must keep the saved trajectory")
         own = [c for c in calls if "xplus2cm" in " ".join(c)]
         modules = [c[c.index("-m") + 1] for c in own]
-        self.assertNotIn("scripts.finalize_acceptance", modules)
+        self.assertNotIn("scripts.eval.finalize_acceptance", modules)
         self.assertFalse(any("--replay-input" in c for c in own),
                          "a contact rejection must not trigger the independent replay")
         self.assertEqual(rc, 0, "a quality rejection continues with later positions")
@@ -582,6 +614,7 @@ class SweepTests(unittest.TestCase):
                          "USABLE")
 
     def test_resume_after_validator_intermediate_acceptance(self):
+        """validate 跑过而 finalize 没跑时必须只补终审、不重新生成，且中间结论被终审结果替换。"""
         runs_root = self.tmp / "runs"
         gen = runs_root / "20261114_ep543_drawer_generate_xplus2cm_scan"
         gen.mkdir(parents=True)
@@ -599,7 +632,7 @@ class SweepTests(unittest.TestCase):
         (gen / "artifact_validation.json").write_text(json.dumps(
             {"structure_and_mapping_passed": True, "subtask_closed": True,
              "strict_contact_coordination": True}))
-        # The validator ran but the finalizer never did.
+        # validator 跑过了，但 finalizer 还没跑。
         (gen / "acceptance.json").write_text(json.dumps(
             {"artifact": True, "subtask_closed": True, "strict_contact": True,
              "independent_replay": "PENDING", "overall": "INCOMPLETE"}))
@@ -609,7 +642,7 @@ class SweepTests(unittest.TestCase):
         scenario = {"xplus2cm": FULL_PASS}
         rc, results, calls, _r, _s = run_sweep(self.tmp, scenario, only=["xplus2cm"])
         modules = [c[c.index("-m") + 1] for c in calls]
-        self.assertEqual(modules, ["scripts.launch_generation", "scripts.finalize_acceptance"],
+        self.assertEqual(modules, ["scripts.tools.launch_generation", "scripts.eval.finalize_acceptance"],
                          "resume must not regenerate or re-check")
         self.assertFalse(any("--replay-input" not in c and "generate" in " ".join(c)
                              for c in calls if "finalize" not in " ".join(c)),
@@ -620,6 +653,7 @@ class SweepTests(unittest.TestCase):
                             "the finalizer must replace the intermediate verdict")
 
     def test_historical_timeout_stage_code_stops_batch(self):
+        """历史阶段码 124（上次超时）同样终止批次，后续点不得启动，防止带着已知故障继续扫。"""
         runs_root = self.tmp / "runs"
         gen = runs_root / "20261114_ep543_drawer_generate_xplus2cm_scan"
         gen.mkdir(parents=True)
@@ -647,9 +681,10 @@ class SweepTests(unittest.TestCase):
         started = [c[c.index("--name") + 1] for c in calls if "--name" in c]
         self.assertFalse(any("yminus2cm" in name for name in started))
 
-    # --- process tree cleanup -----------------------------------------------------
+    # --- 进程树清理 -----------------------------------------------------
 
     def test_timeout_terminates_whole_process_tree(self):
+        """超时必须连 worker 及其孙进程一起杀掉，防止孤儿进程长期占用仿真资源。"""
         marker = self.tmp / "tree.pids"
         worker = self.tmp / "slow_worker.py"
         worker.write_text(SLOW_WORKER)
@@ -670,14 +705,17 @@ class SweepTests(unittest.TestCase):
 
 
 class RetainedSweepModeTests(unittest.TestCase):
+    """保留模式前置条件的测试：没给重建配置时不得开工。"""
+
     def test_retained_mode_requires_rebuild_before_writing_or_starting_work(self):
+        """只给 ``--retained-seed`` 而不给重建配置时必须以退出码 2 拒绝，且不建目录、不跑任何阶段。"""
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "must_not_exist"
             argv = ["sweep_positions", "--config", "unused.json", "--sweep-root", str(out),
                     "--retained-seed", "ep543"]
             with mock.patch.object(sys, "argv", argv), mock.patch.object(sweep, "run_command") as run:
                 with contextlib.redirect_stderr(_io.StringIO()), self.assertRaises(SystemExit) as err:
-                    sweep.main()
+                    sweep_cli.main()
             self.assertEqual(err.exception.code, 2)
             self.assertFalse(out.exists())
             run.assert_not_called()

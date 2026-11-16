@@ -1,1 +1,10 @@
-"""Command entry points. Run as ``python -m scripts.<module>`` from the project root."""
+"""命令入口包。统一用 ``python -m scripts.<子包>.<模块>`` 从工程根调用。
+
+子包按职责划分，互不重叠：
+
+* ``pipeline/``：会启动仿真、执行动作并落盘的生成与回放入口。
+* ``eval/``：只读已保存轨迹的离线检查与验收，不启动仿真。
+* ``batch/``：把多个位置串成一次扫描。
+* ``tools/``：启动器、运行目录预留、视频导出等执行外围工具。
+* ``checks/``：机器人模型与全身控制台架自检，需要仿真但产出的是检查报告。
+"""

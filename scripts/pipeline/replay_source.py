@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Execute selected source actions and preserve world targets / contact states.
+"""执行指定的源示范动作，并保留世界目标与接触状态。
 
-Run on robotnet only, via launch_source_replay.py. This checks source recovery,
-not augmentation. A truncated close-drawer prefix is not whole-task success.
-The output has N actions and N+1 actual states. No source observation is used to
-teleport the robot during execution.
+只在 robotnet 上跑，入口是 ``scripts.tools.launch_source_replay``。这一步验证的是源
+示范能否被复原，不是增广。截断的关抽屉前缀不等于完整任务成功。
+产物是 N 个动作与 N+1 个实际状态；执行过程中不拿源观测把机器人瞬移过去。
 """
 import argparse
 import json

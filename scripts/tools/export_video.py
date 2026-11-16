@@ -1,8 +1,11 @@
-"""Export actual captured frames at their recorded cadence, without changing aspect ratio.
+"""把实际抓到的帧按记录下来的节奏编码成视频，不改变宽高比。
 
-New replay runs use video_capture.json. Legacy runs infer the cadence from
-frame indices at the original 30 Hz control period; sparse old recordings
-remain sparse rather than being accelerated or interpolated.
+新的回放运行会写 ``video_capture.json``，直接读里面的控制周期和抽帧间隔；旧运行
+没有这份文件，就从帧序号差反推步长，仍按 30 Hz 控制周期换算。旧的稀疏录制保持
+稀疏，既不加速也不插帧。
+
+同时生成一张四宫格缩略图 ``overview.jpg`` 和一份 ``video_export.json``，
+后者记录帧数与两个方向的时长，供删除原始帧之前核对。
 """
 import argparse
 import json

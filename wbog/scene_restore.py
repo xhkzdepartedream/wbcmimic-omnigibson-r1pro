@@ -1,9 +1,8 @@
-"""Source-frame decoding shared by the source replay.
+"""源回放共用的源帧解码。
 
-``run_source_replay.py`` only ever consumed ``source_frame()`` from the retired
-debugging script ``run_restore_ep543.py``; the one-off render/compare main program
-is gone. The decoding semantics are unchanged: seek to the recorded episode start
-offset of the zed video and take the first decodable frame.
+``run_source_replay.py`` 只需要退役调试脚本 ``run_restore_ep543.py`` 里的
+``source_frame()``，那个一次性的渲染/比对主程序已经删除。解码语义没有变化：
+seek 到所记录 episode 在 zed 视频中的起始偏移，然后取第一帧可解码的帧。
 """
 import cv2
 
@@ -12,7 +11,7 @@ from .project_paths import SOURCE_EPISODE_START_S as EPISODE_START_S
 
 
 def source_frame(video=VIDEO, episode_start_s=EPISODE_START_S):
-    """Return (rgb, frame_number, timestamp_ms) at the source episode start."""
+    """返回源 episode 起始处的 (rgb, 帧号, 时间戳毫秒)。"""
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
         raise RuntimeError(f"Cannot open source video: {video}")

@@ -1,18 +1,17 @@
-"""Shared run-directory reservation and process spawning for the two launchers.
+"""启动器的共享底座：运行目录预留、隔离的子进程调度与环境变量覆盖。
 
-Problem this solves: the parent reserves ``outputs/runs/<name>`` before detaching, so a
-detached child that simply re-ran the entry point found the directory already present and
-aborted. A *new* external call with the same name must still be refused, and an arbitrary
-pre-existing directory must never be adopted.
+解决的具体问题：父进程在 detach 之前先把 ``outputs/runs/<name>`` 原子建好，如果
+子进程只是重新跑一遍入口，它会发现目录已存在而中止。但一个**新的**外部调用用同样
+的名字，仍然必须被拒绝；任何来路不明的既有目录也绝不能被接管。
 
-Mechanism: the parent creates the directory atomically (``mkdir(exist_ok=False)``) and
-writes a random token into ``run_reservation.json``. It passes the token to the detached
-child through ``WBOG_RUN_RESERVATION``. The child is allowed to use that exact directory
-only if the recorded token matches; any other invocation sees the directory already
-present and exits non-zero without touching it.
+做法：父进程用 ``mkdir(exist_ok=False)`` 原子创建目录，并写入一个随机 token 到
+``run_reservation.json``，再通过 ``WBOG_RUN_RESERVATION`` 把 token 传给 detach 出来的
+子进程。只有 token 完全匹配时，子进程才被允许使用这个目录；任何其它调用都会看到
+目录已存在，不碰它就非零退出。
 
-``WBOG_RUNS_ROOT`` and ``WBOG_WORKER_MODULE`` exist only so tests can isolate a temporary
-runs root and substitute a lightweight worker; production never sets them.
+``WBOG_RUNS_ROOT`` 与 ``WBOG_WORKER_MODULE`` 只供测试隔离临时运行根目录、换成轻量
+worker 用，生产路径从不设置它们。``ENV_WORKER_MODULE`` 指向的 worker 模块名在迁移
+后是 ``scripts.pipeline.*``，由各启动器自己传入当前路径。
 """
 import json
 import os
@@ -27,7 +26,7 @@ ENV_RUNS_ROOT = "WBOG_RUNS_ROOT"
 ENV_WORKER_MODULE = "WBOG_WORKER_MODULE"
 WORKER_TIMEOUT_S = 1800
 
-# Detached children and workers need the same headless/thread settings as before.
+# detach 出来的子进程和 worker 需要与原来一致的无头与线程设置。
 CHILD_ENV_OVERRIDES = {
     "OMNIGIBSON_HEADLESS": "True",
     "OMNI_KIT_ACCEPT_EULA": "YES",
@@ -53,10 +52,10 @@ def runs_root():
 
 
 def reserve(name):
-    """Atomically reserve ``<runs_root>/<name>``; return ``(path, token)``.
+    """原子预留 ``<runs_root>/<name>``，返回 ``(路径, token)``。
 
-    Raises ``SystemExit`` (non-zero) when the name is already taken by someone else,
-    when a token is presented without a matching reservation, or on token mismatch.
+    名字已被别人占用、带着 token 却没有对应的预留记录、或 token 对不上时，
+    抛 ``SystemExit``（非零），不创建也不改写任何目录。
     """
     out = runs_root() / name
     marker = out / RESERVATION_FILE
@@ -91,7 +90,7 @@ def _worker_argv(spec):
 
 
 def launch_child(module, argv, log_path, token):
-    """Start this launcher again in a new session (the ``--detach`` path)."""
+    """在新会话里把同一个启动器再起一遍，即 ``--detach`` 走的那条路。"""
     env = os.environ.copy()
     env[ENV_TOKEN] = token
     with open(log_path, "x", encoding="utf-8") as f:
@@ -103,7 +102,7 @@ def launch_child(module, argv, log_path, token):
 
 
 def run_worker(spec, argv, out, token):
-    """Run the worker bounded by ``WORKER_TIMEOUT_S``; record PID; return its exit code."""
+    """在 ``WORKER_TIMEOUT_S`` 内跑 worker，记下 PID，返回它的退出码。"""
     env = os.environ.copy()
     env.update(CHILD_ENV_OVERRIDES)
     env[ENV_TOKEN] = token
@@ -119,13 +118,13 @@ def run_worker(spec, argv, out, token):
 
 
 def run_export_video(out, token):
-    """Export the MP4 for a passing replay run, bounded at 180 s."""
+    """为一次通过的回放导出 MP4，超时上限 180 秒。"""
     env = os.environ.copy()
     env.update(CHILD_ENV_OVERRIDES)
     env[ENV_TOKEN] = token
     with open(out / "launch.log", "a", encoding="utf-8") as f:
         video = subprocess.run(
-            ["timeout", "180", sys.executable, "-m", "scripts.export_video", str(out)],
+            ["timeout", "180", sys.executable, "-m", "scripts.tools.export_video", str(out)],
             cwd=str(project_root()), env=env,
             stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
         )

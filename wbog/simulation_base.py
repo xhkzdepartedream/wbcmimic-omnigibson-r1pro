@@ -1,10 +1,13 @@
-"""Shared OmniGibson simulation base for the R1Pro adapter.
+"""供 R1Pro 适配器共用的 OmniGibson 仿真基类。
 
-Extracted verbatim from the retired top-level ``run_a_all.py`` so that
-``wbog/official_sim.py`` no longer imports a script. ``Sim`` builds a bare R1Pro
-environment, reads state, and maps/normalises actions using the same controller
-semantics that the A-group checks established. Nothing here solves the WBC QP or
-runs closed-loop tracking.
+从已退役的顶层 ``run_a_all.py`` 逐字抽取而来，使 ``wbog/official_sim.py`` 不再依赖
+某个脚本。``Sim`` 搭建一个只有 R1Pro 的环境、读取状态，并沿用 A 组检查所确立的控制器
+语义来映射/归一化动作。这里既不求解 WBC QP，也不跑闭环跟踪。
+
+``Sim.read()`` 输出世界坐标系下的底盘 4x4 位姿、各臂末端与夹爪 link 的 4x4 位姿、
+全部关节角以及夹爪指关节角；``Sim.q21()`` 把它们整理成 QP 使用的 21 维状态向量
+（前 3 维底盘位置由 T_world_base 承载，故置零）。``Sim.act`` / ``set_base`` /
+``set_body_joints`` 负责把指令送进仿真。
 """
 from __future__ import annotations
 
@@ -135,8 +138,8 @@ class Sim:
         self.th = __import__("torch")
 
     def _build_ctrl_table(self):
-        """Controller metadata comes from OmniGibson's ControllerView, because OG 3.9 batches
-        controllers and robot._controllers only stores (group_key, controller_idx) tuples."""
+        """控制器元数据取自 OmniGibson 的 ControllerView，因为 OG 3.9 会把控制器批量化，
+        robot._controllers 里只保存 (group_key, controller_idx) 元组。"""
         from omnigibson.controllers.controller_view import ControllerView as CV
 
         cl = self.robot.control_limits
@@ -170,9 +173,9 @@ class Sim:
                         break
             finger_ref = None
             if key is None:
-                # MultiFingerGripperController does not expose motor_type / control_type names through
-                # ControllerView; its command output limits are computed inside the controller.
-                # Record the finger-joint position limits for reference and leave the mapping to A5.
+                # MultiFingerGripperController 不通过 ControllerView 暴露 motor_type /
+                # control_type 名称；它的指令输出限位是在控制器内部算出来的。
+                # 这里记录指关节的位置限位供参考，映射留给 A5 处理。
                 fk_key = cl_keys.get("position")
                 if fk_key is not None:
                     finger_ref = [to_np(cl[fk_key][0])[dof].tolist(), to_np(cl[fk_key][1])[dof].tolist()]
@@ -204,7 +207,7 @@ class Sim:
             }
         return table
 
-    # ---------------- state
+    # ---------------- 状态
     def read(self):
         pos, quat = self.robot.get_position_orientation()
         base_pos = to_np(pos)
@@ -227,7 +230,7 @@ class Sim:
 
     def q21(self, st):
         v = np.zeros(21)
-        v[0:3] = 0.0  # base pose is carried by T_world_base
+        v[0:3] = 0.0  # 底盘位姿由 T_world_base 承载
         v[3:7] = st["q"][self.trunk_idx]
         v[7:14] = st["q"][self.arm_idx["left"]]
         v[14:21] = st["q"][self.arm_idx["right"]]
@@ -258,7 +261,7 @@ class Sim:
     def zero_action(self):
         return np.zeros(self.action_dim)
 
-    # ---------------- action normalization
+    # ---------------- 动作归一化
     def limits_for(self, group):
         c = self.ctrl.get(group)
         if c is None:

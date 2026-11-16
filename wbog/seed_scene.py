@@ -1,8 +1,18 @@
-"""Restore the downloaded ep543/ep577 scenes without changing BEHAVIOR files.
+"""在不改动 BEHAVIOR 文件的前提下还原下载的 ep543/ep577 场景。
 
-Both seeds are LeRobot joint-space data. World command targets are recovered by
-FK of each recorded joint command at the actual replayed base pose. The original
-ep543 / instance 188 entry points and defaults remain supported.
+两个种子都是 LeRobot 关节空间数据。世界坐标系下的指令目标由每个记录的关节指令
+在实际回放的底盘位姿上做 FK 反推得到。原有的 ep543 / instance 188 入口与默认值
+保持不变。
+
+主要入口：
+- ``source_episode`` / ``load_episode``：选出并校验 episode 的
+  (episode, instance, 数据 parquet, zed 视频, 视频起始秒, 里程碑帧) 元组，
+  读出 23 维动作与 61 维状态；帧必须连续、有限，采样间隔必须恰为 1/30 s。
+- ``configuration``：按 scene/TASK 拼出 OmniGibson 的 env/scene/task 配置。
+- ``restore``：载入 TRO 状态、设置底盘质量与初始位姿、按源状态写入受控关节与
+  夹爪指关节，再把机器人摆成静止；返回 (robot, 受控索引, 柜体, tro)。
+- ``robot_record``：采集一帧回放记录（世界系底盘 4x4、受控关节角、左右末端 4x4、
+  末端相对位姿、柜体关节角），供验收指标使用。
 """
 from dataclasses import dataclass
 import json
@@ -31,7 +41,7 @@ class SourceEpisode:
 
 
 def source_episode(episode=543):
-    """Select a verified episode/instance/video tuple; never infer one from a name."""
+    """选取已验证的 episode/instance/视频元组；绝不从一个名字去推断。"""
     sources = {
         543: SourceEpisode(543, 188, EP543_DATA, EP543_ZED_RGB,
                            SOURCE_EPISODE_START_S, (4451, 4641, 4793, 4919)),
@@ -64,7 +74,7 @@ def load_episode(episode=543):
 
 
 def episode543():
-    """Compatibility entry point for the accepted ep543 augmentation runs."""
+    """供已验收的 ep543 增广运行使用的兼容入口。"""
     return load_episode(543)
 
 
@@ -74,7 +84,7 @@ def configuration(resolution=256, instance_id=188):
     spec.pop('eval', None)
     spec['obs_modalities'] = ['proprio', 'rgb']
     spec['sensor_config']['VisionSensor']['sensor_kwargs'].update(image_height=resolution, image_width=resolution)
-    # JoyLo scripts/replay_data.py::replay_hdf5_to_video, head aperture override.
+    # 对应 JoyLo 的 scripts/replay_data.py::replay_hdf5_to_video，覆盖头部相机光圈。
     spec['sensor_config']['zed_link:Camera:0'] = {
         'sensor_kwargs': {'horizontal_aperture': 40.0, 'image_height': resolution, 'image_width': resolution},
         'modalities': ['rgb'],
@@ -103,7 +113,7 @@ def restore(env, source_state, instance_id=188):
     path = INSTANCE_DIR / f'{SCENE}_task_{TASK}_instances/{SCENE}_task_{TASK}_0_{instance_id}_template-tro_state.json'
     tro = json.loads(path.read_text())
     robot = env.scene.robots[0]
-    # This is the collection mass, explicitly set by JoyLo og_robot.py and replay_data.py.
+    # 这是采集时的质量，由 JoyLo 的 og_robot.py 和 replay_data.py 显式设定。
     og.sim.stop()
     robot.base_footprint_link.mass = 250.0
     og.sim.play()
@@ -130,7 +140,7 @@ def restore(env, source_state, instance_id=188):
     robot.set_joint_positions(torch.tensor(q, dtype=torch.float32))
     robot.set_joint_velocities(torch.zeros(len(q), dtype=torch.float32))
     robot.keep_still()
-    # Refresh USD / contact / sensor state, matching the successful recovery run.
+    # 刷新 USD / 接触 / 传感器状态，与成功恢复的那次运行保持一致。
     og.sim.step()
     og.sim.step()
     return robot, idx, scope['cabinet.n.01_1'], tro

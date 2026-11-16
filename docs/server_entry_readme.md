@@ -45,10 +45,10 @@
 ```bash
 cd /home/binjie/yyl/wbcmimic_og
 P=/home/binjie/anaconda3/envs/behavior/bin/python
-$P -m scripts.launch_generation --detach --name <新运行名> --replay-input outputs/runs/<生成运行> \
+$P -m scripts.tools.launch_generation --detach --name <新运行名> --replay-input outputs/runs/<生成运行> \
    --frame-stride 1 --video-width 1024 --video-height 768 --export-video   # 独立回放 + 导出视频
 $P -m scripts.launch_source_replay --detach --name <新运行名> --steps 5000  # 源动作回放
-$P -m scripts.finalize_acceptance --generation outputs/runs/<生成运行> --replay outputs/runs/<回放运行>
+$P -m scripts.eval.finalize_acceptance --generation outputs/runs/<生成运行> --replay outputs/runs/<回放运行>
 $P -m unittest discover -s tests
 ```
 

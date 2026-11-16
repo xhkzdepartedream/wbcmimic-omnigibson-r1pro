@@ -1,9 +1,23 @@
-"""Measure R05 contact following from actual motion and contact.
+"""依据实际运动与接触情况度量 R05 的接触跟随。
 
-Arm excursion is reported as a diagnostic. Contact following does not require
-a minimum amount of arm joint motion; the base can supply most of the motion.
-The R05 profile describes observed close-drawer behavior. Its numeric thresholds
-are engineering screens, separate from the task family definition.
+机械臂行程只作为诊断量上报。接触跟随不要求机械臂关节达到最小运动量；运动可以主要
+由底盘提供。R05 画像描述的是观测到的关抽屉行为，其数值阈值属于工程筛选门限，
+与任务族定义彼此独立。
+
+``THRESHOLDS`` 中的单位与含义（不随翻译改变）：
+
+- ``min_contact_duration_s`` 1.0 s：连续接触时长下限
+- ``min_base_displacement_m`` 0.05 m：接触区间内底盘净位移下限
+- ``min_drawer_progress_m`` 0.05 m：抽屉关闭行程下限
+- ``max_hand_drawer_drift_m`` 0.02 m：手相对抽屉的最大漂移上限
+- ``min_base_drawer_simultaneous_s`` 0.5 s：底盘运动与抽屉运动同时发生的最短累计时长
+- ``motion_window_s`` 0.1 s：子窗口长度
+- ``min_window_base_displacement_m`` / ``min_window_drawer_progress_m`` 各 0.001 m：子窗口内
+  判定「同时在动」的门限
+- ``closed_drawer_max_q_m`` 0.01 m：判定抽屉已关闭的关节量上限
+
+``push_metrics(records, dt=1/30)`` 输入回放记录（base、q、cabinet_q、eef、drawer_pose、
+contact 数组），输出验收结论、被接受的接触区间以及每个接触段与子窗口的明细。
 """
 import numpy as np
 
@@ -82,7 +96,7 @@ def push_metrics(records, dt=1/30):
         if accepted is None and span['passed']:
             accepted = {k:v for k,v in span.items() if k!='windows'}
         if accepted is None:
-            # Inspect subintervals too: a return motion must not cancel a valid push.
+            # 同时检查子区间：回程运动不得抵消掉一次有效的推动。
             for a in range(int(start), int(end)-int(round(THRESHOLDS["min_contact_duration_s"]/dt))+1, stride):
                 for b in range(int(end), a+int(round(THRESHOLDS["min_contact_duration_s"]/dt))-1, -stride):
                     candidate = measure(a, b)

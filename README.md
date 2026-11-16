@@ -15,9 +15,15 @@
 wbcmimic_og/
 ├── README.md                    本文件
 ├── wbog/                        可复用实现（QP、执行器、目标变换、种子恢复、接触指标、路径常量）
-├── scripts/                     命令入口，全部用 python -m scripts.<module>
+│   └── evaluation/              离线评估层：轨迹校验、综合验收、位置扫描状态机
+├── scripts/                     命令入口，全部用 python -m scripts.<子包>.<module>
+│   ├── pipeline/                生成与回放：会启动仿真并逐步执行动作
+│   ├── eval/                    离线检查与验收：只读已保存轨迹
+│   ├── batch/                   位置扫描入口
+│   ├── tools/                   启动器、运行目录预留、视频导出
+│   └── checks/                  模型与全身控制台架自检
 ├── configs/                     模型检查配置与原始 A–F 验收约定
-├── tests/                       单元测试（几何、接触、种子、快照、启动器与扫描编排）
+├── tests/                       单元测试，分 unit/（纯逻辑）、pipeline/（起子进程）、fixtures/
 ├── docs/                        QP 映射、模型与相机结论
 ├── data/behavior/              原始输入：ep543、ep577、meta（不复制、不重建）
 └── outputs/
@@ -34,39 +40,39 @@ wbcmimic_og/
 P=/home/binjie/anaconda3/envs/behavior/bin/python
 
 # 从同一公开种子生成（−x 5 cm）
-$P -m scripts.launch_generation --detach --name 20261114_ep543_drawer_generate_xminus5cm_pass2 \
+$P -m scripts.tools.launch_generation --detach --name 20261114_ep543_drawer_generate_xminus5cm_pass2 \
    --slack-weight-cap 1000 --translation -0.05 0 0
 
 # 独立回放已保存的动作（新进程，不重求 QP），并导出视频
-$P -m scripts.launch_generation --detach --name 20261114_ep543_drawer_replay_check_01 \
+$P -m scripts.tools.launch_generation --detach --name 20261114_ep543_drawer_replay_check_01 \
    --replay-input outputs/retained/ep543/xminus5cm/generation \
    --frame-stride 1 --video-width 1024 --video-height 768 --export-video
 
 # 源动作回放（恢复 ep543 实例 188）
-$P -m scripts.launch_source_replay --detach --name 20261114_ep543_drawer_source_replay2 --steps 5000
+$P -m scripts.tools.launch_source_replay --detach --name 20261114_ep543_drawer_source_replay2 --steps 5000
 
 # 从已保存数组检测接触跟随（不启动仿真）
-$P -m scripts.assess_contact outputs/runs/<生成或回放运行>
+$P -m scripts.eval.assess_contact outputs/runs/<生成或回放运行>
 
 # 记录检查与最终验收
-$P -m scripts.validate_trajectory outputs/runs/<生成运行>
-$P -m scripts.finalize_acceptance --generation outputs/runs/<生成运行> --replay outputs/runs/<回放运行>
+$P -m scripts.eval.validate_trajectory outputs/runs/<生成运行>
+$P -m scripts.eval.finalize_acceptance --generation outputs/runs/<生成运行> --replay outputs/runs/<回放运行>
 
 # 单个运行导出视频 / 模型检查 / 单元测试
-$P -m scripts.export_video outputs/runs/<运行>
-$P -m scripts.verify_robot_model --outdir outputs/runs/$(date +%Y%m%d)_r1pro_model_check
-$P -m scripts.verify_wholebody_control --outdir outputs/runs/$(date +%Y%m%d)_wholebody_check
+$P -m scripts.tools.export_video outputs/runs/<运行>
+$P -m scripts.checks.verify_robot_model --outdir outputs/runs/$(date +%Y%m%d)_r1pro_model_check
+$P -m scripts.checks.verify_wholebody_control --outdir outputs/runs/$(date +%Y%m%d)_wholebody_check
 $P -m unittest discover -s tests
 
 # 从保留成果重建已完成的位置扫描汇总（不启动仿真）
-$P -m scripts.sweep_positions --config configs/ep543_position_sweep.json \
+$P -m scripts.batch.sweep_positions --config configs/ep543_position_sweep.json \
    --rebuild --retained-seed ep543 --sweep-root outputs/retained/position_sweep
 ```
 
 启动器把配置、stdout、launcher 日志、PID 和 `exit_code` 都写在 `outputs/runs/<name>/`，并用 `run_reservation.json` 里的令牌把该目录原子预留给 `--detach` 的后台子进程；外部对同名运行的再次调用会被拒绝，已有目录既不复用也不覆写。
 `--detach` 立即返回，之后读 `outputs/runs/<name>/exit_code` 与 `summary.json` 判断执行是否完成。`COMPLETED`／退出码 0 表示目标或动作执行完成，质量判定另做。
 
-生成与回放脚本始终保存已执行的动作、实际状态和接触记录；求解失败／超时也保留已生成的部分。它们不调用协同检测。`wbog.contact_metrics.push_metrics(records, dt)` 只计算数组关系；`scripts.assess_contact` 读取保存的轨迹与任务谓词，另写 `contact_assessment.json`。检测失败不会删轨迹，也不改原摘要、原判定与退出码；可用 `--output` 另存一次检测结果。手臂变化量作为诊断数据，不设最低运动量。
+生成与回放脚本始终保存已执行的动作、实际状态和接触记录；求解失败／超时也保留已生成的部分。它们不调用协同检测。`wbog.contact_metrics.push_metrics(records, dt)` 只计算数组关系；`scripts.eval.assess_contact` 读取保存的轨迹与任务谓词，另写 `contact_assessment.json`。检测失败不会删轨迹，也不改原摘要、原判定与退出码；可用 `--output` 另存一次检测结果。手臂变化量作为诊断数据，不设最低运动量。
 
 离线报告按组内《20261105_移动操作L3任务分类》的 R05“机构轨迹跟随”检查关抽屉行为。`thresholds` 列出实际使用的数值筛查，接触区间的 `checks` 分别给出持续接触、底盘换位、抽屉推进、手跟随抽屉、底盘与抽屉同步推进的结果。R05 与普通机构开合 R17 的任务分类由场景条件确定；当前 `passed` 表示接触跟随通过。其他协同类别需分别记录持物稳定、施力方向或不可中断的操作状态。
 
@@ -76,8 +82,9 @@ $P -m scripts.sweep_positions --config configs/ep543_position_sweep.json \
 批量入口已接入 `COMPLETED` 执行状态和离线判定文件。完成后先检查结构与接触，未通过则保留轨迹并继续后续位置；检查通过再独立回放并汇总最终验收。中断恢复会复用已完成的阶段；`--rebuild` 只读已有产物。
 
 `configs/ep543_position_sweep.json` 列出 8 个候选（6 个必跑 + 2 个条件追加），世界系平移、不转动柜体。
-`scripts/sweep_positions.py` 逐点调用现有 `launch_generation`／`validate_trajectory`／
-`finalize_acceptance`，对完成的生成先做离线结构与接触检查，再做独立 30 fps 回放与最终验收，
+`scripts/batch/sweep_positions.py` 逐点调用现有 `scripts.tools.launch_generation`／
+`scripts.eval.validate_trajectory`／`scripts.eval.finalize_acceptance`，判定规则在
+`wbog/evaluation/sweep.py`；对完成的生成先做离线结构与接触检查，再做独立 30 fps 回放与最终验收，
 不抽样。批次产物在 `outputs/retained/position_sweep/`
 （`results.json`、`results.csv`、`report.md`、`batch.log`、`exit_code`）。
 初态被拒的点不计入生成成功率分母；条件不满足的点记 `SKIPPED_CONDITION`。
@@ -114,7 +121,7 @@ $P -m scripts.sweep_positions --config configs/ep543_position_sweep.json \
 
 ```bash
 # 新建一次生成运行；name 必须未使用
-$P -m scripts.launch_generation --detach --name ep577_drawer_translation_example \
+$P -m scripts.tools.launch_generation --detach --name ep577_drawer_translation_example \
    --source outputs/retained/ep577/source \
    --start-frame 6900 --end-frame 7111 \
    --waypoint-position-tolerance 0.003 --slack-weight-cap 1000 \

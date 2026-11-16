@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""Main-agent B/C verification. Uses installed official r1pro.yaml."""
+"""全身控制 B/C 组自检：数值层 QP 与官方控制器的实测跟随。
+
+B 组不启动仿真：读取 wbog.project_paths.CHECK_MODEL 下既有 A3_fk.json 的状态，
+构造 WBC QP，检查变量映射、求解结果、真实不可行问题与后端异常路径，落到 B_numerical.json。
+C 组启动由官方 r1pro.yaml 装配的仿真（wbog.official_sim.OfficialSim），用真实动作验证
+保持、单臂相对底盘移动、纯底盘平移、世界方向随偏航旋转、超时不可达与指令连续性，
+逐步采样落到 C*.json，最终汇总到 BC_summary.json。
+
+阈值写在本文件内（末端 10 mm / 3°、超时 150 步、底盘净位移 0.02 m 与 0.08 m 等），
+QP 权重与 dt 来自 WbcConfig；运行前需要已安装官方 r1pro.yaml。
+"""
 import argparse, json, time, traceback
 from pathlib import Path
 import numpy as np
@@ -31,7 +41,7 @@ def numerical_tests(out):
     rows['B1']={'status':'PASS','mapping':'docs/wholebody_qp_mapping.md','variables':p['nv'],'backend':'osqp'}
     rows['B2']={'status':'PASS' if result['status']=='SOLVED' else 'FAIL', 'solve':result,
                 'finite_matrices':all(np.isfinite(p[k]).all() for k in ('diag','c','E','desired'))}
-    # An actual infeasible QP: force the same physical base rate to +.05 and -.05.
+    # 构造一个真正不可行的 QP：把同一个物理底盘速率同时限制为 +.05 和 -.05。
     bad=dict(p); row=np.zeros((2,p['nv'])); row[:,0]=1
     bad['A']=np.vstack([p['A'],row]); bad['lo']=np.r_[p['lo'],.05,-.05]; bad['hi']=np.r_[p['hi'],.05,-.05]
     infeasible=solve_problem(bad,cfg)
@@ -83,12 +93,12 @@ def track(sim,cfg,goals,out,name,frozen=(),duration=5.,hold=.5,idle=None):
 
 
 def reset_fixture(sim,out,name,yaw_deg=0.):
-    """Independent no-contact fixture, not a task-state recovery claim."""
+    """独立的无接触初始台架，不代表任务状态的恢复能力。"""
     sim.env.reset(get_obs=False)
     st=sim.read(); ref=sim.q21(st)
     sim.hold(30)
     if yaw_deg:
-        # Rotate through ordinary commands, keeping the fixed upper configuration.
+        # 只用普通指令旋转，上身配置保持固定。
         for _ in range(600):
             st=sim.read(); R=st['T_world_base'][:3,:3]
             yaw=np.arctan2(R[1,0],R[0,0]); e=np.arctan2(np.sin(np.deg2rad(yaw_deg)-yaw),np.cos(np.deg2rad(yaw_deg)-yaw))
@@ -105,14 +115,14 @@ def reset_fixture(sim,out,name,yaw_deg=0.):
 
 
 def verify_feedback(sim,out):
-    """Cross-check stored actions and state continuity, rather than a source-only PASS."""
+    """交叉核对已保存的动作与状态连续性，而不是只看源码就判 PASS。"""
     upper_error=base_error=continuity_error=0.; actual_command_difference=0.; n=0
     for path in sorted(out.glob('*.json')):
         data=json.loads(path.read_text()); tr=data.get('trajectory',[]) if isinstance(data,dict) else []
         prev=None
         for sample in tr:
             q=np.asarray(sample['q_before']); u=np.asarray(sample['u']); a=np.asarray(sample['action']); n+=1
-            # All upper channels are physical absolute radians in official YAML.
+            # 官方 YAML 里上身所有通道都是物理绝对弧度。
             for group,cols in [('trunk',range(3,7)),('arm_left',range(7,14)),('arm_right',range(14,21))]:
                 expected=q[list(cols)]+u[list(cols)]*sim.control_dt
                 upper_error=max(upper_error,float(np.max(np.abs(a[sim.action_idx[group]]-expected))))
@@ -145,13 +155,13 @@ def main():
         sim=OfficialSim(); cfg=WbcConfig(dt=sim.control_dt)
         dump(out/'effective_config.json',{'robot':sim.cfg,'qp':cfg.__dict__,
              'official_source':str(sim.config_path),'note':'sensor resolution only changed to 128x128'})
-        # Settle through actual hold actions, never teleport a tracked pose.
+        # 用真实的 hold 动作收敛稳定，绝不直接瞬移被跟踪的位姿。
         reset_fixture(sim,out,'C1')
         st=sim.read(); goals={a:T.copy() for a,T in st['eef'].items()}
         r=track(sim,cfg,goals,out,'C1_hold',duration=3.)
         summary['C']['C1']={'status':'PASS' if r['status']=='ARRIVED' else 'FAIL','result':r}
-        # Controlled actual-motion checks for the official adapter: normalized base -> physical.
-        # World direction must rotate with the observed base rotation; upper commands remain radians.
+        # 官方适配器上的受控实际运动检查：归一化底盘指令 -> 物理量。
+        # 世界方向必须随观测到的底盘旋转一起转；上身指令仍然是弧度。
         st=sim.read(); q=sim.q21(st); upper=q[3:].copy()
         a=sim.action(st,np.zeros(21)); ix=sim.action_idx
         dump(out/'official_action_contract.json',{'upper_physical_error':float(np.max(np.abs(np.r_[a[ix['trunk']],a[ix['arm_left']],a[ix['arm_right']]]-upper))),
@@ -161,7 +171,7 @@ def main():
             reset_fixture(sim,out,'C2_'+arm)
             st=sim.read(); start=st['eef'][arm].copy(); idlearm='right' if arm=='left' else 'left'
             idle={idlearm:sim.q21(st)[sim.model.arm_cols[idlearm]].copy()}
-            # Away from the robot, determined from the actual base-to-hand direction.
+            # 朝远离机器人的方向，方向由实测的底盘到手向量决定。
             delta=start[:3,3]-st['base_pos']; delta[2]=0; delta=.05*delta/max(np.linalg.norm(delta),1e-12)
             target=start.copy(); target[:3,3]+=delta
             r=track(sim,cfg,{arm:target},out,'C2_'+arm+'_out',frozen=tuple(range(3))+tuple(sim.model.arm_cols[idlearm]),idle=idle)
@@ -194,13 +204,13 @@ def main():
             summary['C']['C4']['yaw30_status']='PASS' if good else 'FAIL'
             summary['C']['C4']['yaw30_result']=r
             if not good: summary['C']['C4']['status']='FAIL'
-        # Timeout path: all speeds fixed at zero, impossible target; it cannot advance.
+        # 超时路径：所有速度列固定为零，目标不可达，因此状态无法推进。
         reset_fixture(sim,out,'B3')
         st=sim.read(); target=st['eef']['left'].copy(); target[0,3]+=100
         r=track(sim,cfg,{'left':target},out,'B3_unreachable',frozen=tuple(range(21)))
         summary['B']['B3_timeout']={'status':'PASS' if r['status']=='TIMEOUT' and r['steps']==150 else 'FAIL','result':r}
         summary['B']['B4']=verify_feedback(sim,out)
-        # Save a raw robot camera image from this actual controller run.
+        # 从这次真实的控制器运行中保存一张机器人相机的原始图像。
         from wbog.util import save_rgb
         for name,sensor in sim.robot.sensors.items():
             if hasattr(sensor,'get_obs'):

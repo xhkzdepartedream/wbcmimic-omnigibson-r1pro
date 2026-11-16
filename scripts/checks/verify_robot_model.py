@@ -1,14 +1,19 @@
 #!/usr/bin/env python
-"""R1Pro model and action-mapping checks (A2-A5).
+"""R1Pro 模型与动作映射自检（A2–A5）。
 
-A2 controlled-variable/action table, A3 model FK vs OmniGibson eef poses,
-A4 central-difference Jacobian columns, A5 official action entry (base/trunk/arms/grippers).
+A2 输出受控变量/动作表；A3 对比模型 FK 与 OmniGibson 末端位姿；
+A4 用中心差分逐列校验解析雅可比；A5 实测官方动作入口（底盘/躯干/双臂/夹爪）。
 
-A1 (bare camera probe) is retired: its only conclusion -- cameras must be created during
-initialisation to render geometry -- is already recorded in the A-group handoff and docs.
+整个脚本要启动 OmniGibson + Isaac Sim 仿真，最终在 --outdir 下产出检查报告：
+每阶段一个 JSON（A2_action_map.json、A3_fk.json、A4_jacobian.json、A5_action_entry.json），
+外加汇总 A_summary.json；进程退出码由所有阶段是否 PASS 决定。
+A5 的激励幅度与阈值从 configs/robot_model_check.json 读取。
 
-Run from the project root:
-    python -m scripts.verify_robot_model --outdir outputs/checks/<name>
+A1（裸相机探测）已废弃：它唯一的结论——相机必须在初始化阶段创建才能渲染几何——
+已记录在 A 组交接与文档中。
+
+在工程根目录运行：
+    python -m scripts.checks.verify_robot_model --outdir outputs/checks/<name>
 """
 from __future__ import annotations
 
@@ -106,7 +111,7 @@ def phase_a2(sim, outdir, res):
         }
     info["controllers"] = ctrl_table
 
-    # 21 controlled velocity variables
+    # 21 个受控速度变量
     model = sim.model
     lower, upper, vel = model.joint_limits()
     rows = []
@@ -126,7 +131,7 @@ def phase_a2(sim, outdir, res):
                      "position_limit": limit, "model_velocity_limit": float(vel[i]) if i >= 3 else None})
     info["q21_variables"] = rows
 
-    # 23-dim action slots
+    # 23 维动作槽位
     slots = []
     start = 0
     for group in r.controller_order:
@@ -183,17 +188,17 @@ def phase_a3(sim, outdir, res):
     st0 = sim.read()
     q0 = st0["q"].copy()
     configs = []
-    # 1: base yaw 0, trunk zero
+    # 1：底盘偏航 0，躯干全零
     configs.append(("cfg1_yaw0_trunk0", st0["base_pos"], np.array([0, 0, 0, 1.0]),
                      np.zeros(7), np.zeros(7), [0.0, 0.0, 0.0, 0.0]))
-    # 2: base yaw +30 deg, trunk nonzero
+    # 2：底盘偏航 +30 度，躯干非零
     yaw = np.deg2rad(30.0)
     configs.append(("cfg2_yaw30_trunk_nonzero", st0["base_pos"],
                      np.array([np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]),
                      np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
                      np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
                      [0.25, -0.15, 0.10, 0.35]))
-    # 3: base yaw -20 deg, trunk nonzero, arms moved
+    # 3：底盘偏航 -20 度，躯干非零，双臂有位移
     yaw = np.deg2rad(-20.0)
     configs.append(("cfg3_yaw-20_trunk_arms", st0["base_pos"] + np.array([0.15, -0.10, 0.0]),
                      np.array([np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]),
@@ -228,7 +233,7 @@ def phase_a3(sim, outdir, res):
         for arm in ("left", "right"):
             T_og = st["eef"][arm]
             T_grip_og = st["gripper_link"][arm]
-            # measured constant offset gripper -> eef
+            # 实测 gripper -> eef 的恒定偏移
             off = pose_inv(T_grip_og) @ T_og
             offsets.setdefault(arm, []).append(off)
             model_grip = fk_grip[arm]
@@ -247,7 +252,7 @@ def phase_a3(sim, outdir, res):
             }
         results.append(entry)
 
-    # offset constancy and use measured offset for the eef comparison
+    # 检查偏移是否恒定，并用实测偏移做末端对比
     offset_report = {}
     for arm in ("left", "right"):
         offs = offsets[arm]
@@ -256,7 +261,7 @@ def phase_a3(sim, outdir, res):
         offset_report[arm] = {"measured_first": base_off.tolist(), "max_deviation_other_configs": dev}
     sim.model.eef_offsets = {arm: offsets[arm][0] for arm in ("left", "right")}
 
-    # re-run the comparison with the measured offset (state unchanged: reuse the last config read-out)
+    # 用实测偏移重新对比（状态不变：复用最后一次配置读出的结果）
     for entry in results:
         q21 = np.array(entry["actual"]["q21"])
         T_wb = pose_to_mat_xyzw(entry["actual"]["base_pos"], entry["actual"]["base_quat_xyzw"])
@@ -302,11 +307,10 @@ def phase_a4(sim, outdir, res, eps_rev=1e-4, eps_trans=1e-4):
     R_wb = T_wb[:3, :3]
 
     def fk_with(col, delta):
-        """Perturb one of the 21 columns and return both eef poses.
+        """扰动 21 列中的某一列，返回左右两条臂的末端位姿。
 
-        Base translation columns translate the base in WORLD coordinates (left-multiplied), because
-        the analytic column is R_wb @ e_body. Base yaw rotates the base about its own origin: the base
-        position is unchanged and only R_wb is left-multiplied by Rz(delta).
+        底盘的平移列在 WORLD 坐标系下平移底盘（左乘），因为解析列是 R_wb @ e_body。
+        底盘偏航让底盘绕自身原点旋转：底盘位置不变，只有 R_wb 被左乘 Rz(delta)。
         """
         if col < 3:
             T = T_wb.copy()
@@ -327,7 +331,7 @@ def phase_a4(sim, outdir, res, eps_rev=1e-4, eps_trans=1e-4):
     for arm in ("left", "right"):
         cols = []
         for col in range(21):
-            # step sizes: base uses metres for x/y and radians for yaw; joints are revolute
+            # 步长：底盘的 x/y 用米、偏航用弧度；其余关节都是转动关节
             h = eps_rev if col >= 3 else (eps_trans if col < 2 else eps_rev)
             Tp = fk_with(col, +h)[arm]
             Tm = fk_with(col, -h)[arm]
@@ -402,7 +406,7 @@ def phase_a5(sim, outdir, res, cfg=None):
             sim.act(sim.zero_action(), hold)
         return st0, st1
 
-    # --- base translation at yaw = 0
+    # --- 偏航 = 0 时的底盘平移
     reset_all()
     sim.set_base([0.0, 0.0, 0.0055], [0.0, 0.0, 0.0, 1.0])
     for axis, idx, label in (("x", 0, "base_x_yaw0"), ("y", 1, "base_y_yaw0")):
@@ -430,7 +434,7 @@ def phase_a5(sim, outdir, res, cfg=None):
             "pass": bool(ang <= ang_tol and np.linalg.norm(disp[:2]) >= min_trans),
         }
 
-    # --- base yaw
+    # --- 底盘偏航
     reset_all()
     sim.set_base([0.0, 0.0, 0.0055], [0.0, 0.0, 0.0, 1.0])
     vec = np.zeros(3)
@@ -450,7 +454,7 @@ def phase_a5(sim, outdir, res, cfg=None):
                        "expected_sign_positive": True,
                        "pass": bool(d_yaw > 0.5)}
 
-    # --- base x at yaw = 90 deg
+    # --- 偏航 = 90 度时的底盘 x 方向平移
     reset_all()
     yaw = np.pi / 2
     sim.set_base([0.0, 0.0, 0.0055], [np.cos(yaw / 2), 0.0, 0.0, np.sin(yaw / 2)])
@@ -471,7 +475,7 @@ def phase_a5(sim, outdir, res, cfg=None):
                            "angle_err_deg": ang, "n_steps": n_steps,
                            "pass": bool(ang <= ang_tol and np.linalg.norm(disp[:2]) >= min_trans)}
 
-    # --- trunk + arms position pulses
+    # --- 躯干与双臂的位置脉冲
     reset_all()
 
     def joint_pulse(group, dof_index_in_group, label, sign_hint):
@@ -514,7 +518,7 @@ def phase_a5(sim, outdir, res, cfg=None):
     out["arm_left_joint1"] = joint_pulse("arm_left", 0, "arm_left_joint1", 1.0)
     out["arm_right_joint1"] = joint_pulse("arm_right", 0, "arm_right_joint1", 1.0)
 
-    # --- grippers open/close
+    # --- 夹爪开合
     reset_all()
     grip_out = {}
     for group in ("gripper_left", "gripper_right"):
@@ -561,7 +565,7 @@ def phase_a5(sim, outdir, res, cfg=None):
     return checks
 
 
-# --------------------------------------------------------------------------- main
+# --------------------------------------------------------------------------- 主流程
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)

@@ -1,18 +1,17 @@
-"""R1Pro kinematics extracted from the OmniGibson robot URDF.
+"""从 OmniGibson 机器人 URDF 中提取的 R1Pro 运动学。
 
-Scope: geometric FK and geometric Jacobian for the two arms of R1Pro over the 21 controlled
-velocity axes used by the WBC QP:
+范围：R1Pro 双臂在 WBC QP 所用的 21 个受控速度轴上的几何 FK 与几何雅可比：
 
     0 base_x, 1 base_y, 2 base_yaw, 3..6 torso_joint1..4, 7..13 left_arm_joint1..7,
     14..20 right_arm_joint1..7
 
-Base axes are expressed in the robot base-link frame (body frame), matching
-OmniGibson's HolonomicBaseJointController, whose velocity command is
-[vx, vy, vrz] "in the base link frame" (omnigibson/controllers/holonomic_base_joint_controller.py).
+底盘各轴在机器人 base-link 坐标系（本体系）下表达，与 OmniGibson 的
+HolonomicBaseJointController 一致：它的速度指令 [vx, vy, vrz] 就是「在 base link 坐标系下」
+（omnigibson/controllers/holonomic_base_joint_controller.py）。
 
-The end-effector frame used by OmniGibson (`left_eef_link` / `right_eef_link`) is not part of the
-URDF; it is attached to the gripper link by a fixed joint in the USD asset. A constant offset is
-therefore appended to each chain and is verified against OmniGibson at runtime (test A3).
+OmniGibson 使用的末端坐标系（``left_eef_link`` / ``right_eef_link``）并不在 URDF 里；
+它在 USD 资产中通过一个固定关节挂到夹爪 link 上。因此每条链末尾追加一个常量偏移，
+并在运行时与 OmniGibson 做对齐验证（test A3）。
 """
 from __future__ import annotations
 
@@ -116,7 +115,7 @@ def parse_urdf(path):
 
 
 class Chain:
-    """Serial chain root_link -> target_link with an optional fixed post-transform."""
+    """从 root_link 到 target_link 的串联链，末尾可附加一个固定后变换。"""
 
     def __init__(self, joints, root_link, target_link, post=None):
         by_child = {j.child: j for j in joints.values()}
@@ -150,7 +149,7 @@ class Chain:
                     M[:3, 3] = j.axis * theta
                 else:
                     M[:3, :3] = _axis_angle_mat(j.axis, theta)
-                # axis and anchor point of this joint, in root frame, before joint motion
+                # 该关节的轴与锚点，在关节运动之前、以 root 坐标系表达
                 frames.append(
                     {
                         "name": j.name,
@@ -166,7 +165,7 @@ class Chain:
         return T
 
     def jacobian(self, q_by_name):
-        """Geometric Jacobian of the target frame origin, expressed in the ROOT frame."""
+        """目标坐标系原点的几何雅可比，以 ROOT 坐标系表达。"""
         T, frames = self.fk(q_by_name, want_joint_frames=True)
         p = T[:3, 3]
         n = len(frames)
@@ -182,7 +181,7 @@ class Chain:
 
 
 class R1ProModel:
-    """FK/Jacobian over Q21_NAMES; poses in world, Jacobians expressed in each eef frame."""
+    """在 Q21_NAMES 上做 FK/雅可比；位姿在世界坐标系，雅可比在各末端坐标系下表达。"""
 
     def __init__(self, urdf_path, eef_offsets=None):
         joints = parse_urdf(urdf_path)
@@ -203,14 +202,14 @@ class R1ProModel:
 
     @staticmethod
     def default_eef_offsets():
-        """Fixed joint declared in the USD asset: left_gripper_link -> left_eef_link,
-        localPos0 = (0, 0, -0.06), localRot0 = (0, 0, 1, 0) (w, x, y, z) = 180 deg about y."""
+        """USD 资产中声明的固定关节：left_gripper_link -> left_eef_link，
+        localPos0 = (0, 0, -0.06) m，localRot0 = (0, 0, 1, 0)（w, x, y, z）= 绕 y 轴 180 度。"""
         T = np.eye(4)
         T[:3, 3] = [0.0, 0.0, -0.06]
         T[:3, :3] = _axis_angle_mat(np.array([0.0, 1.0, 0.0]), np.pi)
         return {"left": T.copy(), "right": T.copy()}
 
-    # ------------------------------------------------------------------ utilities
+    # ------------------------------------------------------------------ 工具
     def q_dict(self, q21):
         return {name: float(q21[i]) for i, name in enumerate(Q21_NAMES)}
 
@@ -218,7 +217,7 @@ class R1ProModel:
         lower = np.zeros(len(Q21_NAMES))
         upper = np.zeros(len(Q21_NAMES))
         velocity = np.zeros(len(Q21_NAMES))
-        # base: planar velocity, no positional limit
+        # 底盘：平面速度，没有位置限位
         lower[0:3] = -np.inf
         upper[0:3] = np.inf
         for i, name in enumerate(Q21_NAMES[3:], start=3):
@@ -228,7 +227,7 @@ class R1ProModel:
             velocity[i] = j.velocity
         return lower, upper, velocity
 
-    # ------------------------------------------------------------------ kinematics
+    # ------------------------------------------------------------------ 运动学
     def fk(self, T_world_base, q21):
         qd = self.q_dict(q21)
         out = {}
@@ -237,7 +236,7 @@ class R1ProModel:
         return out
 
     def fk_gripper(self, T_world_base, q21):
-        """FK to the gripper link (URDF-correct frame, independent of the measured eef offset)."""
+        """FK 到夹爪 link（URDF 意义上的正确坐标系，与实测的末端偏移无关）。"""
         qd = self.q_dict(q21)
         out = {}
         for arm in ("left", "right"):
@@ -246,7 +245,7 @@ class R1ProModel:
         return out
 
     def jacobian_eef(self, T_world_base, q21):
-        """6x21 Jacobians; twist expressed in each eef frame (matches roboticstoolbox jacobe)."""
+        """6x21 雅可比；twist 在各末端坐标系下表达（与 roboticstoolbox 的 jacobe 一致）。"""
         qd = self.q_dict(q21)
         R_wb = T_world_base[:3, :3]
         p_wb = T_world_base[:3, 3]
@@ -257,18 +256,18 @@ class R1ProModel:
             R_we = T_world_eef[:3, :3]
             p_we = T_world_eef[:3, 3]
             J_w = np.zeros((6, len(Q21_NAMES)))
-            # chain columns
+            # 串联链各列
             for k, name in enumerate(ch.dof_names):
                 col = self.col_index[name]
                 J_w[:3, col] = R_wb @ J_chain[:3, k]
                 J_w[3:, col] = R_wb @ J_chain[3:, k]
-            # base columns: body-frame (vx, vy, wz) applied at the base-link origin
+            # 底盘各列：本体系的 (vx, vy, wz) 作用在 base-link 原点
             J_w[:3, 0] = R_wb[:, 0]
             J_w[:3, 1] = R_wb[:, 1]
             z_w = R_wb[:, 2]
             J_w[:3, 2] = np.cross(z_w, p_we - p_wb)
             J_w[3:, 2] = z_w
-            # world -> eef frame
+            # 世界坐标系 -> 末端坐标系
             J_e = np.zeros_like(J_w)
             J_e[:3, :] = R_we.T @ J_w[:3, :]
             J_e[3:, :] = R_we.T @ J_w[3:, :]

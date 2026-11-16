@@ -1,7 +1,8 @@
-"""Lightweight stand-in for a real worker, used only by tests/test_launchers.py.
+"""供启动器测试使用的轻量假 worker：伪造启动器需要检查的那几个文件，然后按状态退出。
 
-Not named ``test*`` so ``unittest discover`` never imports it. It writes the two files the
-launchers inspect and exits according to ``FAKE_WORKER_STATUS``.
+不是真实生成任务，也不加载 OmniGibson。文件名不以 ``test`` 开头，所以 ``unittest discover``
+不会把它当测试导入。行为由环境变量 ``FAKE_WORKER_STATUS`` 决定：写出 ``summary.json`` 和
+记录自身 pid/argv/cwd 的 ``fake_worker_seen.json``，并按状态返回 0 或 1。
 """
 import argparse
 import json
@@ -11,6 +12,7 @@ from pathlib import Path
 
 
 def main():
+    """解析启动器透传的参数，伪造 summary 与「被看到」记录，返回进程退出码。"""
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--episode", type=int)

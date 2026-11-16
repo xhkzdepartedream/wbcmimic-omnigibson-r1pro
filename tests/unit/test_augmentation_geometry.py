@@ -1,3 +1,9 @@
+"""增广几何变换的单元测试：末端路点随物体位姿搬移后，物体相对位姿必须保持不变。
+
+用纯 NumPy 构造齐次变换矩阵，验证 ``transform_eef_targets`` 的换系语义与
+``object_pose_delta`` 对非刚体位姿的拒绝。不启动子进程，不涉及 OmniGibson 仿真，
+夹具只有本文件内的 ``pose()`` 构造器。
+"""
 import unittest
 
 import numpy as np
@@ -6,18 +12,23 @@ from wbog.augmentation import object_pose_delta, transform_eef_targets
 
 
 def pose(xyz, yaw=0.):
+    """绕 Z 轴转 yaw 弧度、再平移到 xyz 的 4x4 齐次变换矩阵。"""
     c, s = np.cos(yaw), np.sin(yaw)
     return np.array([[c, -s, 0., xyz[0]], [s, c, 0., xyz[1]],
                      [0., 0., 1., xyz[2]], [0., 0., 0., 1.]])
 
 
 class AugmentationGeometryTests(unittest.TestCase):
+    """末端路点坐标系变换的纯数值测试，不需要仿真也不派生子进程。"""
+
     def test_identity_preserves_targets(self):
+        """源与目标物体位姿相同时路点必须逐元素还原，防止换系公式带进常量偏移或符号错误。"""
         obj = pose((1., 2., 0.))
         targets = np.stack([pose((1.2, 2.1, .4)), pose((1.3, 2.2, .5), .2)])
         np.testing.assert_allclose(transform_eef_targets(targets, obj, obj), targets)
 
     def test_translation_preserves_object_relative_targets(self):
+        """物体只平移时，路点在物体坐标系下的 delta 必须不变，防止把世界系位移误当成相对偏移。"""
         source_obj = pose((1., 2., .3), .4)
         target_obj = pose((1.2, 1.8, .3), .4)
         source_targets = np.stack([pose((1.4, 2.1, .7), .8), pose((1.5, 2.2, .8), .9)])
@@ -27,6 +38,7 @@ class AugmentationGeometryTests(unittest.TestCase):
         np.testing.assert_allclose(delta_target, delta_source, atol=1e-12)
 
     def test_rotation_and_translation_use_left_multiplication(self):
+        """变换必须是 dst @ inv(src) @ target 的左乘顺序且保持正交，防止左右乘颠倒导致姿态被镜像或拉伸。"""
         src = pose((.4, -.2, .1), -.3)
         dst = pose((1., .5, .1), .7)
         target = pose((.7, -.1, .6), .2)
@@ -35,6 +47,7 @@ class AugmentationGeometryTests(unittest.TestCase):
         self.assertAlmostEqual(np.linalg.det(out[:3, :3]), 1., places=12)
 
     def test_rejects_nonrigid_object_pose(self):
+        """带缩放的「位姿」（此处对角元为 2）必须抛 ValueError，而不是静默算出错误的相对位姿。"""
         bad = np.eye(4); bad[0, 0] = 2.
         with self.assertRaises(ValueError):
             object_pose_delta(bad, np.eye(4))

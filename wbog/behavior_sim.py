@@ -1,4 +1,11 @@
-"""Attach the verified R1Pro WBC/action adapter to an existing BEHAVIOR scene."""
+"""把已验证的 R1Pro WBC/动作适配器挂到既有的 BEHAVIOR 场景上。
+
+继承 ``OfficialSim``，但不自建环境，而是直接复用外部传入的 OmniGibson env、
+官方机器人规格（robot_spec）与柜体对象。额外记录任务相关状态：底盘位姿、抽屉位姿
+（世界坐标系，4x4）、柜体位姿、关节角以及左右手与抽屉的接触标志，供上层
+增广与验收逻辑读取。初始化时会校验官方动作契约（action_dim 必须为 23、
+action_normalize 必须为 False）和控制周期必须为 1/30 s，不符合就抛异常。
+"""
 import copy
 import numpy as np
 from .official_sim import OfficialSim

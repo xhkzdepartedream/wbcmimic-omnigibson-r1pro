@@ -1,25 +1,19 @@
-#!/usr/bin/env python3
-"""Run one bounded ep543 cabinet-translation sweep through the existing entry points.
+"""位置扫描的状态机：推进、中断恢复、结果汇总与媒体调度。
 
-Sequential by necessity: one OmniGibson scene already uses several GB of the single
-16 GB GPU. Each point is one generation run; every generation that reaches PASS is
-structurally checked, independently replayed at 30 fps from a new process, and finally
-accepted.
+一次扫描把多个柜体平移点串起来，每个点走同一串阶段：生成、离线结构与接触检查、
+独立回放、最终验收。串行是必要的，一个 OmniGibson 场景已占掉单张 16 GB 卡的大半。
 
-Two failure families are kept apart on purpose:
+两类失败刻意分开：
 
-* A rejected initial placement, a waypoint timeout, a solver failure or a failed contact
-  acceptance is a normal scientific outcome. The sweep records it and continues.
-* A timed-out or signalled process, or a run that produced no readable ``summary.json``,
-  is an infrastructure failure. The sweep records it and stops, so a broken environment
-  cannot be mistaken for a rejected position.
+* 初态被拒、路点超时、求解失败、接触不达标，都是正常的科学结论。记下来，继续下一个点。
+* 进程超时或被信号杀掉，或者跑完却没有可读的 ``summary.json``，属于基础设施故障。
+  记下来并停下，避免把坏掉的环境当成"这个位置不行"。
 
-Nothing here changes solver, physics, acceptance thresholds or the seed frames; it only
-sequences the existing ``scripts.*`` entries and collects their files. Existing runs are
-read, never re-run and never overwritten, and only after their recorded parameters match
-the configured point.
+本模块不改求解器、物理、验收阈值或种子帧，只负责按顺序调用已有入口并收集它们的文件。
+已存在的运行只读不重跑、不覆盖，而且要先核对记录里写下的参数与配置点一致。
+
+``scripts.batch.sweep_positions`` 负责命令行参数与退出码，判定规则都在这里。
 """
-import argparse
 import csv
 import json
 import os
@@ -48,12 +42,12 @@ CSV_FIELDS = [
     "video", "error",
 ]
 
-# Outcomes that mean "the environment or the runner broke", not "this position failed".
+# 这些结果意味着环境或执行器坏了，不是"这个位置不行"。
 INFRASTRUCTURE_PREFIX = "INFRASTRUCTURE_"
 
 
 class StageTimeout(RuntimeError):
-    """A stage exceeded its budget and its process tree was terminated."""
+    """某个阶段超出预算，它的进程树已被终止。"""
 
 
 def load_json(path, default=None):
@@ -64,21 +58,20 @@ def load_json(path, default=None):
 
 
 def load_object(path):
-    """Parsed JSON only when it is an object; a list or scalar counts as absent.
+    """只在解析结果是对象时返回它；列表或标量一律当作不存在。
 
-    ``[]`` is legal JSON, so parsing successfully says nothing about whether the file
-    has the structure the sweep needs. Callers that require an object must use this.
+    ``[]`` 也是合法 JSON，所以"能解析"并不说明文件具备扫描需要的结构。
+    需要对象的调用方必须走这里。
     """
     value = load_json(path)
     return value if isinstance(value, dict) else None
 
 
 def stage_failure(rc):
-    """Infrastructure label for a stage exit code, or None for a normal result.
+    """阶段退出码对应的基础设施标签；正常结果返回 None。
 
-    The inner ``run_worker`` wraps each stage in GNU ``timeout``, so an exceeded budget
-    arrives as 124 rather than an exception, and a signalled process may arrive as a
-    negative code or as 128+signal. Neither may be mistaken for a scientific failure.
+    内层 ``run_worker`` 用 GNU ``timeout`` 包住每个阶段，所以超预算会以 124 回来而不
+    是抛异常；被信号杀掉的进程则可能是负码或 128+信号。这些都不能当成科学层面的失败。
     """
     if rc is None:
         return None
@@ -94,7 +87,7 @@ def stage_rc_path(sweep_root):
 
 
 def record_stage_rc(sweep_root, tag, field, rc):
-    """Persist a stage exit code in the sweep's own record (never in a run directory)."""
+    """把某阶段的退出码写进扫描自己的记录（绝不写进运行目录）。"""
     if rc is None:
         return
     path = stage_rc_path(sweep_root)
@@ -106,7 +99,7 @@ def record_stage_rc(sweep_root, tag, field, rc):
 
 
 def recall_stage_rc(sweep_root, tag, field):
-    """A recorded stage exit code, or None when this sweep never ran that stage."""
+    """读回某个阶段记录的退出码；本次扫描没跑过该阶段时返回 None。"""
     data = load_object(stage_rc_path(sweep_root)) or {}
     entry = data.get(tag)
     if not isinstance(entry, dict):
@@ -123,17 +116,17 @@ def rel(path):
 
 
 def show(value):
-    """Render a value for the report: 0 stays 0, missing data becomes '-'."""
+    """把值渲染进报告：0 保持 0，缺数据写成 '-'。"""
     if value is None or value == "":
         return "-"
     return str(value)
 
 
 def stage_state(directory):
-    """ABSENT / INCOMPLETE / DONE for one run directory.
+    """判断一个运行目录处于 ABSENT / INCOMPLETE / DONE 哪一种。
 
-    A non-empty ``exit_code`` plus ``summary.json`` is the only accepted completion
-    marker; a bare directory is never treated as a finished stage.
+    唯一被认可的完成标记是：非空的 ``exit_code`` 加上 ``summary.json``。
+    光有一个目录从不被当成跑完。
     """
     directory = Path(directory)
     if not directory.exists():
@@ -145,7 +138,7 @@ def stage_state(directory):
 
 
 def recorded_exit_code(directory):
-    """The run's own exit code, or None when it was never written."""
+    """运行自己写下的退出码；从未写过时返回 None。"""
     try:
         text = (Path(directory) / "exit_code").read_text(encoding="utf-8").strip()
     except OSError:
@@ -159,10 +152,10 @@ def recorded_exit_code(directory):
 
 
 def recorded_state_count(directory):
-    """Real state count from the saved trajectory, or None when nothing was recorded.
+    """从保存的轨迹读真实状态数；什么都没记录时返回 None。
 
-    A generation rejected before the first action has no ``trajectory.npz``; reporting
-    ``actions + 1`` there would invent a state that was never produced.
+    第一个动作之前就被拒的生成没有 ``trajectory.npz``；这时报 ``actions + 1``
+    等于凭空造出一个从未产生的状态。
     """
     path = Path(directory) / "trajectory.npz"
     if not path.exists():
@@ -175,7 +168,7 @@ def recorded_state_count(directory):
 
 
 def _descendants(pid):
-    """Direct and transitive children of ``pid`` via /proc, without touching other trees."""
+    """通过 /proc 取 ``pid`` 的直接与间接子进程，不碰别人的进程树。"""
     found, stack = [], [pid]
     while stack:
         current = stack.pop()
@@ -194,11 +187,10 @@ def _descendants(pid):
 
 
 def terminate_tree(proc, grace_s=5.0):
-    """Terminate the process tree this sweep started, bounded and never anyone else's.
+    """终止本次扫描启动的那棵进程树，有上限，绝不牵连别人的进程。
 
-    The inner GNU ``timeout`` wrapper may put the worker in a different process group,
-    so a group kill alone is not sufficient: descendants are enumerated from /proc and
-    signalled explicitly as well.
+    内层 GNU ``timeout`` 可能把 worker 放进另一个进程组，所以只按组杀不够：
+    还要从 /proc 枚举后代逐个发信号。
     """
     pids = [proc.pid] + _descendants(proc.pid)
     try:
@@ -238,7 +230,7 @@ def terminate_tree(proc, grace_s=5.0):
 
 
 def run_command(cmd, log_path, timeout_s):
-    """Run one stage synchronously in its own session; on timeout kill its whole tree."""
+    """在自己的会话里同步跑一个阶段；超时就杀掉整棵进程树。"""
     with open(log_path, "a", encoding="utf-8") as f:
         f.write(f"\n$ {' '.join(str(c) for c in cmd)}\n")
         f.flush()
@@ -286,17 +278,17 @@ def same_translation(recorded, expected):
     return got == want
 
 
-# A generation/replay summary is a completion record now: COMPLETED means every target
-# ran, not that quality passed. Legacy PASS means the old combined path ran and passed.
+# 生成与回放的摘要现在只记执行是否完成：COMPLETED 表示每个目标都跑过，不代表质量合格；
+# 旧版的 PASS 表示当年那条"执行与检查一起过"的合并路径通过了。
 EXECUTED_STATUSES = ("COMPLETED", "PASS", "ACCEPTANCE_FAILED")
 
 
 def read_quality(gen_dir):
-    """Structure and contact verdicts from the validator's offline products.
+    """从 validator 的离线产物读出结构与接触判定。
 
-    ``validate_trajectory`` writes ``artifact_validation.json``, ``contact_assessment.json``
-    and an intermediate ``acceptance.json``; older runs additionally carry
-    ``contact_metrics.json``. Nothing here recomputes a verdict.
+    ``validate_trajectory`` 会写 ``artifact_validation.json``、``contact_assessment.json``
+    和一个中间态的 ``acceptance.json``；更早的运行还带 ``contact_metrics.json``。
+    这里不重算任何判定，只读。
     """
     validation = load_object(Path(gen_dir) / "artifact_validation.json")
     assessment = load_object(Path(gen_dir) / "contact_assessment.json")
@@ -349,17 +341,17 @@ def apply_quality(row, quality):
 
 
 def acceptance_pending(acceptance):
-    """True when the validator left its explicit "finalizer not run yet" marker."""
+    """validator 留下"最终验收还没跑"的显式标记时为真。"""
     return (acceptance is not None
             and acceptance.get("overall") == "INCOMPLETE"
             and acceptance.get("independent_replay") == "PENDING")
 
 
 def reuse_problems(point, cfg, out, summary, geom):
-    """Reasons an existing run may not be reused. Empty list means it is verified.
+    """列出既有运行不能被复用的原因；返回空列表表示核实通过。
 
-    A run rejected before the first action never produced ``wbc_config.json``, so the
-    solver configuration is only required once the initial placement actually passed.
+    第一个动作之前就被拒的运行没有产生 ``wbc_config.json``，所以只有初态真正通过时
+    才要求求解器配置存在。
     """
     problems = []
     recorded = summary.get("translation")
@@ -377,10 +369,9 @@ def reuse_problems(point, cfg, out, summary, geom):
         elif want is not None and int(got) != int(want):
             problems.append(f"{key} {got} != {want}")
 
-    # Solver configuration is only optional for a failure that was rejected in the
-    # initial placement and never reached the solver. A PASS run, a run with executed
-    # actions, a run with a written solver config, or a run whose geometry file is
-    # missing all count as having entered the solver.
+    # 只有"初态就被拒、从没进过求解器"的失败才允许缺求解器配置。判为 PASS 的运行、
+    # 已有执行动作的运行、写了求解器配置的运行，以及几何文件缺失的运行，
+    # 都算进过求解器。
     rejected_before_solver = (
         geom is not None and geom.get("valid") is False
         and summary.get("status") != "PASS"
@@ -401,11 +392,10 @@ def reuse_problems(point, cfg, out, summary, geom):
 
 
 def run_dirs(cfg, point, runs_root, retained_seed=None, outputs_root=None):
-    """Where this point's generation and replay live.
+    """这个点的生成与回放分别落在哪里。
 
-    Default is the live layout ``outputs/runs/<prefix>_generate_<tag>_scan``. With
-    ``retained_seed`` set the point is read from the promoted layout
-    ``outputs/retained/<seed>/<tag>/{generation,replay}`` instead.
+    默认走线上布局 ``outputs/runs/<prefix>_generate_<tag>_scan``；给出
+    ``retained_seed`` 时改读提升后的布局 ``outputs/retained/<seed>/<tag>/{generation,replay}``。
     """
     if retained_seed:
         base = Path(outputs_root or OUTPUTS) / "retained" / retained_seed / point["tag"]
@@ -428,17 +418,16 @@ def replay_name(cfg, point):
 
 def run_offline_stages(row, point, cfg, runs_root, gen_dir, log, deadline,
                        sweep_root, allow_execute, retained_seed=None, outputs_root=None):
-    """Offline check, contact verdict, independent replay, final acceptance.
+    """离线检查、接触判定、独立回放、最终验收。
 
-    Returns None when the row's outcome has been set, otherwise the terminal outcome
-    string. With ``allow_execute=False`` nothing is started: a missing stage becomes
-    ``ABSENT`` instead of being run, which is what ``--rebuild`` needs.
+    行的结论一旦确定就返回 None；否则返回终态字符串。``allow_execute=False`` 时
+    不启动任何阶段，缺的阶段记成 ``ABSENT``——这正是 ``--rebuild`` 需要的。
     """
     tag = point["tag"]
     validation_path = gen_dir / "artifact_validation.json"
     acceptance_path = gen_dir / "acceptance.json"
 
-    # --- offline check: structure plus contact, from the validator's own files ---
+    # --- 离线检查：直接读 validator 自己写下的结构与接触判定 ---
     if validation_path.exists():
         recorded = recall_stage_rc(sweep_root, tag, "check_rc")
         row["check_rc"] = recorded if recorded is not None else ""
@@ -452,7 +441,7 @@ def run_offline_stages(row, point, cfg, runs_root, gen_dir, log, deadline,
             return "BATCH_TIMEOUT"
         try:
             check_rc = run_command(
-                [sys.executable, "-m", "scripts.validate_trajectory", str(gen_dir)],
+                [sys.executable, "-m", "scripts.eval.validate_trajectory", str(gen_dir)],
                 log, cfg["timeouts"]["per_task_s"])
         except StageTimeout:
             return INFRASTRUCTURE_PREFIX + "TIMEOUT"
@@ -467,20 +456,20 @@ def run_offline_stages(row, point, cfg, runs_root, gen_dir, log, deadline,
         return INFRASTRUCTURE_PREFIX + "NO_EVIDENCE"
     apply_quality(row, quality)
     row["check_passed"] = quality["structure"]
-    # A missing verdict is missing evidence, not a failed check: an unreadable or
-    # malformed validator product must not be reported as a quality rejection.
+    # 判定缺失属于证据缺失，不是检查失败：读不出或格式坏掉的校验产物，
+    # 不能记成"这条轨迹质量不合格"。
     if quality["structure"] is None:
         return INFRASTRUCTURE_PREFIX + "NO_EVIDENCE"
     if quality["structure"] is not True:
         return "CHECK_STRUCTURE_FAILED"
     if quality["contact"] is None or quality["closed"] is None:
         return INFRASTRUCTURE_PREFIX + "NO_EVIDENCE"
-    # A completed trajectory whose contact assessment fails is a quality rejection:
-    # the run directory and its trajectory stay on disk, and later positions continue.
+    # 轨迹跑完了但接触判定不过，是质量层面的拒收：运行目录和轨迹都留在磁盘上，
+    # 后面的位置照常继续。
     if quality["contact"] is not True or quality["closed"] is not True:
         return "CHECK_CONTACT_FAILED"
 
-    # --- independent replay ------------------------------------------------------
+    # --- 独立回放 ----------------------------------------------------------------
     _gen_dir, rep_dir = run_dirs(cfg, point, runs_root, retained_seed, outputs_root)
     row["replay_run"] = rel(rep_dir)
     rep_state = stage_state(rep_dir)
@@ -496,7 +485,7 @@ def run_offline_stages(row, point, cfg, runs_root, gen_dir, log, deadline,
         video = cfg["video"]
         try:
             rep_rc = run_command(
-                [sys.executable, "-m", "scripts.launch_generation",
+                [sys.executable, "-m", "scripts.tools.launch_generation",
                  "--name", replay_name(cfg, point),
                  "--replay-input", str(gen_dir.resolve()),
                  "--frame-stride", str(video["frame_stride"]),
@@ -525,10 +514,10 @@ def run_offline_stages(row, point, cfg, runs_root, gen_dir, log, deadline,
     video_path = rep_dir / "contact_rollout.mp4"
     row["video"] = rel(video_path) if video_path.exists() else ""
 
-    # --- final acceptance --------------------------------------------------------
-    # The validator always writes an intermediate acceptance.json with
-    # overall=INCOMPLETE / independent_replay=PENDING. That marker means "finalizer not
-    # run yet" and must lead to the finalizer, not to a rejection.
+    # --- 最终验收 ----------------------------------------------------------------
+    # validator 每次都会写一份中间态 acceptance.json：overall=INCOMPLETE、
+    # independent_replay=PENDING。这个标记只表示"最终验收还没跑"，必须往下走
+    # finalizer，不能当成拒收。
     acceptance = load_object(acceptance_path)
     if acceptance is not None and acceptance.get("overall") in ("PASS", "FAIL"):
         recorded = recall_stage_rc(sweep_root, tag, "final_rc")
@@ -547,7 +536,7 @@ def run_offline_stages(row, point, cfg, runs_root, gen_dir, log, deadline,
             return "BATCH_TIMEOUT"
         try:
             final_rc = run_command(
-                [sys.executable, "-m", "scripts.finalize_acceptance",
+                [sys.executable, "-m", "scripts.eval.finalize_acceptance",
                  "--generation", str(gen_dir), "--replay", str(rep_dir)],
                 log, cfg["timeouts"]["per_task_s"])
         except StageTimeout:
@@ -570,12 +559,13 @@ def run_offline_stages(row, point, cfg, runs_root, gen_dir, log, deadline,
 
 def load_generation(row, point, cfg, runs_root, log, deadline, sweep_root, allow_execute,
                     retained_seed=None, outputs_root=None):
-    """Load (or produce) one generation and fill the record fields up to the geometry
-    verdict. Returns a terminal outcome string, or None to continue to the offline stages.
+    """装入（或产出）一个生成，把记录填到几何判定为止。
+
+    返回终态字符串；返回 None 表示继续走离线阶段。
     """
     gen_dir, _rep_dir = run_dirs(cfg, point, runs_root, retained_seed, outputs_root)
     if retained_seed and not gen_dir.exists():
-        # A rejected placement is kept under the sweep folder as boundary evidence.
+        # 被拒的初态留在扫描目录下，作为位置覆盖的边界证据。
         alt = rejection_dir(point, outputs_root)
         if alt.exists():
             gen_dir = alt
@@ -592,7 +582,7 @@ def load_generation(row, point, cfg, runs_root, log, deadline, sweep_root, allow
             return "BATCH_TIMEOUT"
         try:
             gen_rc = run_command(
-                [sys.executable, "-m", "scripts.launch_generation",
+                [sys.executable, "-m", "scripts.tools.launch_generation",
                  "--name", generation_name(cfg, point),
                  "--slack-weight-cap", str(cfg["slack_weight_cap"]),
                  "--translation", *[str(v) for v in point["translation"]]],
@@ -662,14 +652,13 @@ def scan_one(point, cfg, runs_root, log, deadline, by_order, sweep_root,
 
 
 def is_usable(row, video_path):
-    """Usable needs the final verdict, the check verdict, real generation and replay
-    codes, a non-empty video, and every stage code that was actually recorded must be 0.
+    """可用要求：最终判定通过、检查判定通过、生成与回放都有真实返回码、视频非空，
+    并且凡是实际记录到的阶段退出码都必须是 0。
 
-    A stage code is only ever filled in from a real observation (a live run in this
-    sweep) or from this sweep's own ``stage_rcs.json``. A reused run has no historical
-    process exit code for the check or acceptance stage - those scripts never wrote one
-    - so that field stays empty and the written JSON verdict carries the evidence. An
-    empty field is an explicit "not observed", never a stand-in zero.
+    阶段退出码只会来自真实观测——本次扫描里实跑，或读本次扫描自己的 ``stage_rcs.json``。
+    复用来的运行在检查和验收阶段没有历史进程退出码（那两个脚本从来不写），
+    所以对应字段留空，证据由写下的 JSON 判定承担。空字段明确表示"没观测到"，
+    绝不能当成 0。
     """
     if row["final_overall"] != "PASS" or row["check_passed"] is not True:
         return False
@@ -691,7 +680,7 @@ def summarize(rows, planned):
     skipped = sum(1 for r in rows if r["outcome"] == "SKIPPED_CONDITION")
     attempted = [r for r in rows if r["outcome"] not in ("SKIPPED_CONDITION", "PENDING")]
     valid = [r for r in attempted if r["initial_valid"] is True]
-    # Execution completion, not quality: COMPLETED (new) or legacy PASS.
+    # 这里只统计执行完成，不看质量：新版 COMPLETED 或旧版 PASS。
     completed = [r for r in valid if r["generation_status"] in EXECUTED_STATUSES]
     usable = [r for r in rows if r["outcome"] == "USABLE"]
     return {
@@ -765,12 +754,11 @@ def write_outputs(sweep_root, cfg, rows, started, log_path, rebuild=False):
 
 
 def rebuild_rows(cfg, runs_root, sweep_root, retained_seed=None, outputs_root=None):
-    """Re-read every point from the files already on disk, executing nothing.
+    """把每个点从磁盘既有文件重读一遍，什么也不执行。
 
-    Uses the same stage sequence and the same verdicts as a live sweep, with execution
-    disabled: a missing stage becomes ``ABSENT`` rather than being run. Points whose
-    validator left the intermediate ``INCOMPLETE``/``PENDING`` acceptance are reported as
-    waiting for the finalizer, not as rejected runs.
+    阶段顺序与判定和实跑完全一致，只是关掉了执行：缺的阶段记成 ``ABSENT`` 而不是去跑。
+    如果 validator 留下的是中间态 ``INCOMPLETE``/``PENDING`` 验收，就记为"等待最终验收"，
+    而不是当成被拒的运行。
     """
     rebuilt, by_order = [], {}
 
@@ -804,79 +792,3 @@ def rebuild_rows(cfg, runs_root, sweep_root, retained_seed=None, outputs_root=No
             row["outcome"] = failure
         close(row, point)
     return rebuilt
-
-
-def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--config", type=Path, required=True)
-    ap.add_argument("--sweep-root", type=Path, default=None)
-    ap.add_argument("--runs-root", type=Path, default=None,
-                    help="override outputs/runs (isolated tests only)")
-    ap.add_argument("--only", nargs="*", default=None, help="limit to these tags")
-    ap.add_argument("--dry-run", action="store_true", help="print the plan, touch nothing")
-    ap.add_argument("--rebuild", action="store_true",
-                    help="re-read existing files only; start no stage and rewrite no run")
-    ap.add_argument("--retained-seed", default=None,
-                    help="read the promoted layout outputs/retained/<seed>/<tag>/...")
-    ap.add_argument("--outputs-root", type=Path, default=None)
-    args = ap.parse_args()
-    if args.retained_seed and not args.rebuild:
-        ap.error("--retained-seed requires --rebuild; new experiments use outputs/runs")
-
-    cfg = load_json(args.config)
-    if not cfg or "points" not in cfg:
-        sys.exit(f"Invalid config: {args.config}")
-    sweep_root = args.sweep_root or (RUNS / cfg["sweep_id"])
-    runs_root = args.runs_root or RUNS
-    points = sorted(cfg["points"], key=lambda p: p["order"])
-    if args.only:
-        points = [p for p in points if p["tag"] in set(args.only)]
-
-    if args.dry_run:
-        for p in points:
-            print(p["order"], p["tag"], p["translation"], p["condition"])
-        return 0
-
-    sweep_root.mkdir(parents=True, exist_ok=True)
-    (sweep_root / "config_snapshot.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-    log_path = sweep_root / "batch.log"
-    started = time.strftime("%Y-%m-%dT%H:%M:%S")
-
-    if args.rebuild:
-        rows = rebuild_rows(cfg, runs_root, sweep_root,
-                            retained_seed=args.retained_seed,
-                            outputs_root=args.outputs_root)
-        counts = write_outputs(sweep_root, cfg, rows, started, log_path, rebuild=True)
-        print(json.dumps({"mode": "rebuild", "counts": counts,
-                          "sweep_root": rel(sweep_root)}, indent=2), flush=True)
-        return 0
-
-    (sweep_root / "batch.pid").write_text(f"{os.getpid()}\n", encoding="utf-8")
-    deadline = time.monotonic() + cfg["timeouts"]["batch_s"]
-
-    rows, by_order = [], {}
-    batch_failure = ""
-    for point in points:
-        with open(log_path, "a", encoding="utf-8") as f:
-            f.write(f"\n=== point {point['order']} {point['tag']} {point['translation']}\n")
-        row = scan_one(point, cfg, runs_root, log_path, deadline, by_order, sweep_root,
-                       retained_seed=args.retained_seed, outputs_root=args.outputs_root)
-        rows.append(row)
-        by_order[point["order"]] = row
-        # Stop on infrastructure problems and on refusal to reuse an existing run:
-        # neither may be silently reported as a position result.
-        if row["outcome"].startswith(INFRASTRUCTURE_PREFIX) or \
-                row["outcome"] in ("REFUSED_INCOMPLETE", "REFUSED_UNVERIFIED", "BATCH_TIMEOUT"):
-            batch_failure = row["outcome"]
-            break
-        write_outputs(sweep_root, cfg, rows, started, log_path)
-
-    counts = write_outputs(sweep_root, cfg, rows, started, log_path)
-    (sweep_root / "exit_code").write_text(("1" if batch_failure else "0") + "\n", encoding="utf-8")
-    print(json.dumps({"counts": counts, "batch_failure": batch_failure,
-                      "sweep_root": rel(sweep_root)}, indent=2), flush=True)
-    return 1 if batch_failure else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

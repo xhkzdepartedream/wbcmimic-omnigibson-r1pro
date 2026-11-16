@@ -1,9 +1,14 @@
-"""WBCMimic velocity QP adapted to R1Pro, with actual-state feedback.
+"""适配到 R1Pro 的 WBCMimic 速度 QP，使用实际状态反馈。
 
-Method source (Apache-2.0, ByteDance 2025): manip-as-in-sim-suite@757b2ea,
-wbcmimic/.../utils/robots/wbc_controller_dual.py::step_robot.
-The RPY servo follows Robotics Toolbox p_servo(method="rpy").
-OSQP replaces ProxQP as a backend for the SAME convex QP. See B1_qp_mapping.md.
+方法来源（Apache-2.0，ByteDance 2025）：manip-as-in-sim-suite@757b2ea,
+wbcmimic/.../utils/robots/wbc_controller_dual.py::step_robot。
+RPY 伺服遵循 Robotics Toolbox 的 p_servo(method="rpy")。
+OSQP 只是同一个凸 QP 的另一个后端（取代 ProxQP）。参见 B1_qp_mapping.md。
+
+在链路中的位置：``build_problem`` 由实际底盘位姿 base、21 维实测状态 q 与左右末端
+目标 goals 组装二次规划；决策变量为 21 个速度加每个目标 6 个松弛，共
+nv = 21 + 6*|goals|。``solve_wbc`` 求解后返回 status、u（前 21 维速度，m/s 与 rad/s）
+与求解统计。目标位姿均为世界坐标系，误差在目标坐标系下以位置 + RPY 表达。
 """
 from dataclasses import dataclass, asdict
 import numpy as np
@@ -43,7 +48,7 @@ def actual_error(T, target):
 
 
 def manipulability_gradient(model, base, q, arm):
-    # Author's subchain jacobm excludes the three virtual base axes. Torso is shared.
+    # 原作者的子链 jacobm 不含三个虚拟底盘轴；躯干由两侧共用。
     cols = model.trunk_cols + model.arm_cols[arm]
     grad = np.zeros(21)
     for j in cols:
@@ -83,7 +88,7 @@ def build_problem(model, cfg, base, q, goals, frozen=()):
               [min(cfg.cap_joint_prismatic if model.joints[n].type=='prismatic' else cfg.cap_joint_revolute,
                    model.joints[n].velocity) for n in model.col_index if model.col_index[n]>=3]]
     if not np.all(cap>0): raise ValueError('Missing positive URDF velocity limits')
-    # Hard speed bounds AND one-control-step position feasibility.
+    # 硬性速度上下界，同时保证一个控制步内的位置可达性。
     vlo=np.maximum(-cap,(qmin-q)/cfg.dt)
     vhi=np.minimum(cap,(qmax-q)/cfg.dt)
     bound_lo=np.r_[vlo,np.full(nv-21,-cfg.slack_bound)]

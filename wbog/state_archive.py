@@ -1,8 +1,8 @@
-"""Store serialized OG states whose lengths may change during a rollout.
+"""保存序列化 OG 状态，其长度在一次 rollout 过程中可能变化。
 
-Equal-length archives keep the existing 2-D ``states`` array. Variable-length
-archives store a flat numeric array plus offsets; no pickle or padding is used.
-``state_at`` reads either format, including all previously accepted ep543 runs.
+长度相等的档案沿用原来的二维 ``states`` 数组；长度可变的档案则存一个扁平数值数组
+加偏移量，不使用 pickle，也不做补齐。``state_at`` 同时支持两种格式，
+包括此前所有已验收的 ep543 运行结果。
 """
 import numpy as np
 
@@ -23,7 +23,7 @@ def save_states(path, states, **metadata):
 
 
 def state_count(archive):
-    """Count simulator frames, rather than NPZ fields or flat state values."""
+    """统计仿真帧数，而不是 NPZ 字段数或扁平状态值的个数。"""
     if 'state_offsets' in archive:
         return len(archive['state_offsets']) - 1
     return len(archive['states'])
