@@ -58,12 +58,14 @@ STRATEGY_TRANSLATION = "explicit_object_translation"
 STRATEGY_EXPLICIT_TASK_POSES = "explicit_task_poses"
 STRATEGY_RANDOM_TASK_POSES = "random_task_poses"
 STRATEGY_ROOM_TASK_POSES = "random_room_task_poses"
+STRATEGY_RANKED_ROOM_TASK_POSES = "ranked_room_task_poses"
 
 #: 需要同时给出机器人与柜体位姿的策略。
 STRATEGIES_WITH_GROUP = (
     STRATEGY_EXPLICIT_TASK_POSES,
     STRATEGY_RANDOM_TASK_POSES,
     STRATEGY_ROOM_TASK_POSES,
+    STRATEGY_RANKED_ROOM_TASK_POSES,
 )
 
 #: 参数键。
@@ -95,6 +97,15 @@ _KEY_OBJECT_ROOM_CLEARANCE = "object_room_clearance_m"
 _KEY_ROBOT_ROOM_CLEARANCE = "robot_room_clearance_m"
 _KEY_MIN_SOURCE_DISTANCE = "min_source_distance_m"
 _KEY_MIN_PAIR_DISTANCE = "min_pair_distance_m"
+# 排名策略的固定候选字段：世界 xy/yaw 与可追溯元数据。
+_KEY_CANDIDATE_OBJECT_XY = "candidate_object_xy_world_m"
+_KEY_CANDIDATE_OBJECT_YAW = "candidate_object_yaw_world_rad"
+_KEY_CANDIDATE_ROBOT_XY = "candidate_robot_xy_world_m"
+_KEY_CANDIDATE_ROBOT_YAW = "candidate_robot_yaw_world_rad"
+_KEY_CANDIDATE_ID = "candidate_id"
+_KEY_CANDIDATE_SCORE = "candidate_score"
+_KEY_CANDIDATE_RANK = "candidate_rank"
+_KEY_CANDIDATE_ORDER = "candidate_order"
 
 #: 新策略的默认容差；任务清单应当显式给出，缺省值只用于兼容不带这些键的旧清单。
 _DEFAULT_TOLERANCES = {
@@ -364,7 +375,7 @@ class CloseDrawerInitializer:
         external[GROUP_KEY] = frozenset(group_pairs)
 
         sampling_domains = {}
-        if self._manifest.initialization.strategy_id == STRATEGY_ROOM_TASK_POSES:
+        if self._manifest.initialization.strategy_id in (STRATEGY_ROOM_TASK_POSES, STRATEGY_RANKED_ROOM_TASK_POSES):
             if robot is None:
                 raise SceneBindingError(
                     f"策略 {STRATEGY_ROOM_TASK_POSES} 需要角色 {CONTROLLED_ROLE}"
@@ -566,6 +577,79 @@ class CloseDrawerInitializer:
             extra_sampling={"room_sampling": room_sampling},
         )
 
+    def _plan_ranked_room_task_poses(
+        self,
+        baseline: InitializationBaseline,
+        parameters: Mapping[str, object],
+        request: InitializationRequest,
+    ) -> InitializationPlan:
+        """按请求里已固定的候选世界位姿生成整组搬移计划。
+
+        算法与依据:
+          · 候选位姿由排序 CLI 预先固定并写入请求，本方法不重新采样、不改变尝试顺序。
+          · 世界 xy/yaw 减去本次实测源根位姿得到相对偏移，沿用 ``_plan_group_poses``
+            的刚体变换公式，因此与手工显式位姿入口完全同构。
+          · 候选 ID、分数、名次与顺序作为元数据写入 ``sampled_offsets``，供报告追溯；
+            它们不参与几何计算，只用于对照统计。
+        输入:
+          · baseline: 已含两组源位姿的实测基线。
+          · parameters: 合并后的初始化参数，必须含 settle_steps。
+          · request: 提供固定候选字段的初始化请求。
+        输出:
+          · 返回整组搬移计划，``sampled_offsets`` 含候选元数据。
+        失败行为:
+          · 候选字段缺失、非有限、组角色缺失或 settle 参数非法时抛
+            ``UnsupportedInitializationStrategy`` 或 ``SceneBindingError``。
+        """
+        for key in (_KEY_CANDIDATE_OBJECT_XY, _KEY_CANDIDATE_OBJECT_YAW,
+                    _KEY_CANDIDATE_ROBOT_XY, _KEY_CANDIDATE_ROBOT_YAW):
+            if key not in parameters:
+                raise UnsupportedInitializationStrategy(
+                    f"策略 {STRATEGY_RANKED_ROOM_TASK_POSES} 缺少参数 {key}"
+                )
+        cabinet_source = np.asarray(baseline.root_poses_world[OPERATED_ROLE], dtype=np.float64)
+        robot_source = np.asarray(baseline.root_poses_world[CONTROLLED_ROLE], dtype=np.float64)
+        object_xy = np.asarray(parameters[_KEY_CANDIDATE_OBJECT_XY], dtype=np.float64).reshape(-1)
+        robot_xy = np.asarray(parameters[_KEY_CANDIDATE_ROBOT_XY], dtype=np.float64).reshape(-1)
+        if object_xy.size != 2 or robot_xy.size != 2:
+            raise UnsupportedInitializationStrategy("候选世界 xy 必须是长度 2 的向量")
+        if not np.isfinite(object_xy).all() or not np.isfinite(robot_xy).all():
+            raise UnsupportedInitializationStrategy("候选世界 xy 必须是有限值")
+        object_yaw = float(parameters[_KEY_CANDIDATE_OBJECT_YAW])
+        robot_yaw = float(parameters[_KEY_CANDIDATE_ROBOT_YAW])
+        if not np.isfinite(object_yaw) or not np.isfinite(robot_yaw):
+            raise UnsupportedInitializationStrategy("候选世界偏航必须是有限值")
+        offsets = {
+            "object_translation_world_m": [
+                float(object_xy[0] - cabinet_source[0, 3]),
+                float(object_xy[1] - cabinet_source[1, 3]),
+                0.0,
+            ],
+            "object_yaw_offset_rad": _wrap_pi(object_yaw - _pose_yaw(cabinet_source)),
+            "robot_translation_world_m": [
+                float(robot_xy[0] - robot_source[0, 3]),
+                float(robot_xy[1] - robot_source[1, 3]),
+                0.0,
+            ],
+            "robot_yaw_offset_rad": _wrap_pi(robot_yaw - _pose_yaw(robot_source)),
+        }
+        metadata = {
+            "strategy": STRATEGY_RANKED_ROOM_TASK_POSES,
+            "candidate_id": str(parameters.get(_KEY_CANDIDATE_ID, "")),
+            "candidate_seed": request.random_seed,
+            "candidate_score": float(parameters.get(_KEY_CANDIDATE_SCORE, 0.0)),
+            "candidate_rank": int(parameters.get(_KEY_CANDIDATE_RANK, -1)),
+            "candidate_order": str(parameters.get(_KEY_CANDIDATE_ORDER, "")),
+            "candidate_object_xy_world_m": [float(v) for v in object_xy],
+            "candidate_object_yaw_world_rad": object_yaw,
+            "candidate_robot_xy_world_m": [float(v) for v in robot_xy],
+            "candidate_robot_yaw_world_rad": robot_yaw,
+        }
+        return self._plan_group_poses(
+            baseline, offsets, parameters, STRATEGY_RANKED_ROOM_TASK_POSES,
+            extra_sampling={"ranked_candidate": metadata},
+        )
+
     def _plan_group_poses(
         self,
         baseline: InitializationBaseline,
@@ -638,7 +722,7 @@ class CloseDrawerInitializer:
                 },
             ),
             zero_velocity_entities=(cabinet, *members, robot),
-            replay_physics_after_pose_write=strategy == STRATEGY_ROOM_TASK_POSES,
+            replay_physics_after_pose_write=strategy in (STRATEGY_ROOM_TASK_POSES, STRATEGY_RANKED_ROOM_TASK_POSES),
             sampled_offsets={**dict(offsets), **dict(extra_sampling or {})},
         )
 
@@ -676,6 +760,8 @@ class CloseDrawerInitializer:
             )
         if strategy == STRATEGY_ROOM_TASK_POSES:
             return self._plan_room_task_poses(baseline, parameters, request, rng)
+        if strategy == STRATEGY_RANKED_ROOM_TASK_POSES:
+            return self._plan_ranked_room_task_poses(baseline, parameters, request)
         if strategy in STRATEGIES_WITH_GROUP:
             if _KEY_SETTLE not in parameters:
                 raise UnsupportedInitializationStrategy(f"策略 {strategy} 缺少参数 {_KEY_SETTLE}")

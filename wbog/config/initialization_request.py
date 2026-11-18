@@ -38,6 +38,7 @@ RANDOM_BOUND_KEYS = (
 #: 随机策略标识；只有它们要求随机种子。
 STRATEGY_RANDOM = "random_task_poses"
 STRATEGY_ROOM = "random_room_task_poses"
+STRATEGY_RANKED_ROOM = "ranked_room_task_poses"
 
 #: 房间级策略可由请求覆盖的采样域参数；房间名与 clearance 只允许来自任务清单，
 #: 否则基线与计划可能用不同的地图参数。
@@ -149,7 +150,7 @@ def _validate_seed(value: Any, strategy_id: str) -> int | None:
       · 随机策略缺种子、种子为布尔／负数／非整数时抛 ``UnsupportedInitializationStrategy``。
     """
     if value is None:
-        if strategy_id in (STRATEGY_RANDOM, STRATEGY_ROOM):
+        if strategy_id in (STRATEGY_RANDOM, STRATEGY_ROOM, STRATEGY_RANKED_ROOM):
             raise UnsupportedInitializationStrategy("随机策略必须提供非负整数 random_seed")
         return None
     if isinstance(value, bool) or not isinstance(value, int):
@@ -218,7 +219,7 @@ def build_initialization_request(payload: Mapping[str, Any]) -> InitializationRe
             if len(parameters[key]) != 2:
                 raise UnsupportedInitializationStrategy(f"{key} 必须同时给出 x 与 y 区间")
 
-    if strategy_id == STRATEGY_ROOM:
+    if strategy_id in (STRATEGY_ROOM, STRATEGY_RANKED_ROOM):
         for key in ROOM_CONFIG_ONLY_KEYS:
             if key in parameters:
                 raise UnsupportedInitializationStrategy(
