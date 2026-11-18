@@ -726,6 +726,20 @@ class CloseDrawerInitializer:
             sampled_offsets={**dict(offsets), **dict(extra_sampling or {})},
         )
 
+    def placement_groups_from_baseline(self, baseline):
+        """从实测基线给出摆放分组，供几何快照导出使用。
+
+        输入:
+          · baseline: 已捕获的实测基线。
+        输出:
+          · 角色键到实体引用、对象名与源根位姿的映射；组内成员共用一个源根位姿。
+        失败行为:
+          · 被操作角色缺实体或缺根位姿时抛 ``KeyError``。
+        """
+        from wbog.tasks.close_drawer.placement_groups import placement_groups_from_baseline
+
+        return placement_groups_from_baseline(baseline)
+
     def plan_initial_state_updates(
         self,
         baseline: InitializationBaseline,

@@ -1,54 +1,49 @@
 """场景碰撞几何的可选读取能力契约。
 
-本模块只声明类型与能力检查，不导入 OG、torch 或具体场景实现。旧的 SceneAccess 实现
-无需提供此能力；只有显式启用几何排序策略时，调用方才检查能力并给出明确诊断。
-实现者是 ``sim/scene_collision_geometry_adapter.py`` 的可注入适配器，也可是测试替身。
+本模块只声明类型与能力检查，不导入 OG、torch 或具体场景实现。旧 SceneAccess 实现
+无需提供此能力；只有显式启用几何快照导出时，调用方才检查能力并给出明确诊断。
+读取的是有碰撞几何的刚体世界 AABB；无碰撞的 link 不返回，不能当障碍。
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 import numpy as np
 
-from wbog.contracts.scene_collision_geometry import SceneCollisionGeometry
-
 
 class SceneGeometryUnavailable(RuntimeError):
-    """场景不提供碰撞几何读取能力时抛出。
+    """场景不提供碰撞几何读取能力，或能力返回空结果时抛出。
 
-    触发条件是新策略要求几何排序，但当前场景没有实现 SceneGeometryAccess。
-    不得降级成无排序的原策略，也不得静默丢弃几何查询失败。
+    触发条件是新策略要求几何快照，但当前场景没有实现 read_entity_collision_aabbs，
+    或给出的组没有任何有碰撞几何的刚体。不得降级成空几何冒充已读。
     """
 
 
 class SceneGeometryAccess(Protocol):
     """场景碰撞几何读取接口。
 
-    实现者按刚体路径标识返回组局部盒与静态世界盒；本层不关心几何来源。
+    实现者是 ``sim/omnigibson_scene_access.py``，也可是离线测试注入的替身。
+    返回按刚体路径索引的世界 AABB，本层不关心几何来源与任务名。
     """
 
-    def read_collision_proxies(
-        self,
-        group_entities: Mapping[str, tuple[str, ...]],
-        root_poses: Mapping[str, np.ndarray],
-    ) -> SceneCollisionGeometry:
-        """读取随组盒与静态盒的碰撞代理。
+    def read_entity_collision_aabbs(
+        self, entity: object
+    ) -> Mapping[str, tuple[Sequence[float], Sequence[float]]]:
+        """读实体下有碰撞几何的刚体世界 AABB。
 
         输入:
-          · group_entities: 实体名 -> 该实体刚体路径元组；这些实体视为随组整体搬移。
-          · root_poses: 实体名 -> (4, 4) 源世界位姿，用于把世界 AABB 转入组局部系。
+          · entity: 已绑定的实体引用。
         输出:
-          · 返回 ``SceneCollisionGeometry``，含组局部盒与其余场景静态盒。
+          · 刚体路径到 (aabb_lo, aabb_hi) 的映射，均为世界系、单位 m。
         失败行为:
-          · 几何不可读、实体缺位姿或 probe 失败时抛 ``SceneGeometryUnavailable``
-            或 ``SceneBindingError``，不降级成空几何。
+          · 实体无法解析或后端读取失败时抛 ``SceneBindingError`` 或实现侧异常。
         """
         ...
 
 
 def require_geometry_access(scene: object) -> SceneGeometryAccess:
-    """确认场景提供几何读取能力，否则抛明确诊断。
+    """确认场景提供碰撞几何读取能力，否则抛明确诊断。
 
     输入:
       · scene: 场景访问对象。
@@ -57,8 +52,25 @@ def require_geometry_access(scene: object) -> SceneGeometryAccess:
     失败行为:
       · 缺能力时抛 ``SceneGeometryUnavailable``，消息写明需要的能力名。
     """
-    if not callable(getattr(scene, "read_collision_proxies", None)):
+    if not callable(getattr(scene, "read_entity_collision_aabbs", None)):
         raise SceneGeometryUnavailable(
-            "几何排序策略要求场景提供 read_collision_proxies 能力；当前场景未实现"
+            "几何快照导出要求场景提供 read_entity_collision_aabbs 能力；当前场景未实现"
         )
     return scene  # type: ignore[return-value]
+
+
+def require_nonempty_boxes(boxes: np.ndarray, name: str) -> np.ndarray:
+    """确认盒数组非空，否则抛明确诊断。
+
+    输入:
+      · boxes: 形状 (N, 3, 2) 的盒数组。
+      · name: 出错信息中的组名。
+    输出:
+      · 原数组。
+    失败行为:
+      · N 为 0 时抛 ``SceneGeometryUnavailable``，说明是哪一组为空。
+    """
+    array = np.asarray(boxes, dtype=np.float64)
+    if array.size == 0 or array.shape[0] == 0:
+        raise SceneGeometryUnavailable(f"组 {name} 没有有碰撞几何的刚体，无法导出碰撞代理")
+    return array

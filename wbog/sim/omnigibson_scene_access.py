@@ -400,6 +400,47 @@ class OmniGibsonSceneAccess:
             return robot
         raise SceneBindingError(f"object not found: {name}")
 
+    def read_entity_collision_aabbs(self, entity):
+        """读实体下有碰撞几何的刚体世界 AABB。
+
+        算法与依据:
+          · OG 的 ``RigidPrim.aabb`` 由 ``collision_boundary_points_world`` 求得，
+            即真实碰撞几何的世界轴对齐包络；没有碰撞网格的 link 直接跳过，不当障碍。
+        输入:
+          · entity: 已绑定的实体引用。
+        输出:
+          · 刚体路径到 ``(aabb_lo, aabb_hi)`` 的映射，均为世界系 float64 数组。
+        失败行为:
+          · 实体无法解析时抛 ``SceneBindingError``；AABB 读取失败时向上抛出。
+        """
+        import numpy as np
+
+        obj = self._resolve_object(entity)
+        result = {}
+        for link in getattr(obj, "links", {}).values():
+            if not getattr(link, "collision_meshes", None):
+                continue
+            lo, hi = link.aabb
+
+            def as_array(value):
+                """把 OG 张量或数组转成 numpy float64 一维数组。
+
+                输入:
+                  · value: 张量或数组。
+                输出:
+                  · float64 numpy 数组。
+                失败行为:
+                  · 无；非张量直接交给 numpy 转换。
+                """
+                if hasattr(value, "detach"):
+                    value = value.detach()
+                if hasattr(value, "cpu"):
+                    value = value.cpu()
+                return np.asarray(value, dtype=np.float64)
+
+            result[str(link.prim_path)] = (as_array(lo), as_array(hi))
+        return result
+
     def _object_for_frame(self, frame):
         """解析帧所属对象并确认根或 link 可读。
 

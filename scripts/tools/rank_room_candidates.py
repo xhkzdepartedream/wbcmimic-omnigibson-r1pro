@@ -2,12 +2,16 @@
 
 本脚本只读几何快照 JSON 与候选池 JSON，不导入 OmniGibson 或 torch，可离线运行。
 它按几何风险给位姿已固定的候选排序，并生成采样顺序与排序顺序两套初态请求文件；
-两套请求使用完全相同的候选池、种子与物理参数，只有尝试顺序不同，供主 Agent 用
-现有 launch_generation 逐候选跑等预算对照。真实几何快照的导出由调用方负责。
+两套请求使用完全相同的候选池、种子与位姿，只有尝试顺序不同，供生产 runner 用
+同一任务配置逐候选跑等预算对照。真实几何快照的导出由调用方负责。
+
+任务级参数（min_source_distance_m=1.0、min_pair_distance_m=1.2、settle_steps=6 等）
+一律来自任务清单；本脚本不写这些字段，避免用 CLI 默认值静默覆盖生产配置。
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -31,31 +35,57 @@ def load_json(path: Path) -> Any:
         return json.load(handle)
 
 
+def _first_present(source: dict[str, Any], names: tuple[str, ...]):
+    """按候选字段名列表取第一个存在的值。
+
+    输入:
+      · source: 字段名到值的映射。
+      · names: 候选字段名，按优先级排列。
+    输出:
+      · 第一个命中的值，均不命中时返回 None。
+    失败行为:
+      · 无。
+    """
+    for name in names:
+        if name in source:
+            return source[name]
+    return None
+
+
 def build_candidate_entries(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """把候选池条目规范化成排序器输入。
 
     输入:
-      · candidates: 候选列表，每项含 candidate_id、random_seed、object_xy_world_m、
-        object_yaw_world_rad、robot_xy_world_m、robot_yaw_world_rad；机器人位姿可缺省，
-        缺省时沿用源位姿（用 group_source_poses 的第二组）。
+      · candidates: 候选列表，每项含 candidate_id、random_seed 与位姿。位姿既接受
+        ``object_xy_world_m`` / ``object_yaw_world_rad`` / ``robot_xy_world_m`` /
+        ``robot_yaw_world_rad``，也接受筛查报告里的 ``object_xy_world`` /
+        ``object_yaw_rad`` / ``robot_xy_world`` / ``robot_yaw_rad``；
+        筛查报告的 ``sampled_offsets.room_sampling`` 嵌套字段同样可读。
+        机器人位姿可缺省，缺省时沿用源位姿。
     输出:
       · 含 group_xy_world 与 group_yaw_world 的候选列表。
     失败行为:
-      · 候选缺字段时抛 ``ValueError``。
+      · 候选缺物体 xy 时抛 ``ValueError``。
     """
     entries: list[dict[str, Any]] = []
     for index, candidate in enumerate(candidates):
-        object_xy = candidate.get("object_xy_world_m")
-        robot_xy = candidate.get("robot_xy_world_m")
+        sampled = (candidate.get("sampled_offsets") or {}).get("room_sampling") or {}
+        source = {**sampled, **candidate}
+        object_xy = _first_present(
+            source, ("object_xy_world_m", "object_xy_world")
+        )
+        robot_xy = _first_present(
+            source, ("robot_xy_world_m", "robot_xy_world")
+        )
         if object_xy is None or len(object_xy) != 2:
-            raise ValueError(f"候选 {index} 缺 object_xy_world_m")
+            raise ValueError(f"候选 {index} 缺 object_xy_world")
         entries.append({
             "candidate_id": str(candidate.get("candidate_id", index)),
             "random_seed": candidate.get("random_seed"),
             "group_xy_world": [list(object_xy), list(robot_xy) if robot_xy else None],
             "group_yaw_world": [
-                float(candidate.get("object_yaw_world_rad", 0.0)),
-                float(candidate.get("robot_yaw_world_rad", 0.0)),
+                float(_first_present(source, ("object_yaw_world_rad", "object_yaw_rad")) or 0.0),
+                float(_first_present(source, ("robot_yaw_world_rad", "robot_yaw_rad")) or 0.0),
             ],
         })
     return entries
@@ -86,15 +116,16 @@ def make_request(
     candidate: dict[str, Any],
     rank: int,
     order_label: str,
-    base_parameters: dict[str, Any],
 ) -> dict[str, Any]:
     """生成一个 ranked_room_task_poses 策略的初态请求。
+
+    只写策略、种子与固定候选字段；任务级参数由任务清单提供并与之合并，
+    因此这里不写 settle_steps、min_source_distance_m 等字段。
 
     输入:
       · candidate: 排序后的候选条目。
       · rank: 尝试序号。
       · order_label: 顺序标签（sampled 或 ranked）。
-      · base_parameters: 基础参数（settle_steps、min_source_distance_m 等）。
     输出:
       · 可作为 --initialization-request 的请求字典。
     失败行为:
@@ -103,8 +134,7 @@ def make_request(
     robot_xy = candidate["group_xy_world"][1]
     if robot_xy is None:
         raise ValueError("候选缺机器人世界 xy")
-    parameters = dict(base_parameters)
-    parameters.update({
+    parameters = {
         "candidate_id": candidate["candidate_id"],
         "candidate_object_xy_world_m": candidate["group_xy_world"][0],
         "candidate_object_yaw_world_rad": candidate["group_yaw_world"][0],
@@ -113,12 +143,30 @@ def make_request(
         "candidate_score": candidate.get("score", 0.0),
         "candidate_rank": int(rank),
         "candidate_order": order_label,
-    })
+    }
     return {
         "strategy_id": "ranked_room_task_poses",
         "random_seed": candidate.get("random_seed"),
         "parameters": parameters,
     }
+
+
+def candidate_pool_digest(raw_candidates: list[dict[str, Any]]) -> str:
+    """计算候选池内容的稳定哈希，供两臂核对是否同一池。
+
+    输入:
+      · raw_candidates: 原始候选池列表。
+    输出:
+      · sha256 十六进制摘要。
+    失败行为:
+      · 无。
+    """
+    # 按每条候选的规范化 JSON 排序，候选顺序不同但内容相同时摘要仍一致。
+    normalized = sorted(
+        json.dumps(item, sort_keys=True, ensure_ascii=False) for item in raw_candidates
+    )
+    payload = json.dumps(normalized, ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def main() -> None:
@@ -140,9 +188,6 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, required=True, help="产物目录")
     parser.add_argument("--clearance", type=float, default=0.05, help="期望净空 m")
     parser.add_argument("--tie-break-seed", type=int, default=0, help="并列打破种子")
-    parser.add_argument("--settle-steps", type=int, default=60, help="写入位姿后的 settle 步数")
-    parser.add_argument("--min-source-distance", type=float, default=0.3,
-                        help="源间距最小阈值 m")
     args = parser.parse_args()
 
     snapshot = load_json(args.geometry_snapshot)
@@ -162,21 +207,17 @@ def main() -> None:
     (args.out_dir / "ranked_report.json").write_text(
         json.dumps(ranked, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    base_parameters = {
-        "settle_steps": args.settle_steps,
-        "min_source_distance_m": args.min_source_distance,
-    }
     sampled_dir = args.out_dir / "requests" / "sampled"
     ranked_dir = args.out_dir / "requests" / "ranked"
     sampled_dir.mkdir(parents=True, exist_ok=True)
     ranked_dir.mkdir(parents=True, exist_ok=True)
-    sampled_entries = list(entries)  # 采样顺序即候选池原始顺序，不按 id 重排
+    sampled_entries = list(entries)  # 采样顺序即候选池原始顺序
     for label, sequence, directory in (
         ("sampled", sampled_entries, sampled_dir),
         ("ranked", ranked["candidates"], ranked_dir),
     ):
         for rank, candidate in enumerate(sequence):
-            request = make_request(candidate, rank, label, base_parameters)
+            request = make_request(candidate, rank, label)
             (directory / f"{candidate['candidate_id']}.json").write_text(
                 json.dumps(request, ensure_ascii=False, indent=2), encoding="utf-8"
             )
@@ -188,6 +229,15 @@ def main() -> None:
         "clearance_m": args.clearance,
         "geometry_snapshot": str(args.geometry_snapshot),
         "candidate_pool": str(args.candidates),
+        "candidate_pool_sha256": candidate_pool_digest(raw_candidates),
+        "poses_by_id": {
+            c["candidate_id"]: {
+                "random_seed": c.get("random_seed"),
+                "group_xy_world": c["group_xy_world"],
+                "group_yaw_world": c["group_yaw_world"],
+            }
+            for c in entries
+        },
     }
     (args.out_dir / "summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"

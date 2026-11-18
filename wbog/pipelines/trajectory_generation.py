@@ -346,6 +346,9 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
     slack_weight_cap = float(waypoint_config.get("slack_weight_cap", 1000.0))
     control_dt_s = float(waypoint_config.get("control_dt_s", 1.0 / 30.0))
     start = time.monotonic()
+    phase_wall: dict[str, float] = {}
+    t_restore_done: float | None = None
+    t_init_done: float | None = None
     runtime = None
     recorder = None
     executed = 0
@@ -422,7 +425,23 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
 
         # 阶段 3：任务初始化，稳定期用源区间起点夹爪指令。
         order.append("task_initialization")
+        t_restore_done = time.monotonic()
+        phase_wall["restore_source_s"] = t_restore_done - start
         baseline = initializer.capture_initialization_baseline(runtime.scene, bindings)
+        if request.geometry_snapshot_out:
+            from wbog.sim.geometry_snapshot_export import export_geometry_snapshot
+
+            group_builder = getattr(initializer, "placement_groups_from_baseline", None)
+            if not callable(group_builder):
+                raise RuntimeError(
+                    "当前任务初始化器不提供 placement_groups_from_baseline，无法导出几何快照"
+                )
+            groups = group_builder(baseline)
+            snapshot = export_geometry_snapshot(
+                runtime.scene, groups, request.geometry_exclude_paths
+            )
+            write_json(request.geometry_snapshot_out, snapshot)
+            order.append("geometry_snapshot_export")
         # 零是合法种子；随机策略缺种子时由初始化器在写入场景前抛出，这里不静默补 0。
         seed = request.initialization_request.random_seed
         generator = np.random.default_rng(0 if seed is None else seed)
@@ -436,6 +455,9 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
         write_json(f"{out_dir}/initialization.json", _initialization_archive(
             report, plan, baseline, request.initialization_request, first_state.base_pose_world))
         summary["initialization"] = {"valid": bool(report.valid), "reason": report.reason}
+        t_init_done = time.monotonic()
+        if t_restore_done is not None:
+            phase_wall["initialization_s"] = t_init_done - t_restore_done
         if not report.valid:
             raise RuntimeError(f"Initialization rejected: {report.reason}")
 
@@ -592,6 +614,8 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
             max_qp_equality_residual=max_equality,
             max_qp_bound_violation=max_bound,
         )
+        if t_init_done is not None:
+            phase_wall["generation_s"] = time.monotonic() - t_init_done
         status = "COMPLETED"
     except BaseException as exc:  # noqa: BLE001  失败仍保存已完成部分
         error = repr(exc)
@@ -599,6 +623,7 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
         status = "PARTIAL" if recorder is not None and executed > 0 else "FAILED"
     finally:
         summary["execution_order"] = list(order)
+        summary["phase_wall_seconds"] = dict(phase_wall)
         summary["wall_seconds"] = time.monotonic() - start
         if recorder is not None:
             try:

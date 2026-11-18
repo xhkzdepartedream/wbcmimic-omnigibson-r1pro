@@ -1,9 +1,20 @@
-"""房间级等预算对照汇总：从两套运行的产物统计合法初态与验收分层计数。
+"""房间级等预算对照汇总：从 runner 的清单与真实产物统计分层结果。
 
-本脚本只读产物 JSON 与排序报告，不导入 OmniGibson，可离线运行。它按 candidate_id
-关联采样顺序与排序顺序两套运行，分别统计 PhysX 尝试数、合法初态、生成完成、回放完成、
-R05/综合验收通过，以及每个合法初态的筛查耗时、拒绝阶段与原因。所有计数来自实际产物，
-不推断、不外推；缺失的产物按未尝试/未完成计数并单独标注。
+本脚本只读 JSON，不导入 OmniGibson、不启动子进程，可离线运行。它把"已安排"与
+"实际进入 worker / 有 PhysX 裁决 / 完成生成 / 完成回放 / 通过 R05 / 综合 PASS"
+分开计数，不拿清单长度冒充 attempted_physx，也不把生成总 wall 当筛查 wall。
+
+计时口径：源恢复、初始化（含 PhysX 判定）、生成、独立回放分别读取生产路径写出的
+``phase_wall_seconds``（generation/summary.json）与 replay/summary.json 的 wall_seconds；
+旧产物缺阶段字段时相应值为 null 并标注，不用总量反推。
+
+生成完成读 generation/summary.json 的 status；独立回放读 replay/summary.json；
+R05 分别读 generation 与 replay 两份 contact_assessment.json 的 passed；
+综合 PASS 单独读 generation/acceptance.json 的 overall。拒绝原因保留 failure_stage、
+reason 与新增外部重叠的刚体路径对。
+
+两臂一致性用 runner 清单里的 candidate_pool_sha256、poses_by_id、task_config 与 source
+核对，任何不一致都会让 arms_aligned 为 False 并列出差异字段。
 """
 from __future__ import annotations
 
@@ -12,10 +23,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-STAGE_INIT = "initialization"
 STAGE_GENERATION = "generation"
 STAGE_REPLAY = "replay"
-STAGE_ACCEPTANCE = "acceptance"
 
 
 def load_json(path: Path) -> Any:
@@ -24,9 +33,9 @@ def load_json(path: Path) -> Any:
     输入:
       · path: JSON 文件路径。
     输出:
-      · 返回解析对象，文件或目录不存在时返回 None。
+      · 解析对象，文件不存在时返回 None。
     失败行为:
-      · 文件存在但内容非法时由 ``json.load`` 抛出 JSONDecodeError。
+      · 文件存在但内容非法时由 json.load 抛出 JSONDecodeError。
     """
     if not path.is_file():
         return None
@@ -34,93 +43,165 @@ def load_json(path: Path) -> Any:
         return json.load(handle)
 
 
-def candidate_meta(initialization: dict[str, Any] | None) -> dict[str, Any]:
-    """从 initialization.json 提取候选追溯元数据。
+def collect_overlap_pairs(initialization: dict[str, Any] | None) -> list[list[str]]:
+    """从初始化报告里提取新增外部重叠的刚体路径对。
 
     输入:
       · initialization: initialization.json 内容或 None。
     输出:
-      · 含 candidate_id、seed、score、rank、order 的字典；无元数据时字段为 None。
+      · 路径对列表；无记录时返回空列表。
     失败行为:
-      · 无；输入结构异常时逐项安全读取。
+      · 无；逐项安全读取。
     """
     if not initialization:
-        return {"candidate_id": None, "random_seed": None, "score": None,
-                "rank": None, "order": None}
-    ranked = (initialization.get("sampled_offsets") or {}).get("ranked_candidate") or {}
-    return {
-        "candidate_id": ranked.get("candidate_id"),
-        "random_seed": initialization.get("random_seed") or ranked.get("candidate_seed"),
-        "score": ranked.get("candidate_score"),
-        "rank": ranked.get("candidate_rank"),
-        "order": ranked.get("candidate_order"),
-    }
+        return []
+    pairs: list[list[str]] = []
+    details = initialization.get("details") or {}
+    for key in ("new_external_overlaps", "overlaps", "external_overlaps"):
+        value = details.get(key)
+        if isinstance(value, list):
+            for pair in value:
+                if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                    pairs.append([str(pair[0]), str(pair[1])])
+    return pairs
 
 
-def inspect_run(run_dir: Path) -> dict[str, Any]:
-    """检查单个候选的一次运行，返回分层状态与耗时。
+def examine_run(run_dir: Path) -> dict[str, Any]:
+    """检查单个候选的一次运行，返回各阶段事实与时间。
 
     输入:
       · run_dir: 含 generation/ 与 replay/ 子目录的候选运行目录。
     输出:
-      · 字典含 initialization/generation/replay/acceptance 各阶段状态、拒绝原因、耗时与元数据。
+      · 字典含初始化裁决、生成/回放状态、两份 R05、综合 PASS、阶段耗时与拒绝信息。
     失败行为:
       · JSON 内容非法时抛 JSONDecodeError。
     """
-    init = load_json(run_dir / STAGE_INIT / "initialization.json")
+    init = load_json(run_dir / STAGE_GENERATION / "initialization.json")
     gen = load_json(run_dir / STAGE_GENERATION / "summary.json")
     replay = load_json(run_dir / STAGE_REPLAY / "summary.json")
+    gen_r05 = load_json(run_dir / STAGE_GENERATION / "contact_assessment.json")
+    replay_r05 = load_json(run_dir / STAGE_REPLAY / "contact_assessment.json")
     acceptance = load_json(run_dir / STAGE_GENERATION / "acceptance.json")
-    result = {
-        **candidate_meta(init),
-        "initialization_valid": bool(init.get("valid")) if init else False,
-        "rejection_stage": init.get("failure_stage") if init else "missing_initialization",
-        "rejection_reason": init.get("reason") if init else "missing_initialization",
-        "settle_steps_executed": init.get("settle_steps_executed") if init else None,
-        "generation_completed": (
-            (acceptance or {}).get("recorded_generation_status") == "COMPLETED"
-        ),
-        "generation_wall_seconds": gen.get("wall_seconds") if gen else None,
-        "replay_completed": bool(replay) and replay.get("status") == "COMPLETED",
-        "replay_wall_seconds": replay.get("wall_seconds") if replay else None,
-        "acceptance_overall": acceptance.get("overall") if acceptance else None,
-        "r05_passed": bool(acceptance) and acceptance.get("overall") == "PASS",
+
+    adjudicated = init is not None and "valid" in init
+    valid = bool(init.get("valid")) if adjudicated else False
+    phase_raw = (gen or {}).get("phase_wall_seconds") or {}
+    phase = {
+        "restore_source_s": phase_raw.get("restore_source_s"),
+        "initialization_s": phase_raw.get("initialization_s"),
+        "generation_s": phase_raw.get("generation_s"),
+        "replay_s": (replay or {}).get("wall_seconds"),
+        "generation_total_wall_s": (gen or {}).get("wall_seconds"),
     }
-    return result
+    return {
+        "initialization_adjudicated": adjudicated,
+        "initialization_valid": valid,
+        "rejection_stage": init.get("failure_stage") if adjudicated and not valid else None,
+        "rejection_reason": init.get("reason") if adjudicated and not valid else None,
+        "rejection_overlap_pairs": collect_overlap_pairs(init) if adjudicated and not valid else [],
+        "settle_steps_executed": init.get("settle_steps_executed") if init else None,
+        "generation_status": (gen or {}).get("status"),
+        "generation_completed": (gen or {}).get("status") == "COMPLETED",
+        "replay_status": (replay or {}).get("status"),
+        "replay_completed": (replay or {}).get("status") == "COMPLETED",
+        "generation_r05_passed": bool(gen_r05 and gen_r05.get("passed")),
+        "replay_r05_passed": bool(replay_r05 and replay_r05.get("passed")),
+        "acceptance_overall": (acceptance or {}).get("overall"),
+        "acceptance_passed": (acceptance or {}).get("overall") == "PASS",
+        "phase_wall_seconds": phase,
+    }
 
 
-def summarize(order: list[str], run_root: Path) -> dict[str, Any]:
-    """汇总一个顺序下的所有候选运行。
+def summarize_arm(label: str, arm: dict[str, Any], run_root: Path) -> dict[str, Any]:
+    """汇总一个顺序臂的全部运行。
 
     输入:
-      · order: 候选 ID 顺序列表。
-      · run_root: 该顺序的运行根目录。
+      · label: 顺序标签。
+      · arm: runner 清单里的该臂定义。
+      · run_root: 运行根目录。
     输出:
-      · 含尝试数、各阶段通过数、合法初态筛查耗时与逐候选明细的字典。
+      · 含分层计数、阶段耗时均值与逐样本明细的字典。
     失败行为:
-      · 无；缺产物时按未完成计数。
+      · 单样本 JSON 非法时抛 JSONDecodeError，不静默跳过。
     """
-    details = []
-    for candidate_id in order:
-        detail = inspect_run(run_root / candidate_id)
-        detail["candidate_id_in_order"] = candidate_id
-        details.append(detail)
-    valid = [d for d in details if d["initialization_valid"]]
-    screen_times = [d["generation_wall_seconds"] for d in valid
-                    if d["generation_wall_seconds"] is not None]
+    full_order = list(arm.get("full_order", []))
+    selected = list(arm.get("selected_order", []))
+    budget = int(arm.get("prefix_budget", len(full_order)))
+    details: list[dict[str, Any]] = []
+    for candidate_id in selected:
+        examined = examine_run(run_root / label / candidate_id)
+        examined["candidate_id"] = candidate_id
+        details.append(examined)
+
+    def count(key: str) -> int:
+        """统计布尔字段为真的样本数。
+
+        输入:
+          · key: 明细字段名。
+        输出:
+          · 计数。
+        失败行为:
+          · 无。
+        """
+        return sum(1 for item in details if item.get(key))
+
+    def mean(key: str) -> float | None:
+        """计算阶段耗时的均值。
+
+        输入:
+          · key: phase_wall_seconds 下的字段名。
+        输出:
+          · 均值；无有效样本时返回 None。
+        失败行为:
+          · 无。
+        """
+        values = [item["phase_wall_seconds"][key] for item in details
+                  if item["phase_wall_seconds"].get(key) is not None]
+        return sum(values) / len(values) if values else None
+
+    adjudicated = [item for item in details if item["initialization_adjudicated"]]
+    rejections = [
+        {"candidate_id": item["candidate_id"], "stage": item["rejection_stage"],
+         "reason": item["rejection_reason"], "overlap_pairs": item["rejection_overlap_pairs"]}
+        for item in details if item["initialization_adjudicated"] and not item["initialization_valid"]
+    ]
     return {
-        "attempted_physx": len(details),
-        "valid_initial_states": len(valid),
-        "generation_completed": sum(1 for d in details if d["generation_completed"]),
-        "replay_completed": sum(1 for d in details if d["replay_completed"]),
-        "r05_passed": sum(1 for d in details if d["r05_passed"]),
-        "acceptance_overall_counts": _count(d["acceptance_overall"] for d in details),
-        "screening_wall_seconds": {
-            "count": len(screen_times),
-            "mean": sum(screen_times) / len(screen_times) if screen_times else None,
+        "scheduled": len(full_order),
+        "prefix_budget": budget,
+        "excluded_by_budget": len(full_order) - len(selected),
+        "entered_worker": sum(
+            1 for item in details
+            if item["initialization_adjudicated"] or item["generation_status"] is not None
+        ),
+        "not_entered_worker": sum(
+            1 for item in details
+            if not item["initialization_adjudicated"] and item["generation_status"] is None
+        ),
+        "unfinished_worker": sum(
+            1 for item in details
+            if item["initialization_adjudicated"] and item["generation_status"] is None
+        ),
+        "physx_adjudicated": len(adjudicated),
+        "missing_or_unfinished_run": len(selected) - len(adjudicated),
+        "initialization_rejected": len(rejections),
+        "valid_initial_states": count("initialization_valid"),
+        "generation_completed": count("generation_completed"),
+        "replay_completed": count("replay_completed"),
+        "generation_r05_passed": count("generation_r05_passed"),
+        "replay_r05_passed": count("replay_r05_passed"),
+        "acceptance_passed": count("acceptance_passed"),
+        "acceptance_overall_counts": _count(
+            item["acceptance_overall"] for item in details
+            if item["acceptance_overall"] is not None
+        ),
+        "phase_wall_seconds_mean": {
+            "restore_source_s": mean("restore_source_s"),
+            "initialization_s": mean("initialization_s"),
+            "generation_s": mean("generation_s"),
+            "replay_s": mean("replay_s"),
+            "generation_total_wall_s": mean("generation_total_wall_s"),
         },
-        "rejection_reasons": _count(d["rejection_reason"] for d in details
-                                    if not d["initialization_valid"]),
+        "rejections": rejections,
         "details": details,
     }
 
@@ -142,38 +223,81 @@ def _count(values) -> dict[str, int]:
     return result
 
 
-def main() -> None:
-    """命令行入口：读排序报告与两套运行目录，写对照汇总 JSON。
+def check_alignment(manifest: dict[str, Any]) -> dict[str, Any]:
+    """核对两臂是否使用同一候选池、种子、位姿与运行配置。
 
     输入:
-      · 由 argparse 提供：--comparison-config 指向含 sampled_root/ranked_root/order 的 JSON。
+      · manifest: runner 的 run_manifest.json。
     输出:
-      · 写 comparison_summary.json 并打印关键计数。
+      · 含 arms_aligned 与差异字段的字典。
     失败行为:
-      · 配置或运行目录缺失时按未完成计数，不中断。
+      · 无；缺字段时按不一致处理。
+    """
+    digest = manifest.get("candidate_pool_sha256")
+    poses = manifest.get("poses_by_id") or {}
+    config = manifest.get("task_config")
+    source = manifest.get("source")
+    arms = manifest.get("arms") or {}
+    differences: list[str] = []
+    sampled = set(arms.get("sampled", {}).get("selected_order", []))
+    ranked = set(arms.get("ranked", {}).get("selected_order", []))
+    if sampled != ranked:
+        differences.append("selected_candidate_ids")
+    if not digest:
+        differences.append("candidate_pool_sha256_missing")
+    if not config or not source:
+        differences.append("run_config_missing")
+    return {
+        "arms_aligned": not differences,
+        "differences": differences,
+        "candidate_pool_sha256": digest,
+        "task_config": config,
+        "source": source,
+        "selected_candidate_ids": sorted(sampled),
+        "poses_by_id": poses,
+    }
+
+
+def main() -> None:
+    """命令行入口：读 runner 清单，写对照汇总 JSON。
+
+    输入:
+      · --run-manifest 指向 runner 的 run_manifest.json。
+    输出:
+      · 写 --out 指定的 JSON，并打印两臂关键计数。
+    失败行为:
+      · 清单缺失或结构非法时抛异常并以非零码退出。
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--comparison-config", type=Path, required=True)
+    parser.add_argument("--run-manifest", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
-    config = load_json(args.comparison_config)
-    if config is None:
-        raise FileNotFoundError(args.comparison_config)
+    manifest = load_json(args.run_manifest)
+    if manifest is None:
+        raise FileNotFoundError(args.run_manifest)
+    run_root = Path(manifest["run_root"])
+    arms = manifest["arms"]
     result = {
-        "sampled": summarize(config["sampled_order"], Path(config["sampled_root"])),
-        "ranked": summarize(config["ranked_order"], Path(config["ranked_root"])),
-        "candidate_count": len(config["sampled_order"]),
-        "equal_budget": len(config["sampled_order"]) == len(config["ranked_order"]),
+        "dry_run": manifest.get("dry_run"),
+        "source": manifest.get("source"),
+        "task_config": manifest.get("task_config"),
+        "prefix_budget": manifest.get("prefix_budget"),
+        "arms_aligned": check_alignment(manifest),
+        "sampled": summarize_arm("sampled", arms["sampled"], run_root),
+        "ranked": summarize_arm("ranked", arms["ranked"], run_root),
     }
+    result["equal_budget"] = (
+        result["sampled"]["prefix_budget"] == result["ranked"]["prefix_budget"]
+    )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-    print("sampled:", {k: result["sampled"][k] for k in
-                       ("attempted_physx", "valid_initial_states", "generation_completed",
-                        "replay_completed", "r05_passed")})
-    print("ranked:", {k: result["ranked"][k] for k in
-                      ("attempted_physx", "valid_initial_states", "generation_completed",
-                       "replay_completed", "r05_passed")})
+    keys = ("scheduled", "physx_adjudicated", "valid_initial_states",
+            "generation_completed", "replay_completed",
+            "generation_r05_passed", "replay_r05_passed", "acceptance_passed")
+    for label in ("sampled", "ranked"):
+        print(label + ":", {key: result[label][key] for key in keys})
+    print("arms_aligned:", result["arms_aligned"]["arms_aligned"])
     print("equal_budget:", result["equal_budget"], "->", args.out)
 
 

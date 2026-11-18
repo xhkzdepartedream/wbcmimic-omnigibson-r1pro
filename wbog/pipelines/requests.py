@@ -74,6 +74,10 @@ class GenerationRequest:
     video_config: Mapping[str, object] | None = None
     #: 是否为进度帧写出 PNG；旧入口默认写出。
     save_frames: bool = True
+    #: 任务基线处导出几何快照的路径；None 表示不导出。
+    geometry_snapshot_out: str | None = None
+    #: 导出快照时按刚体路径排除的障碍（如场景支撑面）。
+    geometry_exclude_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
