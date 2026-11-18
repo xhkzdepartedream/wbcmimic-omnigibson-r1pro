@@ -40,6 +40,8 @@ def main():
     a=p.parse_args()
     if not a.name.replace('_','').isalnum():
         raise ValueError('Run name must be alphanumeric/underscore')
+    if a.detach:
+        _common.ensure_detach_allowed()
     if a.steps <= 0 or a.snapshot_start < 1 or a.resolution <= 0:
         p.error('steps and resolution must be positive; snapshot-start must be >= 1')
     replay_args=['--episode',str(a.episode),'--steps',str(a.steps),

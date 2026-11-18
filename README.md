@@ -154,8 +154,33 @@ ep543 的默认调用仍使用 10 mm 位置跟踪。`summary.json` 记录实际�
 - `ep577/`：第二条独立示范，实例 241，含 depth
 - `meta/meta/episodes/`：100 个 episodes 分片（`raw_episode_id` / `task_instance_id` / 长度映射）
 
-`wbog/seed_scene.py` 按 episode 选择 parquet、实例和视频；`wbog/scene_restore.py` 用对应视频与 episode 起始时间解码首帧。
-旧文件名 `hf_ep543`／`hf_ep577`／`hf_meta` 已删除，代码一律走 `wbog/project_paths.py`。
+`wbog/config/seed_manifest.py` 按 episode 选择 parquet、实例和环境配置；`wbog/storage/source_video.py` 用对应视频与 episode 起始时间解码首帧。
+旧文件名 `hf_ep543`／`hf_ep577`／`hf_meta` 已删除，路径常量在 `wbog/config/project_paths.py`。
+
+## 代码分层（2026-11 重构后）
+
+| 层 | 模块 | 职责 |
+|---|---|---|
+| 配置 | `wbog/config/` | 种子与任务清单解析、环境装配、平台路径、TRO 路径解析 |
+| 契约 | `wbog/contracts/` | `RobotState`、`TaskSample`、`TaskRuntime`、`TaskArtifactLayout` 等纯数据类型 |
+| 机器人 | `wbog/robots/` | R1Pro 关节索引与状态适配、动作映射、URDF 正运动学 |
+| 仿真 | `wbog/sim/` | 会话生命周期、场景访问、源场景恢复、初态执行、机器人运行时 |
+| 控制 | `wbog/control/` | 全身速度 QP，不读任务对象 |
+| 存储 | `wbog/storage/` | 轨迹记录、快照归档、JSON、示范加载、源视频取帧 |
+| 任务 | `wbog/tasks/close_drawer/`、`wbog/tasks/task_registry.py` | 关抽屉的绑定、初态、判定与存档布局；按任务类型显式注册 |
+| 流程 | `wbog/pipelines/` | 三条业务流程：源回放、目标生成、独立动作回放；工厂只建会话，源恢复是独立步骤 |
+| 评估 | `wbog/evaluation/`、`wbog/batch/` | 纯结构完整性、组合验收、位置扫描状态机与子进程执行 |
+
+依赖方向单向：`contracts → config/storage/robots → sim/control → tasks → pipelines → scripts`。
+
+三条流程的入口：
+
+```bash
+P=/home/binjie/anaconda3/envs/behavior/bin/python
+$P -m scripts.tools.launch_source_replay --name <run> --episode 543 --detach
+$P -m scripts.tools.launch_generation   --name <run> --translation -0.05 0.0 0.0 --detach
+$P -m scripts.tools.launch_generation   --name <run> --replay-input outputs/runs/<generation> --export-video
+```
 
 ## 必须记住的语义约束
 

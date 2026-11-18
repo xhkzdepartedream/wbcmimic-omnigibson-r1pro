@@ -105,6 +105,97 @@ class LauncherTests(unittest.TestCase):
         for flag, value in zip(options[::2], options[1::2]):
             self.assertEqual(argv[argv.index(flag) + 1], value)
 
+    def test_initialization_request_and_task_config_reach_worker(self):
+        """新初始化请求与任务清单必须原样出现在 worker 的 argv 里。
+
+        输入:
+          · 无外部输入。
+        输出:
+          · 无返回值；断言两个参数与其取值都透传。
+        失败行为:
+          · 参数丢失时断言失败。
+        """
+        env = launcher_env(self.runs_root)
+        request = self.runs_root / "request.json"
+        request.write_text('{"strategy_id": "identity"}')
+        options = [
+            "--initialization-request", str(request),
+            "--task-config", str(self.runs_root / "task.yaml"),
+        ]
+        _payload, out = self._detach(
+            "scripts.tools.launch_generation", "gen_init_request", env, options)
+        self.assertEqual(wait_for_text(out / "exit_code"), "0",
+                         (out / "launcher.log").read_text(errors="replace"))
+        argv = json.loads((out / "fake_worker_seen.json").read_text())["argv"]
+        for flag, value in zip(options[::2], options[1::2]):
+            self.assertEqual(argv[argv.index(flag) + 1], value)
+
+    def test_replay_forwards_task_config_to_replay_worker(self):
+        """独立回放必须能带上新任务清单，否则 task_id 与新生成不符会被拒。
+
+        输入:
+          · 无外部输入。
+        输出:
+          · 无返回值；断言回放 worker 的 argv 含该清单路径。
+        失败行为:
+          · 参数被丢弃或启动器报错时断言失败。
+        """
+        env = launcher_env(self.runs_root)
+        replay_input = self.runs_root / "generation_run"
+        replay_input.mkdir()
+        options = ["--replay-input", str(replay_input),
+                   "--task-config", "configs/tasks/close_drawer_random_placement.yaml"]
+        _payload, out = self._detach(
+            "scripts.tools.launch_generation", "gen_replay_task_config", env, options)
+        self.assertEqual(wait_for_text(out / "exit_code"), "0",
+                         (out / "launcher.log").read_text(errors="replace"))
+        argv = json.loads((out / "fake_worker_seen.json").read_text())["argv"]
+        self.assertEqual(
+            argv[argv.index("--task-config") + 1],
+            "configs/tasks/close_drawer_random_placement.yaml")
+
+    def test_replay_rejects_initialization_request(self):
+        """回放不得携带初始化请求（禁止重新采样初态）。
+
+        输入:
+          · 无外部输入。
+        输出:
+          · 无返回值；断言退出码非零且未建运行目录。
+        失败行为:
+          · 启动器接受该组合时断言失败。
+        """
+        env = launcher_env(self.runs_root)
+        replay_input = self.runs_root / "generation_run"
+        replay_input.mkdir()
+        result = run_launcher(
+            "scripts.tools.launch_generation",
+            ["--detach", "--name", "gen_replay_request", "--replay-input", str(replay_input),
+             "--initialization-request", str(self.runs_root / "request.json")],
+            env,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.runs_root / "gen_replay_request").exists())
+
+    def test_translation_conflicts_with_initialization_request(self):
+        """旧 ``--translation`` 与新请求同时给出时启动器直接报错。
+
+        输入:
+          · 无外部输入。
+        输出:
+          · 无返回值；断言退出码非零且没有建运行目录。
+        失败行为:
+          · 启动器接受冲突参数时断言失败。
+        """
+        env = launcher_env(self.runs_root)
+        result = run_launcher(
+            "scripts.tools.launch_generation",
+            ["--detach", "--name", "gen_conflict", "--translation", "0", "0", "0",
+             "--initialization-request", str(self.runs_root / "request.json")],
+            env,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.runs_root / "gen_conflict").exists())
+
     def test_completed_execution_exits_zero_without_quality_verdict(self):
         """COMPLETED 时启动器退出 0 且不写 acceptance.json，防止把执行与质量判定混成一步。"""
         env = launcher_env(self.runs_root, status="COMPLETED")

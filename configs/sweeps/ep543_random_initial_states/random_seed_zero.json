@@ -1,0 +1,10 @@
+{
+  "strategy_id": "random_task_poses",
+  "random_seed": 0,
+  "parameters": {
+    "object_xy_offset_bounds_m": [[-0.05, -0.01], [-0.02, 0.02]],
+    "object_yaw_offset_bounds_rad": [-0.0174532925, 0.0174532925],
+    "robot_xy_offset_bounds_m": [[-0.05, 0.05], [-0.05, 0.05]],
+    "robot_yaw_offset_bounds_rad": [-0.0349065850, 0.0349065850]
+  }
+}

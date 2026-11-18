@@ -6,7 +6,7 @@
   ``simulation_base`` / ``behavior_sim`` / ``official_sim``（三种仿真适配）。
 * 数据与场景：``seed_scene``、``scene_restore``、``state_archive``、``project_paths``。
 * 增广与几何：``augmentation``、``initial_geometry``。
-* 评估：``contact_metrics`` 与 ``evaluation/`` 子包（轨迹校验、综合验收、扫描状态机）。
+* 评估：``evaluation/``（轨迹完整性、综合验收）与 ``batch/``（扫描状态机与子进程执行）。
 
 这一层不读命令行参数，也不决定退出码；入口在 ``scripts/``。
 """

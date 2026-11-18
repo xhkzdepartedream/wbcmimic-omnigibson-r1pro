@@ -1,0 +1,34 @@
+# 第三份测试清单：不同场景、不同活动、不同实例号。
+# 用于验证同一加载器与 build_behavior_environment_config 完全由 yaml 驱动，
+# 不修改任何 Python 即可构造出另一套环境配置。
+seed:
+  seed_id: test_alternate_scene
+  episode_index: 9999
+  source_format: behavior_r1pro_23_action_61_state
+  control_dt_s: 0.03333333333333333
+  instance_id: 7
+  source_data: data/behavior/test_alternate_scene/data/chunk-000/file-000.parquet
+  source_video: data/behavior/test_alternate_scene/videos/observation.rgb.zed_link_camera_0/chunk-000/file-000.mp4
+  source_video_start_s: 12.5
+  milestone_frames: [10, 20, 30, 40]
+  default_segment:
+    start_frame: 10
+    end_frame: 40
+  default_source_run: outputs/retained/test_alternate_scene/source
+  task_config: configs/tasks/close_drawer_r05.yaml
+
+environment:
+  backend: omnigibson
+  scene_model: house_double_floor_upper
+  activity_name: opening_a_present
+  activity_definition_id: 1
+  activity_instance_id: 7
+  restore_mode: tro_state
+  robot_config:
+    root: behavior
+    path: OmniGibson/omnigibson/eval/r1pro.yaml
+  collection_base_mass_kg: 250.0
+  camera:
+    head_camera_sensor: zed_link:Camera:0
+    head_camera_horizontal_aperture_deg: 40.0
+    aperture_config_key: horizontal_aperture

@@ -9,8 +9,13 @@
 from pathlib import Path
 import copy
 import numpy as np
-from .robot_model import R1ProModel,TRUNK_JOINT_NAMES,ARM_JOINT_NAMES
-from .simulation_base import Sim,to_np
+from wbog.robots.r1pro_kinematics import (
+    ARM_JOINT_NAMES,
+    TRUNK_JOINT_NAMES,
+    R1ProKinematicModel as R1ProModel,
+)
+from wbog.sim.r1pro_check_runtime import CheckSim as Sim
+from wbog.sim.r1pro_check_runtime import to_np
 
 class OfficialSim(Sim):
     def __init__(self):

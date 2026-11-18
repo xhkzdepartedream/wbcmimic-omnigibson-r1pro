@@ -1,0 +1,68 @@
+# close_drawer_room_placement 任务清单：柜体与机器人从房间空闲地面各采一个米级地点。
+# 与 close_drawer_r05 同一 task_type、artifact_layout 与 R05 判据，只增加 controlled_robot
+# 角色与整组搬移所需的容差；旧清单保持原用途，不受本文件影响。
+task_id: close_drawer_room_placement
+task_type: close_drawer_contact_following
+roles:
+  operated_object:
+    source: behavior_scope
+    scope_key: cabinet.n.01_1
+  # 机器人在 OmniGibson 的 eval/r1pro.yaml 里名为 robot_r1，按 scene_object 精确绑定。
+  controlled_robot:
+    source: scene_object
+    selector: robot_r1
+frames:
+  augmentation_anchor: {role: operated_object, frame: root}
+  contact_target: {role: operated_object, frame: link, link_name: left_drawer}
+  source_contact_target: {role: operated_object, frame: root}
+task_parameters:
+  active_end_effector: left
+  subtask: close_drawer
+  progress_joint: {role: operated_object, index: 0, unit: m, success_direction: decreasing}
+initialization:
+  # 房间级采样：地点来自房间实例图与障碍通行图的交集，偏航各自覆盖整圈。
+  # 请求只提供 random_seed（可覆盖 min_source_distance_m／min_pair_distance_m）。
+  strategy_id: random_room_task_poses
+  parameters:
+    room_instance: living_room_0
+    # 柜体比机器人占地大，二维收缩半径分别取 0.65 m 与 0.45 m。
+    object_room_clearance_m: 0.65
+    robot_room_clearance_m: 0.45
+    # 本轮要米级换位：各自离本次源位置至少 1 m，两者根间距至少 1.2 m。
+    # 这是采样域，不是轨迹质量阈值；三维碰撞仍由原始刚体路径对检查。
+    min_source_distance_m: 1.0
+    min_pair_distance_m: 1.2
+    settle_steps: 6
+    max_root_settle_error_m: 0.002
+    max_articulated_joint_change: 0.002
+    # 整组搬移的朝向与落地容差；位置容差沿用上面的 0.002 m。
+    max_orientation_settle_error_rad: 0.008726646259971648
+    max_robot_root_settle_error_m: 0.002
+    max_robot_orientation_settle_error_rad: 0.008726646259971648
+    max_apply_position_error_m: 0.002
+    # 0.5°：柜体朝向必须一次写到位，不能借位置容差（m）掩盖角度误差。
+    max_apply_orientation_error_rad: 0.008726646259971648
+    # 搬移前成员相对柜体的位姿必须保持；稳定后允许小幅自然移动，分别报告。
+    max_member_relative_position_error_m: 0.002
+    max_member_relative_orientation_error_rad: 0.002
+    max_member_settle_change_m: 0.01
+    max_member_settle_orientation_change_rad: 0.02
+    contained_object_policy: preserve_current_membership
+    # 柜内成员可能嵌套在不同容器里，候选必须取全场景；机器人角色已绑定，会被排除。
+    contained_object_candidates: whole_scene
+acceptance_config:
+  criterion_id: r05_contact_following_v1
+  min_contact_duration_s: 1.0
+  min_base_displacement_m: 0.05
+  min_drawer_progress_m: 0.05
+  max_hand_drawer_drift_m: 0.02
+  min_base_drawer_simultaneous_s: 0.5
+  motion_window_s: 0.1
+  min_window_base_displacement_m: 0.001
+  min_window_drawer_progress_m: 0.001
+  closed_drawer_max_q_m: 0.01
+replay_config:
+  max_base_position_error_m: 0.02
+  max_base_orientation_error_rad: 0.05235987755982989
+  max_progress_joint_error: 0.01
+artifact_layout_id: close_drawer_legacy_v1

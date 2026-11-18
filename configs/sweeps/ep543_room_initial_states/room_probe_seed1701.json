@@ -1,0 +1,17 @@
+{
+  "strategy_id": "explicit_task_poses",
+  "parameters": {
+    "object_translation_world_m": [
+      -1.5101051330566406,
+      2.2279114723205566,
+      0.0
+    ],
+    "object_yaw_offset_rad": -1.2212431829569237,
+    "robot_translation_world_m": [
+      -2.3216724395751953,
+      -1.0294849395751955,
+      0.0
+    ],
+    "robot_yaw_offset_rad": 1.1101164042720741
+  }
+}

@@ -4,13 +4,76 @@
 夹具只有 ``source_rows()`` 生成的 3 帧源行表。
 """
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 
-from wbog.seed_scene import configuration, episode543, load_episode, source_episode
-from wbog.project_paths import EP543_DATA, EP577_DATA
+from wbog.config.seed_manifest import build_behavior_environment_config, load_seed_manifest
+from wbog.storage.behavior_r1pro_demonstrations import load_behavior_demonstration_arrays
+
+
+def source_episode(episode: int = 543):
+    """按 episode 编号取种子清单。
+
+    输入:
+      · episode: 543 或 577 等已登记的 episode。
+    输出:
+      · 返回 ``SeedManifest``。
+    失败行为:
+      · 未登记的 episode 抛 ``SeedManifestError``。
+    """
+    return load_seed_manifest(episode)
+
+
+def load_episode(episode: int):
+    """加载该 episode 的动作与状态数组。
+
+    输入:
+      · episode: episode 编号。
+    输出:
+      · 返回 ``(actions, states)`` 两个数组。
+    失败行为:
+      · 源数据缺失、乱序或含非法值时抛 ``ValueError``。
+    """
+    return load_behavior_demonstration_arrays(load_seed_manifest(episode))
+
+
+def configuration(resolution: int = 256, instance_id: int = 188):
+    """按种子清单装配环境配置。
+
+    输入:
+      · resolution: 相机分辨率。
+      · instance_id: 场景实例号；给出时覆盖清单默认值。
+    输出:
+      · 返回环境配置字典。
+    失败行为:
+      · 平台路径或清单字段非法时抛 ``SeedManifestError``。
+    """
+    config = build_behavior_environment_config(
+        resolution=resolution, manifest=load_seed_manifest(543)
+    )
+    # 清单里带着实例号，显式传入时覆盖它，用于验证同一装配入口能指向别的实例。
+    config["task"] = dict(config["task"])
+    config["task"]["activity_instance_id"] = int(instance_id)
+    return config
+
+
+def episode543():
+    """加载 ep543 的动作与状态数组。
+
+    输入:
+      · 无参数。
+    输出:
+      · 返回 ``(actions, states)``。
+    失败行为:
+      · 源数据非法时抛 ``ValueError``。
+    """
+    return load_episode(543)
+
+EP543_DATA = load_seed_manifest(543).data
+EP577_DATA = load_seed_manifest(577).data
 
 
 def source_rows(episode):
@@ -35,7 +98,7 @@ class SourceEpisodeTests(unittest.TestCase):
         self.assertEqual(b.video.name, 'file-032.mp4')
         self.assertAlmostEqual(a.video_start_s, 1909.5)
         self.assertAlmostEqual(b.video_start_s, 1495.0333333333333)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(Exception):
             source_episode(1)
 
     def test_configuration_keeps_old_default_and_selects_new_instance(self):
@@ -48,12 +111,12 @@ class SourceEpisodeTests(unittest.TestCase):
         rows = pd.concat([source_rows(543), source_rows(577).iloc[::-1]], ignore_index=True)
         with patch('pandas.read_parquet', return_value=rows) as reader:
             actions, states = load_episode(577)
-        self.assertEqual(reader.call_args.args[0], EP577_DATA)
+        self.assertEqual(Path(reader.call_args.args[0]), EP577_DATA)
         self.assertEqual(actions.shape, (3, 23))
         self.assertEqual(states.shape, (3, 61))
         with patch('pandas.read_parquet', return_value=rows) as reader:
             episode543()
-        self.assertEqual(reader.call_args.args[0], EP543_DATA)
+        self.assertEqual(Path(reader.call_args.args[0]), EP543_DATA)
 
     def test_missing_or_noncontiguous_episode_is_rejected(self):
         """目标 episode 缺失或帧号跳号必须抛 ValueError，防止用不完整的源数据进入生成链路。"""

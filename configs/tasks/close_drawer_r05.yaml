@@ -1,0 +1,44 @@
+# close_drawer_r05 任务清单。
+# 结构、字段名与数值对齐方案「角色选择、目标锚点与接触对象分开」一节的完整示例。
+# 标识与冻结契约 RunContext 用例一致；roles/frames/task_parameters/initialization/
+# acceptance_config/replay_config 由 config/task_manifest.py 逐字段原样装配，不填默认值冒充。
+task_id: close_drawer_r05
+task_type: close_drawer_contact_following
+roles:
+  operated_object:
+    source: behavior_scope
+    scope_key: cabinet.n.01_1
+frames:
+  augmentation_anchor: {role: operated_object, frame: root}
+  contact_target: {role: operated_object, frame: link, link_name: left_drawer}
+  source_contact_target: {role: operated_object, frame: root}
+task_parameters:
+  active_end_effector: left
+  # 报告里的子任务名。写进配置而不是在通用验收里硬编码任务名。
+  subtask: close_drawer
+  progress_joint: {role: operated_object, index: 0, unit: m, success_direction: decreasing}
+initialization:
+  strategy_id: explicit_object_translation
+  parameters:
+    translation_world_m: [0.0, 0.0, 0.0]
+    settle_steps: 6
+    max_root_settle_error_m: 0.002
+    max_articulated_joint_change: 0.002
+    contained_object_policy: preserve_current_membership
+    contained_object_candidates: behavior_task_scope
+acceptance_config:
+  criterion_id: r05_contact_following_v1
+  min_contact_duration_s: 1.0
+  min_base_displacement_m: 0.05
+  min_drawer_progress_m: 0.05
+  max_hand_drawer_drift_m: 0.02
+  min_base_drawer_simultaneous_s: 0.5
+  motion_window_s: 0.1
+  min_window_base_displacement_m: 0.001
+  min_window_drawer_progress_m: 0.001
+  closed_drawer_max_q_m: 0.01
+replay_config:
+  max_base_position_error_m: 0.02
+  max_base_orientation_error_rad: 0.05235987755982989
+  max_progress_joint_error: 0.01
+artifact_layout_id: close_drawer_legacy_v1

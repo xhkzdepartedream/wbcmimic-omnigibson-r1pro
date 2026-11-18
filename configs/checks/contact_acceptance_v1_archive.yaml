@@ -1,0 +1,88 @@
+# Historical A-F engineering specification, version 20261113.v1.
+# Source: benchmark/waypoint/WBCMimic适配OmniGibson_实施交接.md.
+# Not loaded by the runtime. Runtime configuration is saved per run in config.json;
+# the accepted ep543 generation used slack_weight_cap=1000, not the initial value 10 below.
+# Keep historical thresholds unchanged; this file does not select runtime QP settings.
+version: "20261113.v1"
+machine: robotnet
+platform:
+  og: "3.9.3"
+  behavior_commit: "1e7b45ff1aef86d88e49924703ee11ee536cad04"
+  isaac_sim: "6.0.1"
+  robot: R1Pro
+  grasping_mode: assisted
+asymmetry_note: >-
+  A3 compares model FK with OmniGibson's reported eef pose, so the eef link offset is measured
+  from OmniGibson and the URDF chain is validated separately at left_gripper_link/right_gripper_link.
+
+qp:
+  dt_source: "1 / env.control_freq"
+  vars: 21            # 3 base (vx, vy, wz body frame) + 4 torso + 7 left arm + 7 right arm
+  slack: 6 per tracked hand
+  y_weight: 0.01
+  slack_weight_cap: 10
+  yaw_extra_weight: 200
+  gain_near: 7.0
+  gain_far: 3.0
+  gain_split_et: 0.1
+  angular_scale: 1.3
+  base_face_gain: 0.5
+  ps: 0.01
+  pi: 0.9
+  max_solver_calls_per_step: 2
+  slack_bound: 1.0e6
+  position_limits_as_velocity_bounds: false   # author bug fixed
+
+speed_caps:
+  base_linear_m_s: 0.10
+  base_yaw_rad_s: 0.20
+  joint_revolute_rad_s: 0.30
+  joint_prismatic_m_s: 0.05
+  rule: "min(cap, model velocity limit)"
+
+A1:
+  min_control_steps: 30
+  require_image_of_robot: true
+A3:
+  n_static_configs: 3
+  required: ["base yaw nonzero", "trunk nonzero"]
+  pos_err_max_m: 0.001
+  rot_err_max_deg: 0.5
+A4:
+  fd_step_revolute_rad: 1.0e-4
+  fd_step_prismatic_m: 1.0e-4
+  lin_tol: "1e-3 + 1% of |reference|"
+  ang_tol: "1e-2 + 1% of |reference|"
+  columns: 21
+A5:
+  base_translation_m_s: 0.02
+  base_yaw_rad_s: 0.05
+  duration_s: 1.0
+  duration_extend_max_s: 2.0
+  base_angle_err_max_deg: 10
+  base_min_translation_m: 0.005
+  joint_pulse_rad: 0.02
+  joint_min_change_rad: 0.01
+B2:
+  eq_residual_max: 1.0e-5
+  bound_violation_max: 1.0e-6
+B3:
+  max_solver_calls_per_step: 2
+  unreachable_timeout_sim_s: 5.0
+C:
+  waypoint_timeout_sim_s: 5.0
+  pos_err_max_m: 0.010
+  rot_err_max_deg: 3.0
+  hold_s: 0.5
+  C1_hold_total_sim_s: 3.0
+  C2_arm_offset_m: 0.05
+  C3_base_only_shift_m: 0.10
+  C3_base_min_net_m: 0.08
+  C4_shift_m: 0.15
+  C4_base_min_net_m: 0.02
+  C4_active_arm_joint_delta_min_rad: 0.02
+  C4_max_directions: 4
+  C4_extra_yaw_deg: 30
+timeouts:
+  env_init_wall_s: 1200
+  sim_test_wall_s: 1800

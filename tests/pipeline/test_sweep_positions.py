@@ -23,7 +23,7 @@ PROJECT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT))
 
 from scripts.batch import sweep_positions as sweep_cli  # noqa: E402
-from wbog.evaluation import sweep  # noqa: E402
+from wbog.batch import position_sweep as sweep  # noqa: E402
 
 BASE = {
     "sweep_id": "test_sweep",
@@ -83,7 +83,7 @@ def make_runner(scenario, runs_root, calls):
     最终的 PASS/FAIL。
     """
 
-    def fake_run_command(cmd, log_path, timeout_s):
+    def fake_run_command(cmd, log_path, timeout_s, cwd=None):
         argv = [str(c) for c in cmd]
         calls.append(argv)
         module = argv[argv.index("-m") + 1]
@@ -104,7 +104,7 @@ def make_runner(scenario, runs_root, calls):
                     "executed_actions": summary["executed_actions"], "wall_seconds": 188.0,
                     "samples": [{"base_position_error_m": 0.001,
                                  "base_orientation_error_rad": 0.001,
-                                 "cabinet_joint_max_error_m": 0.001}]}))
+                                 "progress_joint_max_error": 0.001}]}))
                 if not spec.get("no_video"):
                     (out / "contact_rollout.mp4").write_bytes(b"fake-mp4")
                 rc = spec.get("replay_rc", 0)

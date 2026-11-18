@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from wbog.evaluation.sweep import (
+from wbog.batch.position_sweep import (
     INFRASTRUCTURE_PREFIX,
     load_json,
     rebuild_rows,
@@ -23,7 +23,7 @@ from wbog.evaluation.sweep import (
     scan_one,
     write_outputs,
 )
-from wbog.project_paths import RUNS
+from wbog.config.project_paths import RUNS
 
 
 def main():

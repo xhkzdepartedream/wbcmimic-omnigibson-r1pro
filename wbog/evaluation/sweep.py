@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from wbog.project_paths import PROJECT, OUTPUTS, RUNS
+from wbog.config.project_paths import PROJECT, OUTPUTS, RUNS
 
 CSV_FIELDS = [
     "order", "tag", "translation", "outcome", "condition",

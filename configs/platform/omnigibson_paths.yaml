@@ -1,0 +1,5 @@
+# OmniGibson / BEHAVIOR 平台路径。
+# behavior_root 是数据集与 OmniGibson eval 配置所在的安装根；相对本工程根解析。
+# 其它平台安装路径可在此追加；本文件不参与 runtime 默认开关。
+paths:
+  behavior_root: /home/binjie/BEHAVIOR-1K

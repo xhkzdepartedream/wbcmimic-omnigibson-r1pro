@@ -1,0 +1,34 @@
+# ep577 源 episode 清单。
+# 所有路径相对工程根解析；源数据/视频/instance/起始秒/里程碑/默认片段来自已验收基线。
+# environment 段除实例号外与 ep543 一致，逐字段对应旧 seed_scene.configuration(instance_id=241)。
+seed:
+  seed_id: ep577
+  episode_index: 577
+  source_format: behavior_r1pro_23_action_61_state
+  control_dt_s: 0.03333333333333333
+  instance_id: 241
+  source_data: data/behavior/ep577/data/chunk-002/file-011.parquet
+  source_video: data/behavior/ep577/videos/observation.rgb.zed_link_camera_0/chunk-002/file-032.mp4
+  source_video_start_s: 1495.0333333333333
+  milestone_frames: [6690, 6930, 7130, 7197]
+  default_segment:
+    start_frame: 6900
+    end_frame: 7111
+  default_source_run: outputs/retained/ep577/source
+  task_config: configs/tasks/close_drawer_r05.yaml
+
+environment:
+  backend: omnigibson
+  scene_model: house_double_floor_lower
+  activity_name: putting_away_Halloween_decorations
+  activity_definition_id: 0
+  activity_instance_id: 241
+  restore_mode: tro_state
+  robot_config:
+    root: behavior
+    path: OmniGibson/omnigibson/eval/r1pro.yaml
+  collection_base_mass_kg: 250.0
+  camera:
+    head_camera_sensor: zed_link:Camera:0
+    head_camera_horizontal_aperture_deg: 40.0
+    aperture_config_key: horizontal_aperture

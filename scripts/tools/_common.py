@@ -36,8 +36,70 @@ CHILD_ENV_OVERRIDES = {
 }
 
 
+#: 加密卷的文件系统类型。命中即说明工程代码与产物只在挂载期内可见。
+ENCRYPTED_FILESYSTEMS = ("fuse.gocryptfs", "fuse.gocryptfs-rs")
+
+#: 挂载表位置。测试通过替换该常量注入假挂载信息，不触碰真实系统。
+MOUNTINFO_PATH = "/proc/self/mountinfo"
+
+
+def find_encrypted_mount(path=None, mountinfo=None):
+    """找出覆盖给定路径的加密挂载点。
+
+    输入:
+      · path: 待检查路径；None 时用运行根（产物真正落盘的位置）。
+      · mountinfo: 挂载表文本；None 时读 ``MOUNTINFO_PATH``。
+    输出:
+      · 命中时返回挂载点字符串，未命中返回 None。最长前缀优先，避免被上层挂载误判。
+    失败行为:
+      · 挂载表不可读时按未加密处理（返回 None），不因检测失败阻止普通目录的 detach。
+    """
+    base = path if path is not None else runs_root()
+    target = Path(base).expanduser().resolve()
+    if mountinfo is None:
+        try:
+            mountinfo = Path(MOUNTINFO_PATH).read_text(encoding="utf-8")
+        except OSError:
+            return None
+    best = None
+    for line in mountinfo.splitlines():
+        fields = line.split()
+        if len(fields) < 5 or "-" not in fields:
+            continue
+        separator = fields.index("-")
+        if len(fields) <= separator + 1:
+            continue
+        filesystem = fields[separator + 1]
+        if filesystem not in ENCRYPTED_FILESYSTEMS:
+            continue
+        mount_point = Path(fields[4].replace("\\040", " "))
+        if target == mount_point or mount_point in target.parents:
+            if best is None or len(str(mount_point)) > len(str(best)):
+                best = mount_point
+    return str(best) if best is not None else None
+
+
+def ensure_detach_allowed(path=None, mountinfo=None):
+    """在创建运行目录之前拒绝加密挂载下的 detach。
+
+    输入:
+      · path: 待检查路径；None 时用运行根，因为产物写在它下面。
+      · mountinfo: 挂载表文本，供测试注入。
+    输出:
+      · 无返回值；允许 detach 时静默返回。
+    失败行为:
+      · 工程位于 gocryptfs 挂载内时抛 ``SystemExit``，消息说明改用前台调用。
+    """
+    mount_point = find_encrypted_mount(path, mountinfo)
+    if mount_point is not None:
+        raise SystemExit(
+            f"拒绝 --detach：运行目录位于加密挂载 {mount_point} 内，脱离会话后产物与代码会消失。"
+            "请改用前台调用（由外层后台作业保持整个 ssh → vault-run → worker 存活）。"
+        )
+
+
 def project_root():
-    from wbog.project_paths import PROJECT
+    from wbog.config.project_paths import PROJECT
 
     return PROJECT
 
@@ -46,7 +108,7 @@ def runs_root():
     override = os.environ.get(ENV_RUNS_ROOT)
     if override:
         return Path(override).expanduser().resolve()
-    from wbog.project_paths import RUNS
+    from wbog.config.project_paths import RUNS
 
     return RUNS
 

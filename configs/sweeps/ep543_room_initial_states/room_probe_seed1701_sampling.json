@@ -1,0 +1,44 @@
+{
+  "purpose": "one explicit room-scale probe before room sampler integration",
+  "sampling_seed": 1701,
+  "room_instance": "living_room_0",
+  "room_instance_id": 7,
+  "map_source": "/home/binjie/BEHAVIOR-1K/datasets/behavior-1k-assets/scenes/house_double_floor_lower/layout",
+  "map_resolution_m": 0.1,
+  "object_clearance_m": 0.65,
+  "robot_clearance_m": 0.45,
+  "minimum_source_displacement_m": 1.0,
+  "minimum_root_separation_m": 1.2,
+  "object_eligible_points": 226,
+  "robot_eligible_points_after_separation": 77,
+  "object_index": 204,
+  "robot_index": 30,
+  "object_target_xy_world_m": [
+    4.75,
+    6.75
+  ],
+  "robot_target_xy_world_m": [
+    2.75,
+    4.05
+  ],
+  "object_displacement_m": 2.6914693090172075,
+  "robot_displacement_m": 2.5396854445964725,
+  "root_separation_m": 3.3600595232822887,
+  "request": {
+    "strategy_id": "explicit_task_poses",
+    "parameters": {
+      "object_translation_world_m": [
+        -1.5101051330566406,
+        2.2279114723205566,
+        0.0
+      ],
+      "object_yaw_offset_rad": -1.2212431829569237,
+      "robot_translation_world_m": [
+        -2.3216724395751953,
+        -1.0294849395751955,
+        0.0
+      ],
+      "robot_yaw_offset_rad": 1.1101164042720741
+    }
+  }
+}

@@ -1,14 +1,17 @@
 """增广几何变换的单元测试：末端路点随物体位姿搬移后，物体相对位姿必须保持不变。
 
-用纯 NumPy 构造齐次变换矩阵，验证 ``transform_eef_targets`` 的换系语义与
-``object_pose_delta`` 对非刚体位姿的拒绝。不启动子进程，不涉及 OmniGibson 仿真，
+用纯 NumPy 构造齐次变换矩阵，验证 ``transform_end_effector_targets`` 的换系语义与
+``compute_object_pose_transform`` 对非刚体位姿的拒绝。不启动子进程，不涉及 OmniGibson 仿真，
 夹具只有本文件内的 ``pose()`` 构造器。
 """
 import unittest
 
 import numpy as np
 
-from wbog.augmentation import object_pose_delta, transform_eef_targets
+from wbog.augmentation.end_effector_targets import (
+    compute_object_pose_transform,
+    transform_end_effector_targets,
+)
 
 
 def pose(xyz, yaw=0.):
@@ -25,14 +28,14 @@ class AugmentationGeometryTests(unittest.TestCase):
         """源与目标物体位姿相同时路点必须逐元素还原，防止换系公式带进常量偏移或符号错误。"""
         obj = pose((1., 2., 0.))
         targets = np.stack([pose((1.2, 2.1, .4)), pose((1.3, 2.2, .5), .2)])
-        np.testing.assert_allclose(transform_eef_targets(targets, obj, obj), targets)
+        np.testing.assert_allclose(transform_end_effector_targets(targets, obj, obj), targets)
 
     def test_translation_preserves_object_relative_targets(self):
         """物体只平移时，路点在物体坐标系下的 delta 必须不变，防止把世界系位移误当成相对偏移。"""
         source_obj = pose((1., 2., .3), .4)
         target_obj = pose((1.2, 1.8, .3), .4)
         source_targets = np.stack([pose((1.4, 2.1, .7), .8), pose((1.5, 2.2, .8), .9)])
-        transformed = transform_eef_targets(source_targets, source_obj, target_obj)
+        transformed = transform_end_effector_targets(source_targets, source_obj, target_obj)
         delta_source = np.linalg.inv(source_obj) @ source_targets
         delta_target = np.linalg.inv(target_obj) @ transformed
         np.testing.assert_allclose(delta_target, delta_source, atol=1e-12)
@@ -42,7 +45,7 @@ class AugmentationGeometryTests(unittest.TestCase):
         src = pose((.4, -.2, .1), -.3)
         dst = pose((1., .5, .1), .7)
         target = pose((.7, -.1, .6), .2)
-        out = transform_eef_targets(target[None], src, dst)[0]
+        out = transform_end_effector_targets(target[None], src, dst)[0]
         np.testing.assert_allclose(out, dst @ np.linalg.inv(src) @ target, atol=1e-12)
         self.assertAlmostEqual(np.linalg.det(out[:3, :3]), 1., places=12)
 
@@ -50,7 +53,7 @@ class AugmentationGeometryTests(unittest.TestCase):
         """带缩放的「位姿」（此处对角元为 2）必须抛 ValueError，而不是静默算出错误的相对位姿。"""
         bad = np.eye(4); bad[0, 0] = 2.
         with self.assertRaises(ValueError):
-            object_pose_delta(bad, np.eye(4))
+            compute_object_pose_transform(bad, np.eye(4))
 
 
 if __name__ == "__main__":

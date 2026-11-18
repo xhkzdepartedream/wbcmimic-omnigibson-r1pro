@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """全身控制 B/C 组自检：数值层 QP 与官方控制器的实测跟随。
 
-B 组不启动仿真：读取 wbog.project_paths.CHECK_MODEL 下既有 A3_fk.json 的状态，
+B 组不启动仿真：读取 wbog.config.project_paths.CHECK_MODEL 下既有 A3_fk.json 的状态，
 构造 WBC QP，检查变量映射、求解结果、真实不可行问题与后端异常路径，落到 B_numerical.json。
 C 组启动由官方 r1pro.yaml 装配的仿真（wbog.official_sim.OfficialSim），用真实动作验证
 保持、单臂相对底盘移动、纯底盘平移、世界方向随偏航旋转、超时不可达与指令连续性，
@@ -14,9 +14,16 @@ import argparse, json, time, traceback
 from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
-from wbog.wbc_qp import WbcConfig,build_problem,solve_problem,solve_wbc,actual_error
-from wbog.robot_model import R1ProModel
-from wbog.project_paths import BEHAVIOR, CHECK_MODEL
+from wbog.control.whole_body_velocity_qp import (
+    WholeBodyQpConfig as WbcConfig,
+    build_whole_body_velocity_problem as build_problem,
+    end_effector_pose_error as actual_error,
+    solve_velocity_qp as solve_problem,
+    solve_whole_body_velocity as solve_wbc,
+)
+from wbog.robots.r1pro_kinematics import R1ProKinematicModel as R1ProModel
+from wbog.config.project_paths import CHECK_MODEL
+from wbog.config.seed_manifest import load_platform_paths
 
 def clean(x):
     if isinstance(x,np.ndarray): return x.tolist()
@@ -29,9 +36,9 @@ def dump(p,obj): p.write_text(json.dumps(clean(obj),indent=2,allow_nan=False))
 
 def numerical_tests(out):
     ar=json.loads((CHECK_MODEL/'A3_fk.json').read_text())['data']['configs'][2]
-    from wbog.util import pose_to_mat_xyzw
+    from wbog.geometry.rigid_transforms import pose_to_matrix_xyzw as pose_to_mat_xyzw
     q=np.array(ar['actual']['q21']); base=pose_to_mat_xyzw(ar['actual']['base_pos'],ar['actual']['base_quat_xyzw'])
-    model=R1ProModel(str(BEHAVIOR/'datasets/omnigibson-robot-assets/models/r1pro/urdf/r1pro.urdf'))
+    model=R1ProModel(str(load_platform_paths()['behavior_root']/'datasets/omnigibson-robot-assets/models/r1pro/urdf/r1pro.urdf'))
     cfg=WbcConfig(); goals=model.fk(base,q)
     goals={a:T.copy() for a,T in goals.items()}
     for T in goals.values(): T[:3,3]+=[.02,-.01,.01]
@@ -211,7 +218,7 @@ def main():
         summary['B']['B3_timeout']={'status':'PASS' if r['status']=='TIMEOUT' and r['steps']==150 else 'FAIL','result':r}
         summary['B']['B4']=verify_feedback(sim,out)
         # 从这次真实的控制器运行中保存一张机器人相机的原始图像。
-        from wbog.util import save_rgb
+        from wbog.media.rgb_video_export import save_rgb_frame as save_rgb
         for name,sensor in sim.robot.sensors.items():
             if hasattr(sensor,'get_obs'):
                 obs,_=sensor.get_obs()

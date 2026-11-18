@@ -8,10 +8,14 @@
 """
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
-from wbog.evaluation.acceptance import assess_run
+from wbog.config.task_manifest import load_task_manifest
+from wbog.evaluation.trajectory_integrity import load_trace_arrays
+from wbog.tasks.task_registry import load_task_components
+
+DEFAULT_TASK_CONFIG = Path("configs/tasks/close_drawer_r05.yaml")
 
 # 这些文件是执行记录本身，评估结果不能写到同名文件上。
 PROTECTED_OUTPUTS = {
@@ -22,15 +26,32 @@ PROTECTED_OUTPUTS = {
 
 
 def main():
+    """解析参数、算一次接触评估并打印摘要。
+
+    输入:
+      · 无外部输入；参数来自命令行。
+    输出:
+      · 写 ``contact_assessment.json``，打印关键字段，返回 0 表示接触跟随与子任务闭合都通过。
+    失败行为:
+      · 输出路径与会话记录同名时由 argparse 报错；轨迹缺字段时由底层抛错。
+    """
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("run", type=Path)
     p.add_argument("--output", type=Path)
+    p.add_argument("--task-config", type=Path, default=DEFAULT_TASK_CONFIG)
     a = p.parse_args()
     output = a.output or a.run / "contact_assessment.json"
     if output.resolve().parent == a.run.resolve() and output.name in PROTECTED_OUTPUTS:
         p.error("Assessment output must be separate from recorded execution data")
-    result = assess_run(a.run)
-    output.write_text(json.dumps(result, indent=2))
+    manifest = load_task_manifest(a.task_config)
+    components = load_task_components(manifest)
+    arrays = load_trace_arrays(a.run)
+    trace = components.artifact_layout.decode_task_trace(arrays, "generation")
+    assessment = components.evaluator.assess_task_trajectory(
+        trace, dict(manifest.acceptance_config)
+    )
+    result = dict(components.artifact_layout.encode_task_assessment(assessment))
+    output.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(json.dumps(dict(
         output=str(output),
         assessment_criterion=result["assessment_criterion"],

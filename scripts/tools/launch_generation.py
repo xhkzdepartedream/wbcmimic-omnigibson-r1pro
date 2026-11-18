@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from scripts.tools import _common
-from wbog.project_paths import RUN_SOURCE_REPLAY
+from wbog.config.project_paths import RUN_SOURCE_REPLAY
 
 
 def main():
@@ -26,7 +26,9 @@ def main():
     p.add_argument('--end-frame',type=int,default=4919)
     p.add_argument('--slack-weight-cap',type=float,default=1000.)
     p.add_argument('--waypoint-position-tolerance',type=float,default=.010)
-    p.add_argument('--translation',type=float,nargs=3,default=[0.,0.,0.])
+    p.add_argument('--translation',type=float,nargs=3)
+    p.add_argument('--initialization-request',type=Path)
+    p.add_argument('--task-config',type=Path)
     p.add_argument('--replay-input',type=Path)
     p.add_argument('--frame-stride',type=int,default=1,help='Replay video capture interval in control steps')
     p.add_argument('--video-width',type=int,default=1024)
@@ -35,8 +37,14 @@ def main():
     a=p.parse_args()
     if a.frame_stride<1 or min(a.video_width,a.video_height)<16: p.error('Invalid video capture settings')
     if a.export_video and not a.replay_input: p.error('--export-video requires --replay-input')
+    if a.translation is not None and a.initialization_request is not None:
+        p.error('--translation 与 --initialization-request 不能同时给出')
+    if a.replay_input and a.initialization_request:
+        p.error('回放不接受初始化请求：独立回放禁止重新采样初态')
     if not 1 <= a.start_frame < a.end_frame: p.error('Require 1 <= start-frame < end-frame')
     if not a.name.replace('_','').isalnum(): raise ValueError('Invalid run name')
+    if a.detach:
+        _common.ensure_detach_allowed()
     out,token=_common.reserve(a.name)
     pid_path=out/'launch.pid'
     exit_path=out/'exit_code'
@@ -47,7 +55,9 @@ def main():
              '--start-frame',str(a.start_frame),'--end-frame',str(a.end_frame),
              '--slack-weight-cap',str(a.slack_weight_cap),
              '--waypoint-position-tolerance',str(a.waypoint_position_tolerance),
-             '--translation',*map(str,a.translation),
+             *(['--translation',*map(str,a.translation)] if a.translation is not None else []),
+             *(['--initialization-request',str(a.initialization_request)] if a.initialization_request else []),
+             *(['--task-config',str(a.task_config)] if a.task_config else []),
              *(['--replay-input',str(a.replay_input)] if a.replay_input else []),
              '--frame-stride',str(a.frame_stride),'--video-width',str(a.video_width),
              '--video-height',str(a.video_height),*(['--export-video'] if a.export_video else [])],
@@ -58,14 +68,17 @@ def main():
         rc=_common.run_worker(_common.worker_spec('scripts.pipeline.replay_trajectory'),
             ['--input',str(a.replay_input),'--out',str(out),
              '--frame-stride',str(a.frame_stride),'--video-width',str(a.video_width),
-             '--video-height',str(a.video_height)],out,token)
+             '--video-height',str(a.video_height),
+             *(['--task-config',str(a.task_config)] if a.task_config else [])],out,token)
     else:
         rc=_common.run_worker(_common.worker_spec('scripts.pipeline.generate_trajectory'),
             ['--out',str(out),'--source',str(a.source),
              '--start-frame',str(a.start_frame),'--end-frame',str(a.end_frame),
              '--slack-weight-cap',str(a.slack_weight_cap),
              '--waypoint-position-tolerance',str(a.waypoint_position_tolerance),
-             '--translation',*map(str,a.translation)],out,token)
+             *(['--translation',*map(str,a.translation)] if a.translation is not None else []),
+             *(['--initialization-request',str(a.initialization_request)] if a.initialization_request else []),
+             *(['--task-config',str(a.task_config)] if a.task_config else [])],out,token)
     summary_path=out/'summary.json'
     summary=json.loads(summary_path.read_text()) if summary_path.exists() else {}
     rc=rc if rc else (0 if summary.get('status') in ('COMPLETED','PASS') else 1)
