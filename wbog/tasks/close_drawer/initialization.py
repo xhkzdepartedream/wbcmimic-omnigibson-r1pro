@@ -439,9 +439,9 @@ class CloseDrawerInitializer:
                     f"策略 {STRATEGY_CONSTRAINED_ROOM_TASK_POSES} 需要角色 {CONTROLLED_ROLE}"
                 )
             if self._layout_context is None:
-                raise UnsupportedInitializationStrategy(
-                    "二维约束策略缺少批次级布局缓存；请先调用 prepare_layout_context"
-                )
+                # 单请求生成入口没有批筛的显式准备阶段；按同一配置懒加载一次，
+                # 显式种子和同一场景仍得到相同布局。批筛路径不会走这里。
+                self.prepare_layout_context(scene, bindings)
             layout_context = self._layout_context
 
         return InitializationBaseline(
