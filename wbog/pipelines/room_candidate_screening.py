@@ -391,6 +391,9 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
         "source_restore_count": 0,
         "candidate_count": len(request.candidates),
         "adjudicated": 0,
+        "formal_adjudicated": 0,
+        "geometry_rejected": 0,
+        "geometry_prefilter_enabled": False,
         "passed": 0,
         "rejected": 0,
         "errored": 0,
@@ -398,6 +401,7 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
         "phase_wall_seconds": phase,
         "results": results,
         "closed": False,
+        "close_started": False,
     }
 
     def save_summary():
@@ -440,6 +444,27 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
         phase["initial_source_restore_s"] = time.monotonic() - t0
         summary["source_restore_count"] = 1
         save_summary()
+
+        prefilter = None
+        if dependencies.get("enable_geometry_prefilter"):
+            stage = "geometry_preparation"
+            factory = getattr(request.components, "collision_prefilter_factory", None)
+            if factory is None:
+                raise RuntimeError("任务组件没有碰撞预筛工厂，不能启用几何预筛")
+            t0 = time.monotonic()
+            source_baseline = initializer.capture_initialization_baseline(runtime.scene, bindings)
+            prefilter, geometry_metadata = factory(
+                request.task, runtime.scene, source_baseline,
+                dependencies.get("geometry_exclude_paths", ()),
+            )
+            phase["geometry_preparation_s"] = time.monotonic() - t0
+            geometry_metadata = dict(geometry_metadata)
+            snapshot_payload = geometry_metadata.pop("snapshot", None)
+            if snapshot_payload is not None:
+                write_json(out_dir / "geometry_snapshot.json", snapshot_payload)
+            write_json(out_dir / "geometry_prefilter.json", geometry_metadata)
+            summary["geometry_prefilter_enabled"] = True
+            save_summary()
 
         used_ids: set[str] = set()
         for index, candidate in enumerate(request.candidates):
@@ -518,6 +543,28 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
                 plan = initializer.plan_initial_state_updates(
                     baseline, candidate.request, generator
                 )
+                if prefilter is not None:
+                    stage = "geometry_prefilter"
+                    t0 = time.monotonic()
+                    verdict = prefilter(plan)
+                    phase.setdefault("geometry_prefilter_s", []).append(time.monotonic() - t0)
+                    record["geometry_prefilter"] = verdict.to_dict()
+                    if verdict.reject:
+                        artifact = {
+                            "geometry_prefilter": verdict.to_dict(),
+                            "formal_adjudicated": False,
+                            "candidate_id": candidate.candidate_id,
+                            "valid": False,
+                            "reason": "NEW_EXTERNAL_OVERLAP",
+                            "note": "几何确定新增重叠；未落位、未稳定、未执行正式初态检查",
+                        }
+                        write_json(candidate_dir / "initialization.json", artifact)
+                        record["status"] = "geometry_rejected"
+                        record["reason"] = "NEW_EXTERNAL_OVERLAP"
+                        summary["geometry_rejected"] += 1
+                        continue
+                    stage = "initialization"
+
                 report = execute_plan(
                     runtime.scene, runtime.robot, candidate.request, plan, initializer,
                     bindings, baseline, grippers,
@@ -537,6 +584,7 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
                 record["valid"] = bool(report.valid)
                 record["reason"] = report.reason
                 summary["adjudicated"] += 1
+                summary["formal_adjudicated"] += 1
                 if report.valid:
                     summary["passed"] += 1
                 else:
@@ -555,7 +603,8 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
                 record["wall_seconds"] = time.monotonic() - candidate_start
                 save_summary()
 
-        if all(entry["status"] == "adjudicated" for entry in results) and results:
+        done = ("adjudicated", "geometry_rejected")
+        if all(entry["status"] in done for entry in results) and results:
             status = "COMPLETED"
         remaining = len(request.candidates) - len(results)
         if remaining > 0:
@@ -566,7 +615,8 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
                     "status": "not_run",
                 })
             summary["not_run"] = remaining
-        status = "COMPLETED" if (summary["adjudicated"] == len(request.candidates)) else "FAILED"
+        finished = summary["adjudicated"]
+        status = "COMPLETED" if finished == len(request.candidates) else "FAILED"
     except BaseException as exc:  # noqa: BLE001
         summary["batch_error"] = repr(exc)
         summary["failed_stage"] = stage
@@ -574,6 +624,12 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
         status = "FAILED"
     finally:
         if runtime is not None:
+            # 先落盘最终判定，再关闭会话：Kit 的 shutdown 会终止进程，
+            # 关闭后写盘可能无法执行，不能让摘要停在 RUNNING。
+            summary["status"] = status
+            phase["total_wall_s"] = time.monotonic() - started
+            summary["close_started"] = True
+            save_summary()
             try:
                 close_runtime(runtime)
                 closed = True

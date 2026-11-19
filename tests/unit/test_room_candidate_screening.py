@@ -309,6 +309,27 @@ class TestScreeningLifecycle(unittest.TestCase):
             self.assertEqual(summary["not_run"], 1)
             self.assertEqual(harness.events.count("execute_plan"), 0)
 
+    def test_final_status_saved_before_session_close(self):
+        """会话关闭前摘要已是最终状态，Shutdown 终止进程也不会留下 RUNNING。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            harness = _Harness(tmpdir, [61000])
+            deps = harness.dependencies()
+            original_close = deps["close_runtime"]
+
+            def close_and_record(runtime):
+                """关闭前读取当前摘要。"""
+                harness.summary_at_close = json.loads(
+                    (harness.output / "summary.json").read_text(encoding="utf-8")
+                )
+                original_close(runtime)
+
+            deps["close_runtime"] = close_and_record
+            summary = screen_room_candidates(harness.request, **deps)
+            self.assertEqual(harness.summary_at_close["status"], "COMPLETED")
+            self.assertTrue(harness.summary_at_close["close_started"])
+            self.assertFalse(harness.summary_at_close["closed"])
+            self.assertTrue(summary["closed"])
+
     def test_request_json_modes(self):
         """种子模式与请求目录模式装配出相同的候选顺序与种子。"""
         from scripts.pipeline.screen_room_candidates import (
