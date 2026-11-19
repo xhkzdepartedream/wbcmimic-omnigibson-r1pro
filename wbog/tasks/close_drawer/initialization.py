@@ -157,12 +157,6 @@ class CloseDrawerInitializer:
     """R05 关抽屉任务的初态计划与前后校验器。"""
 
     def __init__(self, task_manifest: TaskManifestView) -> None:
-        """保存任务清单中的初始化参数。
-
-        输入: task_manifest: 已校验的任务配置，其 ``initialization`` 含策略与参数。
-        输出: 返回持有该配置引用、不创建任何仿真对象的初始化器。
-        失败行为: 参数字段缺失时本构造函数不预判，留到对应策略被请求时抛错。
-        """
         self._manifest = task_manifest
 
     # ------------------------------------------------------------------ 候选与基线

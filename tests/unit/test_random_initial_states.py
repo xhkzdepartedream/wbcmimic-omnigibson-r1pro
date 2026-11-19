@@ -63,16 +63,6 @@ class FakeGroupScene:
     """支持整组搬移、Inside 闭包、重叠查询与速度清零的假场景。"""
 
     def __init__(self, poses=None, joints=None, inside=None, overlaps=None):
-        """构造假场景。
-
-        输入:
-          · poses: 对象名到世界位姿的映射。
-          · joints: 对象名到关节位置的映射，缺省为空数组。
-          · inside: 容器名到成员名集合的映射。
-          · overlaps: 初始路径对集合。
-        输出: 返回已装好实体、Inside 关系与重叠的假场景。
-        失败行为: 无显式失败行为。
-        """
         self.poses = {name: np.array(matrix, dtype=float) for name, matrix in (poses or {}).items()}
         self.joints = {name: np.array(values, dtype=float) for name, values in (joints or {}).items()}
         self.inside = {name: set(members) for name, members in (inside or {}).items()}
@@ -224,14 +214,6 @@ class FakeRobot:
     """最小机器人替身：只记录被写入的根位姿与执行步数。"""
 
     def __init__(self, scene, name=ROBOT):
-        """绑定到假场景。
-
-        输入:
-          · scene: 假场景。
-          · name: 机器人对象名。
-        输出: 返回替身实例。
-        失败行为: 无显式失败行为。
-        """
         self.scene = scene
         self.name = name
         scene.robot_name = name
@@ -968,11 +950,6 @@ class StrictMemberScene(FakeGroupScene):
     """把成员当作无关节刚体：查关节直接抛断言错误。"""
 
     def __init__(self):
-        """构造含柜体、机器人与一个无关节成员的场景。
-
-        输出: 返回已摆好位姿的场景。
-        失败行为: 无显式失败行为。
-        """
         super().__init__(
             poses={CABINET: pose_at(4.0, 6.0, yaw=0.2), ROBOT: pose_at(3.0, 5.0, yaw=-0.1),
                    BOX: pose_at(4.2, 6.1, z=0.5, yaw=0.05)},

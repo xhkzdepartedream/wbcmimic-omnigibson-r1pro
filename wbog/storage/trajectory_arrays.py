@@ -244,14 +244,6 @@ class LayoutDrivenTrajectoryRecorder:
     """
 
     def __init__(self, artifact_layout: Any, run_kind: str) -> None:
-        """初始化记录器。
-
-        输入:
-          · artifact_layout: 实现 ``TaskArtifactLayout`` 的布局对象。
-          · run_kind: 运行种类。
-        输出: 返回空记录器。
-        失败行为: 布局声明字段非法时抛 ``TrajectoryFormatError``。
-        """
         self.artifact_layout = artifact_layout
         self.run_kind = run_kind
         self.specs = tuple(artifact_layout.describe_array_fields(run_kind))

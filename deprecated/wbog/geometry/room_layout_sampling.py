@@ -171,13 +171,6 @@ class _ObstacleIndex:
     """把障碍矩形按均匀网格分桶，避免每个足迹与全部障碍逐一比较。"""
 
     def __init__(self, obstacles: Sequence[Rect2D], cell_m: float = 1.0):
-        """按世界平面均分网格建立障碍索引。
-
-        输入:
-          · obstacles: 世界系障碍矩形序列。
-          · cell_m: 网格边长，单位 m。
-        失败行为: 网格边长非正时抛 ValueError。
-        """
         if cell_m <= 0:
             raise ValueError("障碍网格边长必须为正")
         self._cell = float(cell_m)
@@ -208,11 +201,6 @@ class _ObstacleIndex:
         ]
 
     def __len__(self) -> int:
-        """返回障碍矩形条数。
-
-        输出: 返回索引里保存的障碍矩形数量。
-        失败行为: 无显式失败行为。
-        """
         return len(self._obstacles)
 
     def overlaps_any(self, rects: Sequence[Rect2D], margin_m: float) -> bool:

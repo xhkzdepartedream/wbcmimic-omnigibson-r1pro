@@ -29,10 +29,6 @@ class FakeScene:
     """记录型假场景：保存写入的位姿并对全部实体返回当前位姿。"""
 
     def __init__(self):
-        """初始化记录型假场景：置空位姿字典、写入列表与重叠集合。
-
-        失败行为: 无显式失败行为。
-        """
         self.poses = {}
         self.pose_writes = []
         self.overlaps = set()
@@ -90,10 +86,6 @@ class CountingRuntime:
     """计数型假执行器：read / action / act 都计数，不启动仿真。"""
 
     def __init__(self):
-        """初始化计数型假执行器：置零 read、act、action 计数并置空夹爪记录。
-
-        失败行为: 无显式失败行为。
-        """
         self.read_calls = 0
         self.act_calls = 0
         self.actions = []
@@ -170,10 +162,6 @@ class RootPoseRuntime(CountingRuntime):
     """记录型假执行器：额外提供 ``set_base_pose_world`` 根位姿写入接口。"""
 
     def __init__(self):
-        """初始化根位姿型假执行器：调用父类计数初始化并置空写入记录。
-
-        失败行为: 无显式失败行为。
-        """
         super().__init__()
         self.base_pose_writes = []
 
@@ -190,10 +178,6 @@ class FallbackBaseRuntime(CountingRuntime):
     """仅提供 ``set_base`` 的假执行器，用于验证接口回退与四元数分解。"""
 
     def __init__(self):
-        """初始化回退型假执行器：调用父类计数初始化并置空 base_writes。
-
-        失败行为: 无显式失败行为。
-        """
         super().__init__()
         self.base_writes = []
 
@@ -214,10 +198,6 @@ class ShiftingScene(FakeScene):
     SHIFT = np.array([0.1, 0.2, 0.3])
 
     def __init__(self):
-        """初始化位移型假场景：调用父类初始化并把位移计数置零。
-
-        失败行为: 无显式失败行为。
-        """
         super().__init__()
         self.shift_count = 0
 
@@ -237,11 +217,6 @@ class ShiftingRuntime(CountingRuntime):
     """每次 act 都推进场景位姿的假执行器，与 ShiftingScene 配合。"""
 
     def __init__(self, scene):
-        """初始化推进型假执行器：调用父类计数初始化并保存关联场景。
-
-        输入: scene: 要推进的假场景，保存为 scene 属性。
-        失败行为: 无显式失败行为。
-        """
         super().__init__()
         self.scene = scene
 
@@ -259,11 +234,6 @@ class FakeInitializer:
     """假初始化器：稳定前检查可配置是否拒绝，稳定后检查固定通过。"""
 
     def __init__(self, before_valid):
-        """初始化假初始化器：保存稳定前是否通过，并把两个检查计数置零。
-
-        输入: before_valid: 稳定前检查是否通过，决定 before 检查结果。
-        失败行为: 无显式失败行为。
-        """
         self.before_valid = before_valid
         self.before_calls = 0
         self.after_calls = 0
@@ -505,11 +475,6 @@ class _RecordingTorch:
     float64 = "float64"
 
     def __init__(self):
-        """构造替身。
-
-        输出: 返回记录列表为空的替身。
-        失败行为: 无显式失败行为。
-        """
         self.calls = []
 
     def tensor(self, values, dtype=None):
@@ -530,11 +495,6 @@ class _RecordingRobot:
     """记录 ``set_position_orientation`` 调用的机器人替身。"""
 
     def __init__(self):
-        """构造替身。
-
-        输出: 返回记录列表为空的替身。
-        失败行为: 无显式失败行为。
-        """
         self.writes = []
 
     def set_position_orientation(self, position=None, orientation=None):
@@ -680,10 +640,6 @@ class InitializationEventOrderTest(unittest.TestCase):
             """记录根位姿写入与执行步的假运行时。"""
 
             def __init__(self):
-                """初始化最小机器人属性。
-
-                失败行为: 无显式失败行为。
-                """
                 self.control_dt = 1.0 / 30.0
                 self.trunk_idx = list(range(0, 4))
                 self.arm_idx = {"left": list(range(4, 11)), "right": list(range(11, 18))}
@@ -841,11 +797,6 @@ class _ReplayScene:
     """记录停播重播调用与速度清零顺序的假场景。"""
 
     def __init__(self, events):
-        """构造替身。
-
-        输入: events: 共享事件列表。
-        失败行为: 无显式失败行为。
-        """
         self.events = events
         self.teleports = []
 
@@ -900,13 +851,6 @@ class _ReplayRuntime:
     """记录关节重算请求的假运行时。"""
 
     def __init__(self, events, supported=True):
-        """构造替身。
-
-        输入:
-          · events: 共享事件列表。
-          · supported: 是否提供 ``joint_state_for_replay``。
-        失败行为: 无显式失败行为。
-        """
         self.events = events
         self.supported = supported
         self.control_dt = 1.0 / 30.0
@@ -1066,20 +1010,9 @@ class ReplayTeleportTest(unittest.TestCase):
             """缺少停播重播能力的假场景，其余接口沿用记录型替身。"""
 
             def __init__(self, events):
-                """保存事件列表。
-
-                输入: events: 共享事件列表。
-                失败行为: 无显式失败行为。
-                """
                 self.inner = _ReplayScene(events)
 
             def __getattr__(self, name):
-                """把其余方法转发给记录型替身，但隐藏停播重播能力。
-
-                输入: name: 属性名。
-                输出: 对应属性。
-                失败行为: 属性不存在或为停播重播能力时抛 ``AttributeError``。
-                """
                 if name == "apply_stopped_physics_teleport":
                     raise AttributeError(name)
                 return getattr(self.inner, name)
@@ -1099,11 +1032,6 @@ class _OrderedInitializer:
     """记录稳定前后检查顺序的假初始化器。"""
 
     def __init__(self, events):
-        """构造替身。
-
-        输入: events: 共享事件列表。
-        失败行为: 无显式失败行为。
-        """
         self.events = events
 
     def check_initial_state_before_settling(self, scene, bindings, baseline, plan):

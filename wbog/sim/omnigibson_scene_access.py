@@ -163,19 +163,6 @@ class OmniGibsonSceneAccess:
     def __init__(self, env=None, og=None, torch=None, *, scene_objects=None,
                  behavior_scopes=None, external_asset_builder=None,
                  overlap_probe=None, contact_probe=None, inside_probe=None):
-        """用 OmniGibson 会话句柄或注入的假后端构造场景访问实现。
-
-        输入:
-          · env / og / torch: 真实会话句柄，离线测试可省略。
-          · scene_objects: 可选的对象名到对象注册表，或按 ``.name`` 建表的对象列表。
-          · behavior_scopes: 可选的作用域映射或作用域映射序列，映射键仅作注入形式保留。
-          · external_asset_builder: 可选的 ``(name, config) -> 对象`` 外部资产构建器。
-          · overlap_probe: 可选的 ``(对象) -> set[(link_path, body)]`` 原始重叠探针。
-          · contact_probe: 可选的 ``(手, 目标集合, current_only) -> 路径对元组`` 接触探针。
-          · inside_probe: 可选的 ``(容器对象, 候选对象) -> bool`` 内部关系探针。
-        输出: 返回已配置好的场景访问实现。
-        失败行为: 构造过程不触碰重量级依赖，正常情况下不抛异常。
-        """
         self.env = env
         self.og = og
         self.th = torch

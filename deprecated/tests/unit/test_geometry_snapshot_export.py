@@ -43,13 +43,6 @@ class _FakeGeometryScene:
     """假场景：按对象名返回刚体碰撞 AABB，并枚举全场景实体。"""
 
     def __init__(self, aabbs: dict[str, dict[str, tuple]], names: list[str]) -> None:
-        """初始化假几何表。
-
-        输入:
-          · aabbs: 对象名到路径 AABB 的映射。
-          · names: 全场景对象名。
-        失败行为: 无。
-        """
         self.aabbs = aabbs
         self.entities = tuple(_entity(name) for name in names)
 

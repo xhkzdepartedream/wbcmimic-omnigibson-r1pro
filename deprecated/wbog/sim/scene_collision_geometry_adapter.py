@@ -36,14 +36,6 @@ class SceneCollisionGeometryAdapter:
         objects: Mapping[str, object],
         aabb_probe: Callable[[object], tuple[np.ndarray, np.ndarray]],
     ) -> None:
-        """用对象注册表与 AABB 探针构造适配器。
-
-        输入:
-          · objects: 对象名到对象的注册表。
-          · aabb_probe: ``(link) -> (lo, hi)`` 的世界 AABB 探针。
-        输出: 返回已配置好的适配器。
-        失败行为: objects 不是映射或 aabb_probe 不可调用时抛 ``TypeError``。
-        """
         if not isinstance(objects, Mapping):
             raise TypeError("objects must be a mapping")
         if not callable(aabb_probe):

@@ -84,12 +84,6 @@ class TrajectoryArrays:
     arrays: Mapping[str, np.ndarray]
 
     def __getitem__(self, name: str) -> np.ndarray:
-        """按名取数组。
-
-        输入: name: 数组名。
-        输出: 返回该数组，只读使用。
-        失败行为: 名称不存在时抛 ``TrajectoryFormatError``。
-        """
         try:
             return self.arrays[name]
         except KeyError as exc:
@@ -104,12 +98,6 @@ class TrajectoryArrays:
         return tuple(sorted(self.arrays))
 
     def __contains__(self, name: str) -> bool:
-        """判断数组是否存在。
-
-        输入: name: 数组名。
-        输出: 存在返回 True。
-        失败行为: 本方法不做 I/O，正常路径不抛异常。
-        """
         return name in self.arrays
 
 

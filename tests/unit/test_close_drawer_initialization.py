@@ -30,11 +30,6 @@ class FakeScene:
     """内存假场景：支持位姿、关节、Inside、外部重叠与谓词查询。"""
 
     def __init__(self):
-        """初始化假场景的默认实体与空接触集合。
-
-        输出: 返回带一个柜体实体与默认根位姿的假场景。
-        失败行为: 无显式失败行为。
-        """
         self.name = "cabinet_actual_007"
         self.root = np.eye(4)
         self.joints = np.array([0.3, 0.0])

@@ -91,10 +91,6 @@ class ActionMappingTests(unittest.TestCase):
         class FakeState:
             """仅提供受控关节位置的假状态对象。"""
             def __init__(self, q):
-                """保存受控关节位置。
-                输入: q: 18 维受控关节位置。
-                失败行为: 本方法不抛异常。
-                """
                 self.controlled_joint_positions = q
 
         q21 = np.r_[np.array([9., 9., 9.]), self.state_q18]

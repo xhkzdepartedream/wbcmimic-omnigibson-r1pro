@@ -27,13 +27,6 @@ class FakeLink:
     """假 link：提供 prim_path、碰撞几何标记与可读写位姿。"""
 
     def __init__(self, prim_path, with_geometry=True):
-        """初始化假 link：保存 prim 路径与碰撞几何标记，并置零位姿。
-
-        输入:
-          · prim_path: link 的 prim 路径，保存为 prim_path 属性。
-          · with_geometry: 为真时放入一个占位碰撞网格，默认 True。
-        失败行为: 无显式失败行为。
-        """
         self.prim_path = prim_path
         self.collision_meshes = {"mesh": object()} if with_geometry else {}
         self._position = np.zeros(3)
@@ -63,15 +56,6 @@ class FakeObject:
     """假刚体对象：持有多条 link、根位姿与关节位置。"""
 
     def __init__(self, name, link_paths=(), with_geometry=True):
-        """初始化假对象：按 link 路径建 link 表，并置零位姿与关节位置。
-
-        输入:
-          · name: 对象名称，保存为 name 属性。
-          · link_paths: link 的 prim 路径序列，按末段名称建 FakeLink 表。
-          · with_geometry: 是否给每条 link 放碰撞几何标记，默认 True。
-        失败行为:
-          · 无显式失败行为；路径格式异常时由 rsplit 处理，不额外校验。
-        """
         self.name = name
         self.links = {path.rsplit("/", 1)[-1]: FakeLink(path, with_geometry)
                       for path in link_paths}

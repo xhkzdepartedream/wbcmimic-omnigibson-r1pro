@@ -21,11 +21,6 @@ class FakeTensor:
     """最小张量替身，提供 detach().cpu()。"""
 
     def __init__(self, value):
-        """__init__ 的测试辅助。
-        输入: 见调用处。
-        输出: 返回本步骤结果。
-        失败行为: 输入非法时抛异常。
-        """
         self._value = value
 
     def detach(self):

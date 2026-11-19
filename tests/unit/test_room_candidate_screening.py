@@ -44,7 +44,6 @@ class _FakeSession:
     """假会话：记录关闭次数。"""
 
     def __init__(self):
-        """初始化假会话。"""
         self.close_count = 0
 
     def close(self):
@@ -56,7 +55,6 @@ class _FakeTaskRuntime:
     """假任务运行时：返回固定锚点并记录绑定。"""
 
     def __init__(self):
-        """初始化假任务运行时。"""
         self.bind_calls = 0
         self.anchor_calls = 0
 
@@ -77,7 +75,6 @@ class _FakeInitializer:
     """假初始化器：返回空基线、按种子生成计划。"""
 
     def __init__(self):
-        """初始化假初始化器。"""
         self.baseline_calls = 0
         self.plan_calls = []
 
@@ -96,7 +93,6 @@ class _FakeComponents:
     """假任务组件：提供任务运行时与初始化器工厂。"""
 
     def __init__(self):
-        """初始化假组件。"""
         self.task_runtime = _FakeTaskRuntime()
         self.initializer = _FakeInitializer()
 
@@ -113,15 +109,6 @@ class _Harness:
     """收集所有注入步骤的调用记录，供各用例断言顺序与次数。"""
 
     def __init__(self, tmpdir, seeds, execute=None, source_state=None):
-        """准备假源、假运行时与注入函数。
-
-        输入:
-          · tmpdir: 临时输出根目录。
-          · seeds: 候选种子序列。
-          · execute: 可选初态执行函数。
-          · source_state: 可选的刷新后机器人状态。
-        失败行为: 无。
-        """
         self.events = []
         self.session = _FakeSession()
         self.components = _FakeComponents()

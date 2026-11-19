@@ -53,13 +53,6 @@ class _FakeLink:
     """假刚体 link，暴露 aabb 与 prim_path。"""
 
     def __init__(self, lo, hi, path: str) -> None:
-        """记录世界 AABB 与路径。
-
-        输入:
-          · lo、hi: 世界 AABB 端点。
-          · path: 刚体路径。
-        失败行为: 无。
-        """
         self.aabb = (np.asarray(lo, dtype=np.float64), np.asarray(hi, dtype=np.float64))
         self.prim_path = path
 
@@ -68,13 +61,6 @@ class _FakeObject:
     """假对象，暴露 name 与 links 字典。"""
 
     def __init__(self, name: str, boxes: list[tuple[list[float], list[float]]]) -> None:
-        """按盒列表构造 link。
-
-        输入:
-          · name: 对象名。
-          · boxes: 世界 AABB 列表。
-        失败行为: 无。
-        """
         self.name = name
         self.links = {
             f"l{index}": _FakeLink(lo, hi, f"/World/{name}/l{index}")

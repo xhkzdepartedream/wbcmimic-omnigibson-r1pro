@@ -16,11 +16,6 @@ class FakeSeed:
     """提供默认视频与起始秒的种子替身。"""
 
     def __init__(self, video, start_s):
-        """__init__ 的测试辅助。
-        输入: 见调用处。
-        输出: 返回本步骤结果。
-        失败行为: 输入非法时抛异常。
-        """
         self.video = video
         self.video_start_s = start_s
 

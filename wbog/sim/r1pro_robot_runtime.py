@@ -218,18 +218,6 @@ class R1ProRobotRuntime:
     """
 
     def __init__(self, og, env, robot, torch, robot_spec=None):
-        """用已创建会话的句柄构造运行时。
-
-        输入:
-          · og: omnigibson 模块。
-          · env: ``og.Environment`` 实例。
-          · robot: 环境中的 R1Pro 机器人。
-          · torch: 已导入的 torch 模块。
-          · robot_spec: 可选的环境配置里该机器人的 yaml 段；给出时底盘限位以它为准，
-            因为 ``control_limits`` 反映的是求解器上限，不是官方 yaml 的命令输出限位。
-        输出: 返回已建好控制器表与关节索引的运行时。
-        失败行为: 控制器表构建失败或关节名缺失时异常原样抛出。
-        """
         self.og = og
         self.env = env
         self.robot = robot

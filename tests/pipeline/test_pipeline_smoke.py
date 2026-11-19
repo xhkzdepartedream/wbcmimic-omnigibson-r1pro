@@ -179,14 +179,6 @@ class FakeRobot:
     """按生产接口形状实现的假机器人运行时。"""
 
     def __init__(self, step_log: list, terminate_at: int | None = None):
-        """构造假机器人。
-
-        输入:
-          · step_log: 记录每步动作的列表。
-          · terminate_at: 在该步之后报告环境终止；None 表示不终止。
-        输出: 返回假机器人。
-        失败行为: 本构造不做 I/O。
-        """
         self.step_log = step_log
         self.terminate_at = terminate_at
         self.control_dt = 1.0 / 30.0
@@ -313,11 +305,6 @@ class _FakeSim:
     """假仿真后端：提供快照读写。"""
 
     def __init__(self):
-        """构造假后端。
-
-        输出: 返回假后端。
-        失败行为: 本构造不做 I/O。
-        """
         self.loaded = None
 
     def dump_state(self, serialized=True):
@@ -342,11 +329,6 @@ class _FakeOg:
     """假 omnigibson 模块：只暴露 sim。"""
 
     def __init__(self):
-        """构造假模块。
-
-        输出: 返回假模块。
-        失败行为: 本构造不做 I/O。
-        """
         self.sim = _FakeSim()
 
 
@@ -369,12 +351,6 @@ class FakeSession:
     """假会话：保存环境配置并提供关闭计数。"""
 
     def __init__(self, config):
-        """构造假会话。
-
-        输入: config: 环境配置。
-        输出: 返回假会话。
-        失败行为: 本构造不做 I/O。
-        """
         self.env = self
         self.config = config
         self.closed = False
@@ -404,11 +380,6 @@ class FakeTaskRuntime:
     """假任务运行时：绑定实体、产出样本、给出锚点。"""
 
     def __init__(self):
-        """构造假运行时。
-
-        输出: 返回假运行时；``anchor`` 记录读锚点次数。
-        失败行为: 本构造不做 I/O。
-        """
         self.anchor_reads = 0
         self.samples = 0
 
@@ -452,11 +423,6 @@ class FakeInitializer:
     """假初态器：不做实际改动，但记录稳定夹爪。"""
 
     def __init__(self):
-        """构造假初态器。
-
-        输出: 返回假初态器。
-        失败行为: 本构造不做 I/O。
-        """
         self.settle_grippers = None
         self.settle_steps = 0
 
@@ -505,11 +471,6 @@ class FakeComponents:
     """假任务组件四件套。"""
 
     def __init__(self):
-        """构造组件。
-
-        输出: 返回组件；``runtime`` 与 ``initializer`` 供断言读取。
-        失败行为: 本构造不做 I/O。
-        """
         self.runtime = FakeTaskRuntime()
         self.initializer = FakeInitializer()
         self.artifact_layout = FakeLayout()
@@ -552,23 +513,11 @@ class FakeFactory:
     """按生产签名接收关键字的假运行时工厂。"""
 
     def __init__(self, terminate_at=None):
-        """构造工厂。
-
-        输入: terminate_at: 机器人执行到该步后报告终止。
-        输出: 返回工厂；调用记录保存在 ``calls``。
-        失败行为: 本构造不做 I/O。
-        """
         self.calls = []
         self.step_log = []
         self.terminate_at = terminate_at
 
     def __call__(self, **kwargs):
-        """创建假运行时三元组。
-
-        输入: kwargs: 必须含 ``environment_config`` 与 ``asset_descriptions``。
-        输出: 返回带 ``scene`` / ``robot`` / ``session`` 的对象。
-        失败行为: 缺少关键字时抛 ``TypeError``。
-        """
         self.calls.append(kwargs)
         session = FakeSession(kwargs["environment_config"])
         robot = FakeRobot(self.step_log, self.terminate_at)
@@ -841,11 +790,6 @@ class RealSampleRuntime:
     """只提供任务字段的假任务运行时：base/q/eef 由 RobotState 提供。"""
 
     def __init__(self):
-        """构造替身。
-
-        输出: 返回替身。
-        失败行为: 本构造不做 I/O。
-        """
         self.samples = 0
 
     def bind_task_entities(self, scene, task):

@@ -55,11 +55,6 @@ class CheckSim:
     """
 
     def __init__(self):
-        """按自检配置创建会话与机器人运行时。
-
-        输出: 返回已建好会话的实例；``robot``、``env``、``og``、``th`` 等属性可直接读取。
-        失败行为: OmniGibson 或运行时构造失败时异常原样抛出，不返回半初始化对象。
-        """
         self.session = create_omnigibson_session(dict(CHECK_ENVIRONMENT_CONFIG))
         self.og = self.session.og
         self.env = self.session.env

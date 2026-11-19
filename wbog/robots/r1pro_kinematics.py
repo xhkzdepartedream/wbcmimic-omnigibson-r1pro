@@ -37,11 +37,6 @@ class R1ProKinematicModel:
     """
 
     def __init__(self, urdf_path, eef_offsets=None):
-        """构造 R1Pro 运动学模型并校验所有链关节都有 Q21 列。
-        输入: urdf_path: R1Pro URDF 文件路径；eef_offsets: 可选的左右末端 4x4 偏置，默认取 USD 声明值。
-        失败行为:
-          · 链上有关节名不在 Q21_NAMES 时抛 KeyError；URDF 解析失败时抛出解析异常。
-        """
         joints = parse_urdf_joints(urdf_path)
         self.joints = joints
         self.eef_offsets = eef_offsets or self.default_eef_offsets()

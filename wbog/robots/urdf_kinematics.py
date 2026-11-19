@@ -57,13 +57,6 @@ class UrdfJoint:
     __slots__ = ("name", "type", "parent", "child", "axis", "origin", "lower", "upper", "velocity")
 
     def __init__(self, name, jtype, parent, child, axis, origin, lower, upper, velocity):
-        """初始化一个 URDF 关节记录。
-        输入:
-          · name/jtype/parent/child: 关节标识与拓扑字符串。
-          · axis: 3 维关节轴；origin: 4x4 关节原点变换。
-          · lower/upper/velocity: 位置与速度限位标量。
-        失败行为: 本构造函数不校验参数，错误形状在后续计算处才暴露。
-        """
         self.name = name
         self.type = jtype
         self.parent = parent
@@ -140,12 +133,6 @@ class KinematicChain:
     """
 
     def __init__(self, joints, root_link, target_link, post=None):
-        """构造一条串联运动链。
-        输入:
-          · joints: 关节名到 UrdfJoint 的映射；root_link/target_link: 链两端 link 名。
-          · post: 可选的 4x4 固定后变换，默认单位矩阵。
-        失败行为: target_link 无法经父子关系回溯到 root_link 时抛 KeyError。
-        """
         by_child = {j.child: j for j in joints.values()}
         seq = []
         cur = target_link

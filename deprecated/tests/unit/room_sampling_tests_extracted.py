@@ -114,12 +114,6 @@ class FakeTorchTensor:
     """最小张量替身：只暴露 detach／cpu／numpy。"""
 
     def __init__(self, array):
-        """保存数组。
-
-        输入: array: NumPy 数组。
-        输出: 返回替身。
-        失败行为: 无显式失败行为。
-        """
         self.array = np.asarray(array, dtype=float)
 
     def detach(self):
@@ -168,14 +162,6 @@ class FakeTravMap:
     """复刻 ``map_to_world`` 的翻转与半格偏移。"""
 
     def __init__(self, grid, resolution=0.1):
-        """保存栅格与分辨率。
-
-        输入:
-          · grid: 方形栅格。
-          · resolution: 分辨率，单位 m。
-        输出: 返回替身。
-        失败行为: 无显式失败行为。
-        """
         self.floor_map = [np.asarray(grid)]
         self.map_resolution = resolution
         self.map_size = int(np.asarray(grid).shape[0])
@@ -195,14 +181,6 @@ class FakeSegMap:
     """提供房间实例 id 与房间掩码。"""
 
     def __init__(self, room_map, room_id=7):
-        """保存掩码与 id。
-
-        输入:
-          · room_map: 房间掩码栅格。
-          · room_id: 房间实例 id。
-        输出: 返回替身。
-        失败行为: 无显式失败行为。
-        """
         self.room_ins_map = np.asarray(room_map)
         self.room_ins_name_to_ins_id = {"living_room_0": room_id}
 
