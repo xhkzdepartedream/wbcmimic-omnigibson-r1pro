@@ -17,12 +17,9 @@ class FakeSeed:
 
     def __init__(self, video, start_s):
         """__init__ 的测试辅助。
-        输入:
-          · 见调用处。
-        输出:
-          · 返回本步骤结果。
-        失败行为:
-          · 输入非法时抛异常。
+        输入: 见调用处。
+        输出: 返回本步骤结果。
+        失败行为: 输入非法时抛异常。
         """
         self.video = video
         self.video_start_s = start_s
@@ -33,12 +30,9 @@ class SourceVideoFramesTests(unittest.TestCase):
 
     def test_module_import_offline(self):
         """模块可离线导入，源码把 OpenCV 放在函数内而非模块顶层。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         import ast
         import wbog.media.source_video_frames as svf
@@ -58,12 +52,9 @@ class SourceVideoFramesTests(unittest.TestCase):
 
     def test_unopenable_video_rejected(self):
         """视频打不开时抛 RuntimeError。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(RuntimeError):
@@ -73,12 +64,9 @@ class SourceVideoFramesTests(unittest.TestCase):
 
     def test_small_clip_decode(self):
         """小片段解码返回 RGB 帧、帧号与时间戳。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         import cv2
 

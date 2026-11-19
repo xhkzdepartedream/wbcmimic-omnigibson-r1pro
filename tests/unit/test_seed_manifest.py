@@ -131,7 +131,6 @@ def _prepare_fake_behavior(root: Path, r1pro_spec):
 
 def _r1pro_spec():
     """返回测试用的最小 r1pro.yaml 内容。
-    输入: 无。
     输出: r1pro 配置字典。
     失败行为: 无。
     """

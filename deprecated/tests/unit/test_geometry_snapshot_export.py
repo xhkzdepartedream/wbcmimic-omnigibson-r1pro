@@ -20,12 +20,9 @@ from wbog.tasks.close_drawer.placement_groups import placement_groups_from_basel
 def _yaw_pose(x: float, y: float) -> np.ndarray:
     """构造仅含平移的世界位姿。
 
-    输入:
-      · x、y: 平移。
-    输出:
-      · (4, 4) 变换。
-    失败行为:
-      · 无。
+    输入: x、y: 平移。
+    输出: (4, 4) 变换。
+    失败行为: 无。
     """
     pose = np.eye(4)
     pose[:3, 3] = [x, y, 0.0]
@@ -35,12 +32,9 @@ def _yaw_pose(x: float, y: float) -> np.ndarray:
 def _entity(name: str):
     """构造带对象名的假实体引用。
 
-    输入:
-      · name: 对象名。
-    输出:
-      · 假实体。
-    失败行为:
-      · 无。
+    输入: name: 对象名。
+    输出: 假实体。
+    失败行为: 无。
     """
     return SimpleNamespace(object_name=name)
 
@@ -54,10 +48,7 @@ class _FakeGeometryScene:
         输入:
           · aabbs: 对象名到路径 AABB 的映射。
           · names: 全场景对象名。
-        输出:
-          · 无。
-        失败行为:
-          · 无。
+        失败行为: 无。
         """
         self.aabbs = aabbs
         self.entities = tuple(_entity(name) for name in names)
@@ -65,24 +56,18 @@ class _FakeGeometryScene:
     def read_entity_collision_aabbs(self, entity):
         """返回对象名对应的 AABB 表。
 
-        输入:
-          · entity: 假实体。
-        输出:
-          · 路径到 AABB 的映射。
-        失败行为:
-          · 无。
+        输入: entity: 假实体。
+        输出: 路径到 AABB 的映射。
+        失败行为: 无。
         """
         return self.aabbs.get(entity.object_name, {})
 
     def list_scene_entities(self, scope):
         """返回全场景实体。
 
-        输入:
-          · scope: 枚举范围。
-        输出:
-          · 假实体元组。
-        失败行为:
-          · 无。
+        输入: scope: 枚举范围。
+        输出: 假实体元组。
+        失败行为: 无。
         """
         assert isinstance(scope, SceneEnumerationScope)
         return self.entities
@@ -91,12 +76,8 @@ class _FakeGeometryScene:
 def _baseline() -> InitializationBaseline:
     """构造含柜体、Inside 成员与机器人的基线。
 
-    输入:
-      · 无。
-    输出:
-      · 假基线。
-    失败行为:
-      · 无。
+    输出: 假基线。
+    失败行为: 无。
     """
     cabinet, member, robot = _entity("cab"), _entity("member"), _entity("robot")
     return InitializationBaseline(
@@ -129,12 +110,7 @@ class TestGeometrySnapshot(unittest.TestCase):
     def setUp(self) -> None:
         """构造假场景与组。
 
-        输入:
-          · 无。
-        输出:
-          · 无。
-        失败行为:
-          · 无。
+        失败行为: 无。
         """
         self.groups = placement_groups_from_baseline(_baseline())
         self.scene = _FakeGeometryScene({

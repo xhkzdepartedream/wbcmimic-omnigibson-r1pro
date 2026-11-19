@@ -11,10 +11,8 @@ def read_source_frame(video: str, episode_start_s: float):
     输入:
       · video: 源 zed 视频路径。
       · episode_start_s: 该 episode 在视频中的起始秒。
-    输出:
-      · 返回 ``(rgb, frame_number, timestamp_ms)``：RGB 图像、帧号与毫秒时间戳。
-    失败行为:
-      · 视频打不开或该时间戳无法解码时抛 ``RuntimeError``。
+    输出: 返回 ``(rgb, frame_number, timestamp_ms)``：RGB 图像、帧号与毫秒时间戳。
+    失败行为: 视频打不开或该时间戳无法解码时抛 ``RuntimeError``。
     """
     import cv2
 

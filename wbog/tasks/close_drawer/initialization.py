@@ -126,10 +126,8 @@ def _require_role(bindings: TaskBindings, role: str) -> EntityRef:
     输入:
       · bindings: 本次运行的绑定结果。
       · role: 角色名。
-    输出:
-      · 返回该角色的 ``EntityRef``。
-    失败行为:
-      · 角色缺失时抛 ``SceneBindingError``。
+    输出: 返回该角色的 ``EntityRef``。
+    失败行为: 角色缺失时抛 ``SceneBindingError``。
     """
     try:
         return bindings.entities[role]
@@ -143,10 +141,8 @@ def _tolerance(parameters: Mapping[str, object], key: str) -> float:
     输入:
       · parameters: 合并后的初始化参数。
       · key: 参数名。
-    输出:
-      · 返回 float 容差。
-    失败行为:
-      · 取值非有限或为负时抛 ``UnsupportedInitializationStrategy``。
+    输出: 返回 float 容差。
+    失败行为: 取值非有限或为负时抛 ``UnsupportedInitializationStrategy``。
     """
     value = parameters.get(key, _DEFAULT_TOLERANCES.get(key))
     if value is None:
@@ -163,12 +159,9 @@ class CloseDrawerInitializer:
     def __init__(self, task_manifest: TaskManifestView) -> None:
         """保存任务清单中的初始化参数。
 
-        输入:
-          · task_manifest: 已校验的任务配置，其 ``initialization`` 含策略与参数。
-        输出:
-          · 返回持有该配置引用、不创建任何仿真对象的初始化器。
-        失败行为:
-          · 参数字段缺失时本构造函数不预判，留到对应策略被请求时抛错。
+        输入: task_manifest: 已校验的任务配置，其 ``initialization`` 含策略与参数。
+        输出: 返回持有该配置引用、不创建任何仿真对象的初始化器。
+        失败行为: 参数字段缺失时本构造函数不预判，留到对应策略被请求时抛错。
         """
         self._manifest = task_manifest
 
@@ -182,11 +175,8 @@ class CloseDrawerInitializer:
           · scene: 场景访问实现。
           · bindings: 本次运行的绑定结果。
           · parameters: 初始化参数映射。
-        输出:
-          · 返回候选实体元组，已排除被操作实体与机器人。
-        失败行为:
-          · 候选范围不受支持或场景枚举失败时抛 ``UnsupportedInitializationStrategy``
-            或 ``SceneBindingError``。
+        输出: 返回候选实体元组，已排除被操作实体与机器人。
+        失败行为: 候选范围不受支持或场景枚举失败时抛 ``UnsupportedInitializationStrategy`` 或 ``SceneBindingError``。
         """
         candidate_key = parameters.get(_KEY_CONTAINED_CANDIDATES)
         if candidate_key not in (_CANDIDATES_BEHAVIOR_SCOPE, _CANDIDATES_WHOLE_SCENE):
@@ -215,10 +205,8 @@ class CloseDrawerInitializer:
           · scene: 场景访问实现。
           · container: 外层容器。
           · candidates: 候选集合。
-        输出:
-          · 返回成员元组，顺序为首次发现顺序。
-        失败行为:
-          · 场景查询失败时抛 ``SceneBindingError``。
+        输出: 返回成员元组，顺序为首次发现顺序。
+        失败行为: 场景查询失败时抛 ``SceneBindingError``。
         """
         seen: set[EntityRef] = {container}
         members: list[EntityRef] = []
@@ -239,12 +227,9 @@ class CloseDrawerInitializer:
     def _group_entities(self, baseline: InitializationBaseline) -> tuple[EntityRef, ...]:
         """取本次需要整体搬移的实体：柜体与其内部成员。
 
-        输入:
-          · baseline: 改动前基线。
-        输出:
-          · 返回实体元组，柜体在前，成员按基线顺序。
-        失败行为:
-          · 基线缺少柜体角色时抛 ``SceneBindingError``。
+        输入: baseline: 改动前基线。
+        输出: 返回实体元组，柜体在前，成员按基线顺序。
+        失败行为: 基线缺少柜体角色时抛 ``SceneBindingError``。
         """
         cabinet = _require_role_from_baseline(baseline)
         members = baseline.contained_entities.get(OPERATED_ROLE, ())
@@ -257,10 +242,8 @@ class CloseDrawerInitializer:
         输入:
           · scene: 场景访问实现。
           · entities: 组内实体。
-        输出:
-          · 返回刚体路径集合，用于过滤组内路径对。
-        失败行为:
-          · 实体不可读时抛 ``SceneBindingError``。
+        输出: 返回刚体路径集合，用于过滤组内路径对。
+        失败行为: 实体不可读时抛 ``SceneBindingError``。
         """
         paths: set[str] = set()
         for entity in entities:
@@ -274,10 +257,8 @@ class CloseDrawerInitializer:
         输入:
           · scene: 场景访问实现。
           · entities: 组内实体。
-        输出:
-          · 返回剔除组内路径对后的路径对集合，保留 ``RigidBodyPathPair`` 粒度。
-        失败行为:
-          · 实体不可读时抛 ``SceneBindingError``。
+        输出: 返回剔除组内路径对后的路径对集合，保留 ``RigidBodyPathPair`` 粒度。
+        失败行为: 实体不可读时抛 ``SceneBindingError``。
         """
         paths = CloseDrawerInitializer._group_paths(scene, entities)
         pairs: set[tuple[str, str]] = set()
@@ -296,11 +277,8 @@ class CloseDrawerInitializer:
         输入:
           · scene: 场景访问实现。
           · bindings: 本次运行的绑定结果。
-        输出:
-          · 返回柜体与机器人位姿、柜体关节位置、Inside 成员、外部重叠与逐实体数值基线。
-        失败行为:
-          · 任一必需读数缺失、Inside 策略不受支持或场景查询失败时抛
-            ``SceneBindingError`` 或 ``UnsupportedInitializationStrategy``。
+        输出: 返回柜体与机器人位姿、柜体关节位置、Inside 成员、外部重叠与逐实体数值基线。
+        失败行为: 任一必需读数缺失、Inside 策略不受支持或场景查询失败时抛 ``SceneBindingError`` 或 ``UnsupportedInitializationStrategy``。
         """
         entity = _require_role(bindings, OPERATED_ROLE)
         parameters = self._manifest.initialization.parameters
@@ -382,10 +360,8 @@ class CloseDrawerInitializer:
           · parameters: 合并后的初始化参数。
           · request: 原始请求，用其随机种子做缺失校验。
           · rng: 显式随机数生成器。
-        输出:
-          · 返回含四个偏移量的字典，数值为 float 或三维列表。
-        失败行为:
-          · 缺少参数、区间非法或随机策略缺种子时抛 ``UnsupportedInitializationStrategy``。
+        输出: 返回含四个偏移量的字典，数值为 float 或三维列表。
+        失败行为: 缺少参数、区间非法或随机策略缺种子时抛 ``UnsupportedInitializationStrategy``。
         """
         if strategy == STRATEGY_EXPLICIT_TASK_POSES:
             for key in (
@@ -472,10 +448,8 @@ class CloseDrawerInitializer:
           · offsets: 已解析或采样的四个偏移。
           · parameters: 合并后的初始化参数。
           · strategy: 策略标识。
-        输出:
-          · 返回含全部位姿更新、机器人根位姿与清零实体清单的计划。
-        失败行为:
-          · 基线缺柜体或机器人位姿时抛 ``SceneBindingError``。
+        输出: 返回含全部位姿更新、机器人根位姿与清零实体清单的计划。
+        失败行为: 基线缺柜体或机器人位姿时抛 ``SceneBindingError``。
         """
         cabinet = _require_role_from_baseline(baseline)
         robot = baseline.entities.get(CONTROLLED_ROLE)
@@ -540,11 +514,8 @@ class CloseDrawerInitializer:
           · baseline: 改动前实测基线。
           · request: 初始化请求。
           · rng: 显式传入的随机数生成器；identity 与两种显式策略都不消耗它。
-        输出:
-          · 返回有序位姿更新计划；``identity`` 返回空计划且不移动实体。
-        失败行为:
-          · 策略未实现、参数非法、随机策略缺种子或稳定步数非法时抛
-            ``UnsupportedInitializationStrategy``，且发生在任何场景修改之前。
+        输出: 返回有序位姿更新计划；``identity`` 返回空计划且不移动实体。
+        失败行为: 策略未实现、参数非法、随机策略缺种子或稳定步数非法时抛 ``UnsupportedInitializationStrategy``，且发生在任何场景修改之前。
         """
         strategy = request.strategy_id
         if strategy not in INITIALIZATION_STRATEGIES:
@@ -600,12 +571,9 @@ class CloseDrawerInitializer:
     def _relation_kind(plan: InitializationPlan) -> str:
         """取出计划声明的关系种类。
 
-        输入:
-          · plan: 已执行的计划。
-        输出:
-          · 返回关系种类字符串；没有关系声明时返回空字符串。
-        失败行为:
-          · 关系项不是映射时抛 ``SceneBindingError``。
+        输入: plan: 已执行的计划。
+        输出: 返回关系种类字符串；没有关系声明时返回空字符串。
+        失败行为: 关系项不是映射时抛 ``SceneBindingError``。
         """
         for relation in plan.required_relations if plan is not None else ():
             if isinstance(relation, Mapping):
@@ -626,8 +594,7 @@ class CloseDrawerInitializer:
           · bindings: 本次运行的绑定结果。
           · baseline: 改动前基线。
           · plan: 已执行的改动计划。
-        输出:
-          · 返回检查结果；无新增路径对且成员相对位姿不变时 ``valid=True``。
+        输出: 返回检查结果；无新增路径对且成员相对位姿不变时 ``valid=True``。
         失败行为:
           · 场景查询失败时抛 ``SceneBindingError``；本方法不推进仿真。
         """
@@ -748,10 +715,8 @@ class CloseDrawerInitializer:
           · bindings: 本次运行的绑定结果。
           · baseline: 改动前基线。
           · plan: 已执行的改动计划。
-        输出:
-          · 返回检查结果；无新增路径对时 ``valid=True``。
-        失败行为:
-          · 场景查询失败时抛 ``SceneBindingError``。
+        输出: 返回检查结果；无新增路径对时 ``valid=True``。
+        失败行为: 场景查询失败时抛 ``SceneBindingError``。
         """
         entity = _require_role(bindings, OPERATED_ROLE)
         after = frozenset(scene.query_external_overlaps(entity))
@@ -782,11 +747,8 @@ class CloseDrawerInitializer:
           · bindings: 本次运行的绑定结果。
           · baseline: 改动前基线。
           · plan: 已执行的改动计划。
-        输出:
-          · 返回检查结果；三类误差均在容差内时 ``valid=True``。
-        失败行为:
-          · 场景查询失败或缺少容差参数时抛 ``SceneBindingError``
-            或 ``UnsupportedInitializationStrategy``。
+        输出: 返回检查结果；三类误差均在容差内时 ``valid=True``。
+        失败行为: 场景查询失败或缺少容差参数时抛 ``SceneBindingError`` 或 ``UnsupportedInitializationStrategy``。
         """
         if self._relation_kind(plan) != RELATION_GROUP:
             return self._check_legacy_after_settling(scene, bindings, baseline, plan)
@@ -919,11 +881,8 @@ class CloseDrawerInitializer:
           · bindings: 本次运行的绑定结果。
           · baseline: 改动前基线。
           · plan: 已执行的改动计划。
-        输出:
-          · 返回检查结果；三类误差均在容差内时 ``valid=True``。
-        失败行为:
-          · 场景查询失败或缺少容差参数时抛 ``SceneBindingError``
-            或 ``UnsupportedInitializationStrategy``。
+        输出: 返回检查结果；三类误差均在容差内时 ``valid=True``。
+        失败行为: 场景查询失败或缺少容差参数时抛 ``SceneBindingError`` 或 ``UnsupportedInitializationStrategy``。
         """
         entity = _require_role(bindings, OPERATED_ROLE)
         parameters = dict(self._manifest.initialization.parameters)
@@ -982,10 +941,8 @@ def _bounds(value: object, name: str) -> list[list[float]]:
     输入:
       · value: 参数取值，形如 ``[[lo, hi], [lo, hi]]`` 或 ``[lo, hi]``。
       · name: 参数名。
-    输出:
-      · 返回二维浮点列表。
-    失败行为:
-      · 结构不符、非有限或出现反向区间时抛 ``UnsupportedInitializationStrategy``。
+    输出: 返回二维浮点列表。
+    失败行为: 结构不符、非有限或出现反向区间时抛 ``UnsupportedInitializationStrategy``。
     """
     array = np.asarray(value, dtype=np.float64)
     if array.ndim == 1:
@@ -1005,10 +962,8 @@ def _target_for(plan: InitializationPlan, entity: EntityRef) -> np.ndarray:
     输入:
       · plan: 已执行的计划。
       · entity: 目标实体。
-    输出:
-      · 返回 (4, 4) 目标位姿副本。
-    失败行为:
-      · 计划里没有该实体时抛 ``SceneBindingError``。
+    输出: 返回 (4, 4) 目标位姿副本。
+    失败行为: 计划里没有该实体时抛 ``SceneBindingError``。
     """
     for update in plan.entity_pose_updates:
         if update.entity == entity:
@@ -1019,12 +974,9 @@ def _target_for(plan: InitializationPlan, entity: EntityRef) -> np.ndarray:
 def _require_role_from_baseline(baseline: InitializationBaseline) -> EntityRef:
     """从基线反推出被操作实体引用。
 
-    输入:
-      · baseline: 改动前实测基线。
-    输出:
-      · 返回被操作角色的 ``EntityRef``。
-    失败行为:
-      · 基线没有该角色位姿时抛 ``SceneBindingError``。
+    输入: baseline: 改动前实测基线。
+    输出: 返回被操作角色的 ``EntityRef``。
+    失败行为: 基线没有该角色位姿时抛 ``SceneBindingError``。
     """
     entity = baseline.entities.get(OPERATED_ROLE)
     if entity is None:
@@ -1036,12 +988,9 @@ def _require_role_from_baseline(baseline: InitializationBaseline) -> EntityRef:
 def _pose_yaw(pose_world) -> float:
     """取世界位姿的偏航角。
 
-    输入:
-      · pose_world: (4, 4) 位姿。
-    输出:
-      · 返回 ``atan2(R[1,0], R[0,0])``，单位 rad。
-    失败行为:
-      · 形状不符时由 NumPy 抛 ``ValueError``。
+    输入: pose_world: (4, 4) 位姿。
+    输出: 返回 ``atan2(R[1,0], R[0,0])``，单位 rad。
+    失败行为: 形状不符时由 NumPy 抛 ``ValueError``。
     """
     matrix = np.asarray(pose_world, dtype=np.float64)
     return float(np.arctan2(matrix[1, 0], matrix[0, 0]))
@@ -1050,12 +999,9 @@ def _pose_yaw(pose_world) -> float:
 def _wrap_pi(angle_rad: float) -> float:
     """把角度折到 [-π, π)。
 
-    输入:
-      · angle_rad: 任意角度，单位 rad。
-    输出:
-      · 返回同余角。
-    失败行为:
-      · 非有限值时由 NumPy 返回 nan，调用方按非法偏移处理。
+    输入: angle_rad: 任意角度，单位 rad。
+    输出: 返回同余角。
+    失败行为: 非有限值时由 NumPy 返回 nan，调用方按非法偏移处理。
     """
     wrapped = (float(angle_rad) + np.pi) % (2.0 * np.pi) - np.pi
     return float(wrapped)

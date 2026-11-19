@@ -40,12 +40,9 @@ PROGRESS_INTERVAL = 150
 def _read_initial_snapshot(generation_directory: str) -> np.ndarray:
     """读取生成运行的第一个场景快照。
 
-    输入:
-      · generation_directory: 生成运行目录。
-    输出:
-      · 返回一维序列化初始状态数组。
-    失败行为:
-      · 快照文件缺失或第 0 帧不可读时抛 ``ValueError`` 或 ``IndexError``。
+    输入: generation_directory: 生成运行目录。
+    输出: 返回一维序列化初始状态数组。
+    失败行为: 快照文件缺失或第 0 帧不可读时抛 ``ValueError`` 或 ``IndexError``。
     """
     with np.load(f"{generation_directory}/sim_states.npz", allow_pickle=False) as archive:
         count = count_scene_snapshots(archive)
@@ -62,8 +59,7 @@ def oblique_review_camera(trajectory_path: str, width: int, height: int) -> dict
     输入:
       · trajectory_path: 生成运行的 ``trajectory.npz`` 路径。
       · width / height: 图像尺寸，单位像素。
-    输出:
-      · 返回可直接追加到 ``env.external_sensors`` 的相机配置字典。
+    输出: 返回可直接追加到 ``env.external_sensors`` 的相机配置字典。
     失败行为:
       · 轨迹缺 ``base`` 或 ``cabinet_pose`` 时抛 ``KeyError``；两物体重合时抛 ``ValueError``。
     """
@@ -106,10 +102,8 @@ def _build_context(request: ActionReplayRequest, generation_context: Mapping[str
     输入:
       · request: 动作回放请求。
       · generation_context: 生成目录的 ``run_context.json`` 内容。
-    输出:
-      · 返回 ``RunContext``，run_kind 记为 replay。
-    失败行为:
-      · 必需字段缺失时抛 ``KeyError``。
+    输出: 返回 ``RunContext``，run_kind 记为 replay。
+    失败行为: 必需字段缺失时抛 ``KeyError``。
     """
     return RunContext(
         run_kind="replay",
@@ -135,10 +129,7 @@ def _validate_identity(request: ActionReplayRequest, generation_context: Mapping
     输入:
       · request: 含已解析任务的回放请求。
       · generation_context: 生成目录的 ``run_context.json`` 内容。
-    输出:
-      · 无返回值；身份一致时静默返回。
-    失败行为:
-      · ``task_id`` 或 ``artifact_layout_id`` 不一致时抛 ``TrajectoryFormatError``。
+    失败行为: ``task_id`` 或 ``artifact_layout_id`` 不一致时抛 ``TrajectoryFormatError``。
     """
     if generation_context.get("task_id") != request.task.task_id:
         raise TrajectoryFormatError(
@@ -156,12 +147,8 @@ def _validate_identity(request: ActionReplayRequest, generation_context: Mapping
 def _close_runtime(runtime) -> None:
     """关闭一次运行持有的会话，兼容测试假会话的 ``close`` 方法。
 
-    输入:
-      · runtime: 带 ``session`` 属性的运行对象。
-    输出:
-      · 无返回值；创建运行时后必须在 finally 中调用。
-    失败行为:
-      · 会话关闭失败时异常原样抛出。
+    输入: runtime: 带 ``session`` 属性的运行对象。
+    失败行为: 会话关闭失败时异常原样抛出。
     """
     session = getattr(runtime, "session", runtime)
     close = getattr(session, "close", None)
@@ -177,10 +164,8 @@ def validate_replay_input(original, saved_states) -> np.ndarray:
     输入:
       · original: 生成运行的 ``trajectory.npz`` 归档。
       · saved_states: 生成运行的 ``sim_states.npz`` 归档。
-    输出:
-      · 返回动作数组。
-    失败行为:
-      · 计数不匹配时抛 ``ValueError``。
+    输出: 返回动作数组。
+    失败行为: 计数不匹配时抛 ``ValueError``。
     """
     actions = np.asarray(original["actions"])
     if count_scene_snapshots(saved_states) != len(actions) + 1 or len(original["q"]) != len(actions) + 1:
@@ -194,10 +179,8 @@ def replay_saved_environment_actions(request, runtime_factory):
     输入:
       · request: ``ActionReplayRequest``，含种子、任务、生成目录、任务组件与环境配置。
       · runtime_factory: 关键字接收 ``environment_config`` 与 ``asset_descriptions`` 的工厂。
-    输出:
-      · 返回 ``RunResult``；失败时保存已完成部分并标 ``PARTIAL``。
-    失败行为:
-      · 读取产物、身份不符、恢复初态或动作执行失败时不再继续，已完成记录在 finally 落盘。
+    输出: 返回 ``RunResult``；失败时保存已完成部分并标 ``PARTIAL``。
+    失败行为: 读取产物、身份不符、恢复初态或动作执行失败时不再继续，已完成记录在 finally 落盘。
     """
     out_dir = request.output_directory
     if request.frame_stride < 1 or min(request.video_width, request.video_height) < 16:
@@ -277,12 +260,8 @@ def replay_saved_environment_actions(request, runtime_factory):
         def image(step: int) -> None:
             """写一张回放相机画面。
 
-            输入:
-              · step: 已执行动作数，用作文件名。
-            输出:
-              · 无返回值；没有相机时跳过。
-            失败行为:
-              · 相机取值或写文件失败时异常向上抛出。
+            输入: step: 已执行动作数，用作文件名。
+            失败行为: 相机取值或写文件失败时异常向上抛出。
             """
             if review is None:
                 return

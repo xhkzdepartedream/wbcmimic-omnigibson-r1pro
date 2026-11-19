@@ -27,22 +27,15 @@ class RoomCandidateSamplingTest(unittest.TestCase):
         输入:
           · xs: x 坐标序列。
           · ys: y 坐标序列。
-        输出:
-          · 返回 (N, 2) 点阵。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回 (N, 2) 点阵。
+        失败行为: 无显式失败行为。
         """
         return np.array([[x, y] for x in xs for y in ys], dtype=float)
 
     def test_same_seed_reproduces_sample(self):
         """同候选域同种子得到同一组地点与偏航。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言两次采样完全一致。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.geometry.floor_candidate_sampling import sample_room_task_poses
 
@@ -59,12 +52,7 @@ class RoomCandidateSamplingTest(unittest.TestCase):
     def test_distances_and_yaw_range(self):
         """选中点满足源距离与间距，偏航落在整圈。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言距离门槛与偏航范围。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.geometry.floor_candidate_sampling import sample_room_task_poses
 
@@ -85,12 +73,7 @@ class RoomCandidateSamplingTest(unittest.TestCase):
     def test_large_translation_and_wide_yaw_allowed(self):
         """米级平移与大于 90° 的偏航都是合法结果，不被写死的厘米范围拦下。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言采样出的位移与偏航可超过 1 m／90°。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.geometry.floor_candidate_sampling import sample_room_task_poses
 
@@ -104,12 +87,7 @@ class RoomCandidateSamplingTest(unittest.TestCase):
     def test_empty_object_domain_fails(self):
         """柜体候选为空时明确失败，不回退到原位。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言抛错且消息说明柜体候选为空。
-        失败行为:
-          · 未抛错时断言失败。
+        失败行为: 未抛错时断言失败。
         """
         from wbog.geometry.floor_candidate_sampling import FloorSamplingError, sample_room_task_poses
 
@@ -121,12 +99,7 @@ class RoomCandidateSamplingTest(unittest.TestCase):
     def test_pair_distance_filters_robot(self):
         """机器人点离柜体过近时被排除，可能导致机器人候选为空。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言抛错。
-        失败行为:
-          · 未抛错时断言失败。
+        失败行为: 未抛错时断言失败。
         """
         from wbog.geometry.floor_candidate_sampling import FloorSamplingError, sample_room_task_poses
 
@@ -143,48 +116,33 @@ class FakeTorchTensor:
     def __init__(self, array):
         """保存数组。
 
-        输入:
-          · array: NumPy 数组。
-        输出:
-          · 返回替身。
-        失败行为:
-          · 无显式失败行为。
+        输入: array: NumPy 数组。
+        输出: 返回替身。
+        失败行为: 无显式失败行为。
         """
         self.array = np.asarray(array, dtype=float)
 
     def detach(self):
         """返回自身。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 自身。
-        失败行为:
-          · 无显式失败行为。
+        输出: 自身。
+        失败行为: 无显式失败行为。
         """
         return self
 
     def cpu(self):
         """返回自身。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 自身。
-        失败行为:
-          · 无显式失败行为。
+        输出: 自身。
+        失败行为: 无显式失败行为。
         """
         return self
 
     def numpy(self):
         """返回底层数组。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · NumPy 数组。
-        失败行为:
-          · 无显式失败行为。
+        输出: NumPy 数组。
+        失败行为: 无显式失败行为。
         """
         return self.array
 
@@ -200,10 +158,8 @@ class FakeTorch:
         输入:
           · values: 数值序列。
           · dtype: 忽略。
-        输出:
-          · 返回 ``FakeTorchTensor``。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回 ``FakeTorchTensor``。
+        失败行为: 无显式失败行为。
         """
         return FakeTorchTensor(values)
 
@@ -217,10 +173,8 @@ class FakeTravMap:
         输入:
           · grid: 方形栅格。
           · resolution: 分辨率，单位 m。
-        输出:
-          · 返回替身。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回替身。
+        失败行为: 无显式失败行为。
         """
         self.floor_map = [np.asarray(grid)]
         self.map_resolution = resolution
@@ -229,12 +183,9 @@ class FakeTravMap:
     def map_to_world(self, pixels):
         """按 OG 公式把像素转成世界 xy。
 
-        输入:
-          · pixels: ``(N, 2)`` 像素坐标（行, 列）。
-        输出:
-          · 返回 ``FakeTorchTensor``，形状 ``(N, 2)``。
-        失败行为:
-          · 无显式失败行为。
+        输入: pixels: ``(N, 2)`` 像素坐标（行, 列）。
+        输出: 返回 ``FakeTorchTensor``，形状 ``(N, 2)``。
+        失败行为: 无显式失败行为。
         """
         array = pixels.array if isinstance(pixels, FakeTorchTensor) else np.asarray(pixels)
         return FakeTorchTensor(np.flip((array - self.map_size / 2.0) * self.map_resolution, axis=1))
@@ -249,10 +200,8 @@ class FakeSegMap:
         输入:
           · room_map: 房间掩码栅格。
           · room_id: 房间实例 id。
-        输出:
-          · 返回替身。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回替身。
+        失败行为: 无显式失败行为。
         """
         self.room_ins_map = np.asarray(room_map)
         self.room_ins_name_to_ins_id = {"living_room_0": room_id}
@@ -267,10 +216,8 @@ class RoomMapAdapterTest(unittest.TestCase):
         输入:
           · grid: 通行图栅格。
           · room: 房间掩码栅格。
-        输出:
-          · 返回 ``OmniGibsonSceneAccess``。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回 ``OmniGibsonSceneAccess``。
+        失败行为: 无显式失败行为。
         """
         from wbog.sim.omnigibson_scene_access import OmniGibsonSceneAccess
 
@@ -281,12 +228,7 @@ class RoomMapAdapterTest(unittest.TestCase):
     def test_axis_order_and_half_cell_offset(self):
         """像素 (行, 列) 经 flip 与 map_size/2 偏移后得到正确世界 xy。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言两个非对称像素的世界坐标。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         grid = np.zeros((7, 7))
         grid[1:6, 1:6] = 255
@@ -330,12 +272,8 @@ class RoomInitializerTest(unittest.TestCase):
     def _scene(self):
         """构造带地面候选域的场景。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回假场景。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回假场景。
+        失败行为: 无显式失败行为。
         """
         scene = scene_with_members()
         scene.object_domain = np.array([[4.0, 6.0], [2.0, 4.0], [3.0, 3.0], [5.5, 7.0]])
@@ -346,12 +284,7 @@ class RoomInitializerTest(unittest.TestCase):
     def test_room_plan_moves_group_from_sampled_points(self):
         """房间采样点驱动整组搬移：平移大于 1 m，成员相对位姿不变。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言平移来源、成员相对位姿与偏航记录。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = self._scene()
         manifest = make_manifest("random_room_task_poses", {
@@ -387,12 +320,7 @@ class RoomInitializerTest(unittest.TestCase):
     def test_room_request_cannot_override_room_name(self):
         """请求不能覆盖房间名或 clearance。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言抛错。
-        失败行为:
-          · 未抛错时断言失败。
+        失败行为: 未抛错时断言失败。
         """
         with self.assertRaises(UnsupportedInitializationStrategy):
             build_initialization_request({
@@ -403,12 +331,7 @@ class RoomInitializerTest(unittest.TestCase):
     def test_room_request_requires_seed(self):
         """房间策略缺种子在加载阶段失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言抛错。
-        失败行为:
-          · 未抛错时断言失败。
+        失败行为: 未抛错时断言失败。
         """
         with self.assertRaises(UnsupportedInitializationStrategy):
             build_initialization_request({"strategy_id": "random_room_task_poses"})
@@ -416,12 +339,7 @@ class RoomInitializerTest(unittest.TestCase):
     def test_room_samples_reach_reproducible_plan(self):
         """同种子产生相同计划，写场景前不消耗其它随机源。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言两次计划一致。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = self._scene()
         manifest = make_manifest("random_room_task_poses", {
@@ -442,12 +360,7 @@ class RoomInitializerTest(unittest.TestCase):
     def test_old_strategy_does_not_read_floor_map(self):
         """旧策略不调用房间候选接口。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言候选域为空且计数为零。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = self._scene()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -458,24 +371,16 @@ class RoomInitializerTest(unittest.TestCase):
     def test_old_strategy_runs_without_map_capability(self):
         """旧假运行时没有地图能力时旧策略照常运行。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言基线采集与计划都不碰地图接口。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
 
         def unavailable(*args, **kwargs):
             """模拟后端没有地图能力。
 
-            输入:
-              · 任意参数。
-            输出:
-              · 不返回。
-            失败行为:
-              · 总是抛 ``AssertionError``。
+            输入: 任意参数。
+            输出: 不返回。
+            失败行为: 总是抛 ``AssertionError``。
             """
             raise AssertionError("floor map must not be queried by legacy strategies")
 
@@ -489,12 +394,7 @@ class RoomInitializerTest(unittest.TestCase):
     def test_room_archive_carries_sampling_source(self):
         """归档记录房间、分辨率、候选数与选中点。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言关键字段齐全且可序列化。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = self._scene()
         manifest = make_manifest("random_room_task_poses", {

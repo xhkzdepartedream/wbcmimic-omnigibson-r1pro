@@ -251,10 +251,8 @@ class TaskRuntime(Protocol):
         输入:
           · scene: 场景访问实现。
           · task_manifest: 已校验的任务配置。
-        输出:
-          · 返回本次运行的绑定结果。
-        失败行为:
-          · 角色缺失、对象不存在、link 缺失、谓词不支持时抛 ``SceneBindingError``。
+        输出: 返回本次运行的绑定结果。
+        失败行为: 角色缺失、对象不存在、link 缺失、谓词不支持时抛 ``SceneBindingError``。
         """
         ...
 
@@ -265,10 +263,8 @@ class TaskRuntime(Protocol):
           · scene: 场景访问实现。
           · robot_state: 机器人实测状态。
           · bindings: 本次运行的绑定结果。
-        输出:
-          · 返回任务数组、谓词与接触事件；不求控制动作。
-        失败行为:
-          · 必需数组或谓词读不到时抛 ``SceneBindingError``。
+        输出: 返回任务数组、谓词与接触事件；不求控制动作。
+        失败行为: 必需数组或谓词读不到时抛 ``SceneBindingError``。
         """
         ...
 
@@ -278,10 +274,8 @@ class TaskRuntime(Protocol):
         输入:
           · scene: 场景访问实现。
           · bindings: 本次运行的绑定结果。
-        输出:
-          · 返回 (4, 4) 世界位姿，必须在初态改动之后重新读取。
-        失败行为:
-          · 锚点帧不可读时抛 ``SceneBindingError``。
+        输出: 返回 (4, 4) 世界位姿，必须在初态改动之后重新读取。
+        失败行为: 锚点帧不可读时抛 ``SceneBindingError``。
         """
         ...
 
@@ -294,10 +288,8 @@ class TaskRuntime(Protocol):
           · scene: 场景访问实现。
           · robot_state: 机器人实测状态。
           · bindings: 本次运行的绑定结果。
-        输出:
-          · 返回世界系观察点元组，顺序由任务决定。
-        失败行为:
-          · 目标实体不可读时抛 ``SceneBindingError``。
+        输出: 返回世界系观察点元组，顺序由任务决定。
+        失败行为: 目标实体不可读时抛 ``SceneBindingError``。
         """
         ...
 
@@ -317,10 +309,8 @@ class TaskInitializer(Protocol):
         输入:
           · scene: 场景访问实现。
           · bindings: 本次运行的绑定结果。
-        输出:
-          · 返回根位姿、关节位置、内部成员与外部重叠。
-        失败行为:
-          · 任一必需读数缺失时抛 ``SceneBindingError``。
+        输出: 返回根位姿、关节位置、内部成员与外部重叠。
+        失败行为: 任一必需读数缺失时抛 ``SceneBindingError``。
         """
         ...
 
@@ -333,8 +323,7 @@ class TaskInitializer(Protocol):
           · baseline: 改动前实测基线。
           · request: 初始化请求。
           · rng: 显式传入的随机数生成器；非随机策略不得使用它。
-        输出:
-          · 返回有序的位姿更新计划。
+        输出: 返回有序的位姿更新计划。
         失败行为:
           · 策略未实现或参数不受支持时抛 ``UnsupportedInitializationStrategy``；不得静默忽略参数或返回空计划冒充成功。
         """
@@ -354,8 +343,7 @@ class TaskInitializer(Protocol):
           · bindings: 本次运行的绑定结果。
           · baseline: 改动前基线。
           · plan: 已执行的改动计划。
-        输出:
-          · 返回检查结果；新增外部重叠必须在这一阶段被拒绝。
+        输出: 返回检查结果；新增外部重叠必须在这一阶段被拒绝。
         失败行为:
           · 场景查询失败时抛 ``SceneBindingError``；本方法不推进仿真。
         """
@@ -375,10 +363,8 @@ class TaskInitializer(Protocol):
           · bindings: 本次运行的绑定结果。
           · baseline: 改动前基线。
           · plan: 已执行的改动计划。
-        输出:
-          · 返回检查结果；内部物体关系丢失、根漂移或机构关节变化超限必须判为不合法。
-        失败行为:
-          · 场景查询失败时抛 ``SceneBindingError``。
+        输出: 返回检查结果；内部物体关系丢失、根漂移或机构关节变化超限必须判为不合法。
+        失败行为: 场景查询失败时抛 ``SceneBindingError``。
         """
         ...
 
@@ -395,8 +381,7 @@ class TaskEvaluator(Protocol):
         输入:
           · trace: 由任务布局解码出的只读任务视图。
           · acceptance_config: 判据参数。
-        输出:
-          · 返回任务级判定结果，不写文件。
+        输出: 返回任务级判定结果，不写文件。
         失败行为:
           · 轨迹缺少必需字段时抛格式错误；不得用默认零数组填补。
         """
@@ -411,22 +396,16 @@ class TaskEvaluator(Protocol):
           · reference: 生成侧任务视图。
           · replay: 回放侧任务视图。
           · replay_config: 容差等参数。
-        输出:
-          · 返回可 JSON 序列化的一致性指标与检查结果。
-        失败行为:
-          · 任一侧缺字段时抛格式错误。
+        输出: 返回可 JSON 序列化的一致性指标与检查结果。
+        失败行为: 任一侧缺字段时抛格式错误。
         """
         ...
 
     def describe_report_metrics(self) -> tuple[MetricColumn, ...]:
         """声明扫描汇总需要的指标列。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回指标列元组，顺序即汇总表列顺序与报告说明顺序。
-        失败行为:
-          · 本方法不做 I/O，正常路径不抛异常。
+        输出: 返回指标列元组，顺序即汇总表列顺序与报告说明顺序。
+        失败行为: 本方法不做 I/O，正常路径不抛异常。
         """
         ...
 

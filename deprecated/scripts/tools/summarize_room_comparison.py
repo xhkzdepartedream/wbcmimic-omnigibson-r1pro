@@ -30,12 +30,9 @@ STAGE_REPLAY = "replay"
 def load_json(path: Path) -> Any:
     """读取 JSON 文件；不存在时返回 None。
 
-    输入:
-      · path: JSON 文件路径。
-    输出:
-      · 解析对象，文件不存在时返回 None。
-    失败行为:
-      · 文件存在但内容非法时由 json.load 抛出 JSONDecodeError。
+    输入: path: JSON 文件路径。
+    输出: 解析对象，文件不存在时返回 None。
+    失败行为: 文件存在但内容非法时由 json.load 抛出 JSONDecodeError。
     """
     if not path.is_file():
         return None
@@ -46,10 +43,8 @@ def load_json(path: Path) -> Any:
 def collect_overlap_pairs(initialization: dict[str, Any] | None) -> list[list[str]]:
     """从初始化报告里提取新增外部重叠的刚体路径对。
 
-    输入:
-      · initialization: initialization.json 内容或 None。
-    输出:
-      · 路径对列表；无记录时返回空列表。
+    输入: initialization: initialization.json 内容或 None。
+    输出: 路径对列表；无记录时返回空列表。
     失败行为:
       · 无；逐项安全读取。
     """
@@ -69,12 +64,9 @@ def collect_overlap_pairs(initialization: dict[str, Any] | None) -> list[list[st
 def examine_run(run_dir: Path) -> dict[str, Any]:
     """检查单个候选的一次运行，返回各阶段事实与时间。
 
-    输入:
-      · run_dir: 含 generation/ 与 replay/ 子目录的候选运行目录。
-    输出:
-      · 字典含初始化裁决、生成/回放状态、两份 R05、综合 PASS、阶段耗时与拒绝信息。
-    失败行为:
-      · JSON 内容非法时抛 JSONDecodeError。
+    输入: run_dir: 含 generation/ 与 replay/ 子目录的候选运行目录。
+    输出: 字典含初始化裁决、生成/回放状态、两份 R05、综合 PASS、阶段耗时与拒绝信息。
+    失败行为: JSON 内容非法时抛 JSONDecodeError。
     """
     init = load_json(run_dir / STAGE_GENERATION / "initialization.json")
     gen = load_json(run_dir / STAGE_GENERATION / "summary.json")
@@ -119,10 +111,8 @@ def summarize_arm(label: str, arm: dict[str, Any], run_root: Path) -> dict[str, 
       · label: 顺序标签。
       · arm: runner 清单里的该臂定义。
       · run_root: 运行根目录。
-    输出:
-      · 含分层计数、阶段耗时均值与逐样本明细的字典。
-    失败行为:
-      · 单样本 JSON 非法时抛 JSONDecodeError，不静默跳过。
+    输出: 含分层计数、阶段耗时均值与逐样本明细的字典。
+    失败行为: 单样本 JSON 非法时抛 JSONDecodeError，不静默跳过。
     """
     full_order = list(arm.get("full_order", []))
     selected = list(arm.get("selected_order", []))
@@ -136,24 +126,18 @@ def summarize_arm(label: str, arm: dict[str, Any], run_root: Path) -> dict[str, 
     def count(key: str) -> int:
         """统计布尔字段为真的样本数。
 
-        输入:
-          · key: 明细字段名。
-        输出:
-          · 计数。
-        失败行为:
-          · 无。
+        输入: key: 明细字段名。
+        输出: 计数。
+        失败行为: 无。
         """
         return sum(1 for item in details if item.get(key))
 
     def mean(key: str) -> float | None:
         """计算阶段耗时的均值。
 
-        输入:
-          · key: phase_wall_seconds 下的字段名。
-        输出:
-          · 均值；无有效样本时返回 None。
-        失败行为:
-          · 无。
+        输入: key: phase_wall_seconds 下的字段名。
+        输出: 均值；无有效样本时返回 None。
+        失败行为: 无。
         """
         values = [item["phase_wall_seconds"][key] for item in details
                   if item["phase_wall_seconds"].get(key) is not None]
@@ -209,12 +193,9 @@ def summarize_arm(label: str, arm: dict[str, Any], run_root: Path) -> dict[str, 
 def _count(values) -> dict[str, int]:
     """统计可哈希值的出现次数。
 
-    输入:
-      · values: 可迭代的值。
-    输出:
-      · 值转字符串后的计数字典。
-    失败行为:
-      · 无。
+    输入: values: 可迭代的值。
+    输出: 值转字符串后的计数字典。
+    失败行为: 无。
     """
     result: dict[str, int] = {}
     for value in values:
@@ -226,10 +207,8 @@ def _count(values) -> dict[str, int]:
 def check_alignment(manifest: dict[str, Any]) -> dict[str, Any]:
     """核对两臂是否使用同一候选池、种子、位姿与运行配置。
 
-    输入:
-      · manifest: runner 的 run_manifest.json。
-    输出:
-      · 含 arms_aligned 与差异字段的字典。
+    输入: manifest: runner 的 run_manifest.json。
+    输出: 含 arms_aligned 与差异字段的字典。
     失败行为:
       · 无；缺字段时按不一致处理。
     """
@@ -261,12 +240,9 @@ def check_alignment(manifest: dict[str, Any]) -> dict[str, Any]:
 def main() -> None:
     """命令行入口：读 runner 清单，写对照汇总 JSON。
 
-    输入:
-      · --run-manifest 指向 runner 的 run_manifest.json。
-    输出:
-      · 写 --out 指定的 JSON，并打印两臂关键计数。
-    失败行为:
-      · 清单缺失或结构非法时抛异常并以非零码退出。
+    输入: --run-manifest 指向 runner 的 run_manifest.json。
+    输出: 写 --out 指定的 JSON，并打印两臂关键计数。
+    失败行为: 清单缺失或结构非法时抛异常并以非零码退出。
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-manifest", type=Path, required=True)

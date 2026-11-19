@@ -30,12 +30,9 @@ class SimulationSession:
 def create_omnigibson_session(config: dict) -> SimulationSession:
     """按给定配置创建一个只含已声明机器人与环境的 OmniGibson 会话。
 
-    输入:
-      · config: 直接传给 ``og.Environment`` 的完整环境配置字典。
-    输出:
-      · 返回持有 og/env/robot/torch 的 ``SimulationSession``。
-    失败行为:
-      · OmniGibson 导入失败或 ``Environment`` 构造失败时异常原样抛出，不吞掉错误。
+    输入: config: 直接传给 ``og.Environment`` 的完整环境配置字典。
+    输出: 返回持有 og/env/robot/torch 的 ``SimulationSession``。
+    失败行为: OmniGibson 导入失败或 ``Environment`` 构造失败时异常原样抛出，不吞掉错误。
     """
     import omnigibson as og
     from omnigibson.macros import gm
@@ -54,10 +51,8 @@ def step_environment_action(session: SimulationSession, action: Any, n_steps: in
       · session: 已创建的会话。
       · action: 形如机器人 action_dim 的一维数组或张量，按 float32 送入环境。
       · n_steps: 重复步数，必须为正整数。
-    输出:
-      · 返回 ``(terminated, truncated)`` 两个布尔值；任一步为真即提前结束。
-    失败行为:
-      · n_steps 小于 1、动作维度不符或环境.step 抛错时异常原样抛出。
+    输出: 返回 ``(terminated, truncated)`` 两个布尔值；任一步为真即提前结束。
+    失败行为: n_steps 小于 1、动作维度不符或环境.step 抛错时异常原样抛出。
     """
     if n_steps < 1:
         raise ValueError("n_steps must be positive")
@@ -82,10 +77,8 @@ def capture_simulation_snapshot(session: SimulationSession, serialized: bool = T
     输入:
       · session: 已创建的会话。
       · serialized: 是否导出为可存档的一维序列化数组，与旧 ``dump_state(serialized=True)`` 一致。
-    输出:
-      · 返回 OG 后端的状态对象（serialized 时为一维张量）。
-    失败行为:
-      · 后端不支持快照导出时异常原样抛出，不返回空状态冒充成功。
+    输出: 返回 OG 后端的状态对象（serialized 时为一维张量）。
+    失败行为: 后端不支持快照导出时异常原样抛出，不返回空状态冒充成功。
     """
     return session.og.sim.dump_state(serialized=serialized)
 
@@ -97,10 +90,7 @@ def restore_simulation_snapshot(session: SimulationSession, state: Any, serializ
       · session: 已创建的会话。
       · state: ``capture_simulation_snapshot`` 得到的状态或等价的一维数组。
       · serialized: 与导出时一致，必须为 True 才按序列化数组加载。
-    输出:
-      · 无返回值，直接恢复会话所属仿真的状态。
-    失败行为:
-      · state 维度与后端不匹配或加载失败时异常原样抛出。
+    失败行为: state 维度与后端不匹配或加载失败时异常原样抛出。
     """
     tensor = state
     if not hasattr(state, "dtype") or not hasattr(state, "to"):
@@ -113,11 +103,7 @@ def restore_simulation_snapshot(session: SimulationSession, state: Any, serializ
 def close_simulation_session(session: SimulationSession) -> None:
     """关闭会话持有的 OmniGibson 仿真并释放后端资源。
 
-    输入:
-      · session: 已创建的会话。
-    输出:
-      · 无返回值；关闭后不应再使用该会话的句柄。
-    失败行为:
-      · ``og.shutdown`` 抛错时异常原样抛出，不吞掉错误。
+    输入: session: 已创建的会话。
+    失败行为: ``og.shutdown`` 抛错时异常原样抛出，不吞掉错误。
     """
     session.og.shutdown()

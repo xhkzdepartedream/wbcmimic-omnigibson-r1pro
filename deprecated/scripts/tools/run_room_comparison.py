@@ -31,12 +31,9 @@ EVAL_FINALIZE = "scripts.eval.finalize_acceptance"
 def load_json(path: Path) -> Any:
     """读取 JSON 文件。
 
-    输入:
-      · path: 文件路径。
-    输出:
-      · 解析后的对象。
-    失败行为:
-      · 文件缺失或非法时由 json.load 抛出 OSError／JSONDecodeError。
+    输入: path: 文件路径。
+    输出: 解析后的对象。
+    失败行为: 文件缺失或非法时由 json.load 抛出 OSError／JSONDecodeError。
     """
     with path.open(encoding="utf-8") as handle:
         return json.load(handle)
@@ -45,12 +42,9 @@ def load_json(path: Path) -> Any:
 def candidate_summary(path: Path) -> dict[str, Any]:
     """读取排序摘要，容忍旧版只含 ranked_report 的布局。
 
-    输入:
-      · path: summary.json 或等价摘要路径。
-    输出:
-      · 含 sampled_order 与 ranked_order 的字典。
-    失败行为:
-      · 缺键时抛 KeyError。
+    输入: path: summary.json 或等价摘要路径。
+    输出: 含 sampled_order 与 ranked_order 的字典。
+    失败行为: 缺键时抛 KeyError。
     """
     data = load_json(path)
     if "sampled_order" not in data or "ranked_order" not in data:
@@ -64,10 +58,8 @@ def ordered_requests(request_dir: Path, order: list[str]) -> list[Path]:
     输入:
       · request_dir: 请求文件所在目录。
       · order: 候选 ID 顺序。
-    输出:
-      · 请求文件路径列表；缺文件时抛 FileNotFoundError。
-    失败行为:
-      · 任一候选请求文件缺失时抛 FileNotFoundError，列出全部缺失项。
+    输出: 请求文件路径列表；缺文件时抛 FileNotFoundError。
+    失败行为: 任一候选请求文件缺失时抛 FileNotFoundError，列出全部缺失项。
     """
     paths = [request_dir / f"{candidate_id}.json" for candidate_id in order]
     missing = [str(path) for path in paths if not path.is_file()]
@@ -95,10 +87,8 @@ def build_stage_commands(
       · gen_dir: 生成产物目录。
       · replay_dir: 独立回放产物目录。
       · timeout_s: 生成与回放的子进程超时上限，单位秒。
-    输出:
-      · 阶段名到命令参数列表的映射。
-    失败行为:
-      · 无。
+    输出: 阶段名到命令参数列表的映射。
+    失败行为: 无。
     """
     prefixed = lambda module, tail: [
         "timeout", str(timeout_s), python, "-u", "-m", module, *tail,
@@ -124,12 +114,9 @@ def build_stage_commands(
 def default_stage_runner(command: list[str]) -> tuple[int, float]:
     """前台执行一个阶段命令并返回退出码与耗时。
 
-    输入:
-      · command: 命令参数列表。
-    输出:
-      · 返回 (退出码, 墙钟秒数)。
-    失败行为:
-      · 命令不存在时返回 (127, 0)，不向上抛出，便于汇总其他样本。
+    输入: command: 命令参数列表。
+    输出: 返回 (退出码, 墙钟秒数)。
+    失败行为: 命令不存在时返回 (127, 0)，不向上抛出，便于汇总其他样本。
     """
     started = time.monotonic()
     try:
@@ -142,10 +129,8 @@ def default_stage_runner(command: list[str]) -> tuple[int, float]:
 def _initialization_outcome(gen_dir: Path) -> tuple[bool, bool]:
     """检查生成目录的初始化结果。
 
-    输入:
-      · gen_dir: 生成产物目录。
-    输出:
-      · 返回 (是否有初始化裁决, 裁决是否有效)。
+    输入: gen_dir: 生成产物目录。
+    输出: 返回 (是否有初始化裁决, 裁决是否有效)。
     失败行为:
       · 无；缺文件按无裁决处理。
     """
@@ -159,10 +144,8 @@ def _initialization_outcome(gen_dir: Path) -> tuple[bool, bool]:
 def _generation_completed(gen_dir: Path) -> bool:
     """检查生成摘要是否为 COMPLETED。
 
-    输入:
-      · gen_dir: 生成产物目录。
-    输出:
-      · 是否完成。
+    输入: gen_dir: 生成产物目录。
+    输出: 是否完成。
     失败行为:
       · 无；缺文件按未完成处理。
     """
@@ -175,10 +158,8 @@ def _generation_completed(gen_dir: Path) -> bool:
 def _replay_completed(replay_dir: Path) -> bool:
     """检查独立回放摘要是否为 COMPLETED。
 
-    输入:
-      · replay_dir: 回放产物目录。
-    输出:
-      · 是否完成。
+    输入: replay_dir: 回放产物目录。
+    输出: 是否完成。
     失败行为:
       · 无；缺文件按未完成处理。
     """
@@ -210,10 +191,8 @@ def run_candidate(
       · dry_run: 为真时只构造命令不执行。
       · stage_runner: ``(command) -> (exit_code, elapsed)`` 的可注入执行器。
       · progress: 进度记录回调。
-    输出:
-      · 候选记录，含每阶段退出码与耗时、初始化/生成/回放状态。
-    失败行为:
-      · 阶段执行异常被捕获计入 failed，不向上抛出。
+    输出: 候选记录，含每阶段退出码与耗时、初始化/生成/回放状态。
+    失败行为: 阶段执行异常被捕获计入 failed，不向上抛出。
     """
     record: dict[str, Any] = {
         "order": label,
@@ -228,12 +207,8 @@ def run_candidate(
     def emit(stage: str, status: str, exit_code: int | None, elapsed: float | None) -> None:
         """记录一条阶段进度。
 
-        输入:
-          · stage、status、exit_code、elapsed: 阶段状态字段。
-        输出:
-          · 无。
-        失败行为:
-          · 无。
+        输入: stage、status、exit_code、elapsed: 阶段状态字段。
+        失败行为: 无。
         """
         progress({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "order": label,
                   "candidate_id": request.stem, "stage": stage, "status": status,
@@ -290,12 +265,9 @@ def run_candidate(
 def main() -> None:
     """命令行入口：读排序摘要与两套请求目录，预览或执行等预算对照。
 
-    输入:
-      · 由 argparse 提供；--execute 才真正启动仿真，否则只预览。
-    输出:
-      · 写 run_manifest.json 与 run_status.jsonl；stdout 打印预算与进度摘要。
-    失败行为:
-      · 请求文件缺失、排序摘要缺字段或 run_root 非空时报错退出。
+    输入: 由 argparse 提供；--execute 才真正启动仿真，否则只预览。
+    输出: 写 run_manifest.json 与 run_status.jsonl；stdout 打印预算与进度摘要。
+    失败行为: 请求文件缺失、排序摘要缺字段或 run_root 非空时报错退出。
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rank-report", type=Path, required=True,
@@ -332,12 +304,8 @@ def main() -> None:
     def progress(entry: dict[str, Any]) -> None:
         """把一条阶段进度追加到状态文件。
 
-        输入:
-          · entry: 进度字典。
-        输出:
-          · 无。
-        失败行为:
-          · 无。
+        输入: entry: 进度字典。
+        失败行为: 无。
         """
         with status_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")

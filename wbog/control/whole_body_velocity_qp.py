@@ -50,10 +50,8 @@ class WholeBodyQpConfig:
 
 def end_effector_pose_error(T, target):
     """计算实际位姿到目标位姿的 6 维误差（位置 + xyz 欧拉角）。
-    输入:
-      · T: 4x4 实际末端位姿；target: 4x4 目标末端位姿。
-    输出:
-      · 返回 6 维数组，前 3 维为 rel[:3,3]，后 3 维为 rel 旋转的 xyz 欧拉角。
+    输入: T: 4x4 实际末端位姿；target: 4x4 目标末端位姿。
+    输出: 返回 6 维数组，前 3 维为 rel[:3,3]，后 3 维为 rel 旋转的 xyz 欧拉角。
     失败行为:
       · T 奇异时 np.linalg.solve 抛 LinAlgError；旋转非正交时 as_euler 可能抛 ValueError。
     """
@@ -63,12 +61,9 @@ def end_effector_pose_error(T, target):
 
 def measure_end_effector_pose_error(T, target):
     """测量实际与目标末端之间的位置误差（m）与旋转误差（rad）。
-    输入:
-      · T: 4x4 实际末端位姿；target: 4x4 目标末端位姿。
-    输出:
-      · 返回二元组 (位置欧氏距离 float, 旋转幅值 float)。
-    失败行为:
-      · 旋转非正交时 Rotation.from_matrix 可能抛 ValueError。
+    输入: T: 4x4 实际末端位姿；target: 4x4 目标末端位姿。
+    输出: 返回二元组 (位置欧氏距离 float, 旋转幅值 float)。
+    失败行为: 旋转非正交时 Rotation.from_matrix 可能抛 ValueError。
     """
     return float(np.linalg.norm(target[:3, 3] - T[:3, 3])), float(
         Rotation.from_matrix(T[:3, :3].T @ target[:3, :3]).magnitude())
@@ -79,8 +74,7 @@ def compute_manipulability_gradient(model, base, q, arm):
     输入:
       · model: 提供 trunk_cols/arm_cols 与 compute_end_effector_jacobians 的运动学模型。
       · base: 4x4 底盘世界变换；q: 形状 (21,) 状态；arm: 'left' 或 'right'。
-    输出:
-      · 返回 21 维梯度数组；每列用 ±1e-5 扰动的雅可比奇异值乘积之差除以 2e-5。
+    输出: 返回 21 维梯度数组；每列用 ±1e-5 扰动的雅可比奇异值乘积之差除以 2e-5。
     失败行为:
       · arm 不在 arm_cols 时抛 KeyError；雅可比计算失败时向上抛出。
     """
@@ -103,8 +97,7 @@ def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=()):
       · model: 提供 FK/雅可比/限位/列索引的运动学模型；cfg: WholeBodyQpConfig 配置。
       · base: 4x4 底盘世界变换；q: 形状 (21,) 实测状态；goals: {left|right: 4x4} 世界系目标字典。
       · frozen: 需要冻结为零速度的列索引序列。
-    输出:
-      · 返回字典，含 diag/c/A/lo/hi/E/desired（P=diag(diag)）、velocity_lo/velocity_hi/cap，以及 et/k/gain/frozen/nv/goals 等统计字段。
+    输出: 返回字典，含 diag/c/A/lo/hi/E/desired（P=diag(diag)）、velocity_lo/velocity_hi/cap，以及 et/k/gain/frozen/nv/goals 等统计字段。
     失败行为:
       · q 形状非 (21,)、goals 为空或含非 left/right 键时抛 ValueError('Expected 21 actual state variables and left/right goals')；URDF 速度限位非正或输入含非有限值时抛 ValueError。
     """
@@ -172,12 +165,9 @@ def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=()):
 
 def shared_osqp_backend(problem):
     """用 OSQP 求解一个已经组装好的速度 QP 问题。
-    输入:
-      · problem: build_whole_body_velocity_problem 返回的问题字典。
-    输出:
-      · 返回三元组 (status 字符串, x 解向量, iterations 迭代次数)。
-    失败行为:
-      · OSQP setup/solve 抛异常时向上抛出，由 solve_velocity_qp 转成 ERROR 状态。
+    输入: problem: build_whole_body_velocity_problem 返回的问题字典。
+    输出: 返回三元组 (status 字符串, x 解向量, iterations 迭代次数)。
+    失败行为: OSQP setup/solve 抛异常时向上抛出，由 solve_velocity_qp 转成 ERROR 状态。
     """
     solver = osqp.OSQP()
     solver.setup(P=sp.diags(problem['diag'], format='csc'), q=problem['c'],
@@ -190,10 +180,8 @@ def shared_osqp_backend(problem):
 
 def solve_velocity_qp(problem, cfg, backend=shared_osqp_backend):
     """求解速度 QP，带有限重试与等式/边界残差校验。
-    输入:
-      · problem: 已组装的问题字典；cfg: 含 max_solver_calls 的配置；backend: 求解后端，默认 shared_osqp_backend。
-    输出:
-      · 返回状态字典；成功时 status='SOLVED' 且 u 为前 21 维速度，失败时 status 取 ERROR/NUMERICAL_FAILURE/INFEASIBLE/NOT_SOLVED 且 u=None。
+    输入: problem: 已组装的问题字典；cfg: 含 max_solver_calls 的配置；backend: 求解后端，默认 shared_osqp_backend。
+    输出: 返回状态字典；成功时 status='SOLVED' 且 u 为前 21 维速度，失败时 status 取 ERROR/NUMERICAL_FAILURE/INFEASIBLE/NOT_SOLVED 且 u=None。
     失败行为:
       · 后端抛异常时第一次即返回 ERROR；重试耗尽后按末次状态给出 INFEASIBLE 或 NOT_SOLVED；返回结构与原实现逐字段一致。
     """
@@ -217,12 +205,9 @@ def solve_velocity_qp(problem, cfg, backend=shared_osqp_backend):
 
 def solve_whole_body_velocity(model, cfg, base, q, goals, frozen=(), backend=shared_osqp_backend):
     """组装并求解速度 QP 的顶层入口。
-    输入:
-      · model/cfg/base/q/goals/frozen/backend 含义同 build_whole_body_velocity_problem 与 solve_velocity_qp。
-    输出:
-      · 返回 solve_velocity_qp 的状态字典；组装阶段异常返回 status='INPUT_ERROR'、solver_calls=0。
-    失败行为:
-      · 组装抛异常时返回 dict(status='INPUT_ERROR', u=None, solver_calls=0, message=repr(exc))，不向上抛出。
+    输入: model/cfg/base/q/goals/frozen/backend 含义同 build_whole_body_velocity_problem 与 solve_velocity_qp。
+    输出: 返回 solve_velocity_qp 的状态字典；组装阶段异常返回 status='INPUT_ERROR'、solver_calls=0。
+    失败行为: 组装抛异常时返回 dict(status='INPUT_ERROR', u=None, solver_calls=0, message=repr(exc))，不向上抛出。
     """
     try:
         problem = build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen)

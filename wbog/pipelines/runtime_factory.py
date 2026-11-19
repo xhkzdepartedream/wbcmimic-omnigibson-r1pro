@@ -37,10 +37,8 @@ class ProductionRuntime:
       · scene: 已创建的场景接口。
       · robot: 已创建的机器人运行时。
       · session: 已创建的 OG 会话。
-    输出:
-      · 返回持有三个句柄的不可变容器。
-    失败行为:
-      · 本类型不做 I/O，正常构造不抛异常。
+    输出: 返回持有三个句柄的不可变容器。
+    失败行为: 本类型不做 I/O，正常构造不抛异常。
     """
 
     scene: Any
@@ -55,8 +53,7 @@ def merge_external_assets(environment_config: Mapping[str, Any],
     输入:
       · environment_config: 配置层给出的完整环境配置，不就地修改。
       · asset_descriptions: 任务角色声明的资产描述序列。
-    输出:
-      · 返回合并后的新配置；``external_asset`` 条目按原生对象配置追加到 ``objects``。
+    输出: 返回合并后的新配置；``external_asset`` 条目按原生对象配置追加到 ``objects``。
     失败行为:
       · 外部资产缺 ``native_object_config`` 时抛 ``ValueError``；原配置含同名对象时保留原条目。
     """
@@ -93,10 +90,8 @@ def create_production_runtime(*, environment_config: Mapping[str, Any],
     输入:
       · environment_config: 配置层给出的完整环境配置。
       · asset_descriptions: 任务角色声明的资产描述；外部资产在创建环境前并入配置。
-    输出:
-      · 返回 ``scene``／``robot``／``session`` 三者都有效的 ``ProductionRuntime``。
-    失败行为:
-      · 会话或接口构造失败时先关闭已创建的会话再抛出，不返回半成品。
+    输出: 返回 ``scene``／``robot``／``session`` 三者都有效的 ``ProductionRuntime``。
+    失败行为: 会话或接口构造失败时先关闭已创建的会话再抛出，不返回半成品。
     """
     from wbog.sim.omnigibson_scene_access import OmniGibsonSceneAccess
     from wbog.sim.omnigibson_session import close_simulation_session, create_omnigibson_session

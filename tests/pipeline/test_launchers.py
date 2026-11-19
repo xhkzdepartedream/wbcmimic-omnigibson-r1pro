@@ -108,12 +108,7 @@ class LauncherTests(unittest.TestCase):
     def test_initialization_request_and_task_config_reach_worker(self):
         """新初始化请求与任务清单必须原样出现在 worker 的 argv 里。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言两个参数与其取值都透传。
-        失败行为:
-          · 参数丢失时断言失败。
+        失败行为: 参数丢失时断言失败。
         """
         env = launcher_env(self.runs_root)
         request = self.runs_root / "request.json"
@@ -133,12 +128,7 @@ class LauncherTests(unittest.TestCase):
     def test_replay_forwards_task_config_to_replay_worker(self):
         """独立回放必须能带上新任务清单，否则 task_id 与新生成不符会被拒。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言回放 worker 的 argv 含该清单路径。
-        失败行为:
-          · 参数被丢弃或启动器报错时断言失败。
+        失败行为: 参数被丢弃或启动器报错时断言失败。
         """
         env = launcher_env(self.runs_root)
         replay_input = self.runs_root / "generation_run"
@@ -157,12 +147,7 @@ class LauncherTests(unittest.TestCase):
     def test_replay_rejects_initialization_request(self):
         """回放不得携带初始化请求（禁止重新采样初态）。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言退出码非零且未建运行目录。
-        失败行为:
-          · 启动器接受该组合时断言失败。
+        失败行为: 启动器接受该组合时断言失败。
         """
         env = launcher_env(self.runs_root)
         replay_input = self.runs_root / "generation_run"
@@ -179,12 +164,7 @@ class LauncherTests(unittest.TestCase):
     def test_translation_conflicts_with_initialization_request(self):
         """旧 ``--translation`` 与新请求同时给出时启动器直接报错。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言退出码非零且没有建运行目录。
-        失败行为:
-          · 启动器接受冲突参数时断言失败。
+        失败行为: 启动器接受冲突参数时断言失败。
         """
         env = launcher_env(self.runs_root)
         result = run_launcher(

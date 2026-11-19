@@ -21,12 +21,9 @@ class SceneSnapshotsTests(unittest.TestCase):
 
     def test_variable_lengths_roundtrip_without_pickle(self):
         """变长布局靠偏移表无 pickle 还原，偏移与旧实现一致。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         values = [np.arange(n, dtype=float) for n in (5, 9, 5, 12)]
         with tempfile.TemporaryDirectory() as directory:
@@ -43,12 +40,9 @@ class SceneSnapshotsTests(unittest.TestCase):
 
     def test_equal_lengths_keep_legacy_layout(self):
         """等长布局写成 (2,5) 且无 state_offsets，兼容旧 NPZ。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         values = [np.arange(5, dtype=float), np.ones(5)]
         with tempfile.TemporaryDirectory() as directory:
@@ -63,12 +57,9 @@ class SceneSnapshotsTests(unittest.TestCase):
 
     def test_legacy_npz_readable(self):
         """旧格式 NPZ 可直接被读取函数消费。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "legacy.npz"
@@ -79,12 +70,9 @@ class SceneSnapshotsTests(unittest.TestCase):
 
     def test_invalid_inputs_rejected(self):
         """空状态列表、非一维状态、frame 数不符抛 ValueError。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bad.npz"
@@ -102,12 +90,7 @@ class ReplayPreflightTests(unittest.TestCase):
     def test_replay_preflight_counts_frames_in_both_archive_formats(self):
         """两种布局都要数出 4 帧并放行。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         original = {"actions": np.zeros((3, 23)), "q": np.zeros((4, 18))}
         for lengths in ((5, 5, 5, 5), (5, 9, 5, 12)):
@@ -121,12 +104,7 @@ class ReplayPreflightTests(unittest.TestCase):
     def test_replay_preflight_rejects_missing_scene_or_robot_state(self):
         """帧数不足 N+1 或缺少机器人状态时必须抛 ValueError。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         original = {"actions": np.zeros((3, 23)), "q": np.zeros((4, 18))}
         with self.assertRaisesRegex(ValueError, r"N\+1"):

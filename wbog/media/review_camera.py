@@ -22,8 +22,7 @@ def look_at_quat_wxyz(
       · eye: 相机位置，形状 (3,)。
       · target: 注视目标位置，形状 (3,)。
       · up: 参考上方向，形状 (3,)。
-    输出:
-      · 返回 (w, x, y, z) 次序的四元数，约定与旧 ``look_at_quat_wxyz`` 完全一致。
+    输出: 返回 (w, x, y, z) 次序的四元数，约定与旧 ``look_at_quat_wxyz`` 完全一致。
     失败行为:
       · eye 与 target 重合导致视线为零向量时向上抛出 ``ZeroDivisionError``；
         up 与视线平行时按旧语义取 ``(1, 0, 0)`` 作为 x 轴。
@@ -51,8 +50,7 @@ def usd_look_at_quat_wxyz(
       · eye: 相机位置，形状 (3,)。
       · target: 注视目标位置，形状 (3,)。
       · up: 参考上方向，形状 (3,)。
-    输出:
-      · 返回 (w, x, y, z) 次序的四元数，约定与旧 ``usd_look_at_quat_wxyz`` 完全一致。
+    输出: 返回 (w, x, y, z) 次序的四元数，约定与旧 ``usd_look_at_quat_wxyz`` 完全一致。
     失败行为:
       · eye 与 target 重合导致视线为零向量时向上抛出 ``ZeroDivisionError``；
         up 与视线平行时按旧语义退化处理。

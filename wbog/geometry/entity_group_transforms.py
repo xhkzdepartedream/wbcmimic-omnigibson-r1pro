@@ -17,10 +17,8 @@ def as_rigid_pose(pose, name: str = "pose") -> np.ndarray:
     输入:
       · pose: 形状为 (4, 4) 的数组。
       · name: 出错信息里使用的名字。
-    输出:
-      · 返回 float64 数组，不共享输入内存。
-    失败行为:
-      · 形状不是 (4, 4) 或含非有限值时抛 ``ValueError``。
+    输出: 返回 float64 数组，不共享输入内存。
+    失败行为: 形状不是 (4, 4) 或含非有限值时抛 ``ValueError``。
     """
     matrix = np.asarray(pose, dtype=np.float64)
     if matrix.shape != (4, 4):
@@ -39,10 +37,8 @@ def rigid_delta(source_pose_world, target_pose_world) -> np.ndarray:
     输入:
       · source_pose_world: 实体原世界位姿。
       · target_pose_world: 实体新世界位姿。
-    输出:
-      · 返回形状 (4, 4) 的 float64 变换，不修改输入。
-    失败行为:
-      · 任一位姿非法时抛 ``ValueError``。
+    输出: 返回形状 (4, 4) 的 float64 变换，不修改输入。
+    失败行为: 任一位姿非法时抛 ``ValueError``。
     """
     source = as_rigid_pose(source_pose_world, "source_pose_world")
     target = as_rigid_pose(target_pose_world, "target_pose_world")
@@ -55,10 +51,8 @@ def transform_group_poses(poses: Mapping[object, np.ndarray], delta) -> dict:
     输入:
       · poses: 键到 (4, 4) 世界位姿的映射，键可以是实体引用或名字。
       · delta: 形状 (4, 4) 的刚体变换。
-    输出:
-      · 返回同键的新字典，值为 ``delta @ pose``；不修改输入。
-    失败行为:
-      · ``delta`` 或任一位姿非法时抛 ``ValueError``。
+    输出: 返回同键的新字典，值为 ``delta @ pose``；不修改输入。
+    失败行为: ``delta`` 或任一位姿非法时抛 ``ValueError``。
     """
     transform = as_rigid_pose(delta, "delta")
     return {key: transform @ as_rigid_pose(pose, f"pose[{key!r}]") for key, pose in poses.items()}
@@ -70,10 +64,8 @@ def relative_pose_world(parent_pose_world, child_pose_world) -> np.ndarray:
     输入:
       · parent_pose_world: 父实体（例如柜体）世界位姿。
       · child_pose_world: 子实体（例如柜内成员）世界位姿。
-    输出:
-      · 返回形状 (4, 4) 的相对位姿。
-    失败行为:
-      · 任一位姿非法时抛 ``ValueError``。
+    输出: 返回形状 (4, 4) 的相对位姿。
+    失败行为: 任一位姿非法时抛 ``ValueError``。
     """
     parent = as_rigid_pose(parent_pose_world, "parent_pose_world")
     child = as_rigid_pose(child_pose_world, "child_pose_world")
@@ -89,8 +81,7 @@ def pose_difference(actual_pose_world, expected_pose_world) -> tuple[float, floa
     输入:
       · actual_pose_world: 实测位姿。
       · expected_pose_world: 期望位姿。
-    输出:
-      · 返回 ``(位置误差 m, 转角误差 rad)``。
+    输出: 返回 ``(位置误差 m, 转角误差 rad)``。
     失败行为:
       · 任一位姿非法时抛 ``ValueError``；相对旋转无法分解时由 ``scipy`` 抛 ``ValueError``。
     """
@@ -114,10 +105,8 @@ def planar_pose(source_pose_world, translation_xy, yaw_rad) -> np.ndarray:
       · source_pose_world: 实体原世界位姿。
       · translation_xy: 世界系平面平移，长度 2 或 3，单位 m；z 分量必须为 0。
       · yaw_rad: 绕实体自身 z 轴的偏航，单位 rad。
-    输出:
-      · 返回新的 (4, 4) 世界位姿，不修改输入。
-    失败行为:
-      · 平移不是有限长度 2 或 3 的序列、z 非零、或偏航非有限时抛 ``ValueError``。
+    输出: 返回新的 (4, 4) 世界位姿，不修改输入。
+    失败行为: 平移不是有限长度 2 或 3 的序列、z 非零、或偏航非有限时抛 ``ValueError``。
     """
     source = as_rigid_pose(source_pose_world, "source_pose_world")
     offset = np.asarray(translation_xy, dtype=np.float64).reshape(-1)

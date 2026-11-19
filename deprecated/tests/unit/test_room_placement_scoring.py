@@ -28,10 +28,8 @@ def _pose(x: float, y: float, yaw: float = 0.0) -> np.ndarray:
     输入:
       · x、y: 平移，单位 m。
       · yaw: 偏航，单位 rad。
-    输出:
-      · 形状 (4, 4) 的刚体变换。
-    失败行为:
-      · 无。
+    输出: 形状 (4, 4) 的刚体变换。
+    失败行为: 无。
     """
     pose = np.eye(4)
     pose[:3, 3] = [x, y, 0.0]
@@ -43,12 +41,9 @@ def _pose(x: float, y: float, yaw: float = 0.0) -> np.ndarray:
 def _box(lo, hi) -> np.ndarray:
     """构造 (3, 2) 的 AABB。
 
-    输入:
-      · lo、hi: 各轴最小与最大值。
-    输出:
-      · 形状 (3, 2) 的盒。
-    失败行为:
-      · 无。
+    输入: lo、hi: 各轴最小与最大值。
+    输出: 形状 (3, 2) 的盒。
+    失败行为: 无。
     """
     return np.stack([np.asarray(lo, dtype=np.float64),
                      np.asarray(hi, dtype=np.float64)], axis=1)
@@ -63,10 +58,7 @@ class _FakeLink:
         输入:
           · lo、hi: 世界 AABB 端点。
           · path: 刚体路径。
-        输出:
-          · 无。
-        失败行为:
-          · 无。
+        失败行为: 无。
         """
         self.aabb = (np.asarray(lo, dtype=np.float64), np.asarray(hi, dtype=np.float64))
         self.prim_path = path
@@ -81,10 +73,7 @@ class _FakeObject:
         输入:
           · name: 对象名。
           · boxes: 世界 AABB 列表。
-        输出:
-          · 无。
-        失败行为:
-          · 无。
+        失败行为: 无。
         """
         self.name = name
         self.links = {
@@ -96,12 +85,9 @@ class _FakeObject:
 def _probe(link):
     """返回 link 的世界 AABB。
 
-    输入:
-      · link: 带 aabb 的对象。
-    输出:
-      · link.aabb。
-    失败行为:
-      · 无。
+    输入: link: 带 aabb 的对象。
+    输出: link.aabb。
+    失败行为: 无。
     """
     return link.aabb
 

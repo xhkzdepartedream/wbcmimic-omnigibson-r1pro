@@ -76,10 +76,8 @@ def _require_mapping(value: object, field_name: str) -> dict[str, Any]:
     输入:
       · value: 待校验字段值。
       · field_name: 字段名，用于错误信息。
-    输出:
-      · 返回字段值的字典拷贝。
-    失败行为:
-      · value 不是映射时抛 ``TaskManifestError``。
+    输出: 返回字段值的字典拷贝。
+    失败行为: value 不是映射时抛 ``TaskManifestError``。
     """
     if not isinstance(value, Mapping):
         raise TaskManifestError(f"字段 {field_name} 必须是映射")
@@ -92,10 +90,8 @@ def _require_scalar(data: Mapping[str, Any], field_name: str) -> str:
     输入:
       · data: 任务清单顶层映射。
       · field_name: 字段名。
-    输出:
-      · 返回字段字符串值。
-    失败行为:
-      · 字段缺失或不是非空字符串时抛 ``TaskManifestError``。
+    输出: 返回字段字符串值。
+    失败行为: 字段缺失或不是非空字符串时抛 ``TaskManifestError``。
     """
     if field_name not in data or not isinstance(data[field_name], str) or not data[field_name]:
         raise TaskManifestError(f"缺少必需字段: {field_name}")
@@ -108,14 +104,9 @@ def _parse_roles(raw_roles: Mapping[str, Any]) -> dict[str, AssetDescription]:
     ``behavior_scope`` 角色在 yaml 里可写 ``scope_key``，加载时归一化为契约的
     ``selector``；其余来源写 ``selector``。``native_object_config`` 完整透传。
 
-    输入:
-      · raw_roles: yaml 中 roles 字段的映射。
-    输出:
-      · 返回角色名到 ``AssetDescription`` 的字典，``native_object_config`` 保持
-        ``Mapping[str, object] | None`` 完整透传。
-    失败行为:
-      · 角色缺 ``source``、缺 ``selector``/``scope_key``、``source`` 未支持或
-        ``native_object_config`` 不是映射/None 时抛 ``TaskManifestError``。
+    输入: raw_roles: yaml 中 roles 字段的映射。
+    输出: 返回角色名到 ``AssetDescription`` 的字典，``native_object_config`` 保持 ``Mapping[str, object] | None`` 完整透传。
+    失败行为: 角色缺 ``source``、缺 ``selector``/``scope_key``、``source`` 未支持或 ``native_object_config`` 不是映射/None 时抛 ``TaskManifestError``。
     """
     roles: dict[str, AssetDescription] = {}
     for role_name, raw in raw_roles.items():
@@ -153,12 +144,8 @@ def _parse_frames(
     输入:
       · raw_frames: yaml 中 frames 字段的映射。
       · role_names: 已解析角色名集合。
-    输出:
-      · 返回帧名到 ``FrameBindingSpec`` 的字典；``frame: root|link`` 归一化到
-        ``link_name=None`` 或具体 link 名。
-    失败行为:
-      · 帧条目缺 ``role``、``role`` 未定义、``frame`` 取值非法或 link 名缺失时抛
-        ``TaskManifestError``。
+    输出: 返回帧名到 ``FrameBindingSpec`` 的字典；``frame: root|link`` 归一化到 ``link_name=None`` 或具体 link 名。
+    失败行为: 帧条目缺 ``role``、``role`` 未定义、``frame`` 取值非法或 link 名缺失时抛 ``TaskManifestError``。
     """
     frames: dict[str, FrameBindingSpec] = {}
     for frame_name, raw in raw_frames.items():
@@ -190,13 +177,9 @@ def _parse_initialization(raw: Any) -> InitializationStrategySpec:
     是否受支持由任务装配阶段负责，未实现策略须在改场景前抛
     ``UnsupportedInitializationStrategy``。
 
-    输入:
-      · raw: yaml 中 initialization 字段的值。
-    输出:
-      · 返回初始化策略与默认参数；默认参数映射完整透传。
-    失败行为:
-      · 字段不是映射、缺非空字符串 ``strategy_id`` 或 parameters 不是映射时抛
-        ``TaskManifestError``。
+    输入: raw: yaml 中 initialization 字段的值。
+    输出: 返回初始化策略与默认参数；默认参数映射完整透传。
+    失败行为: 字段不是映射、缺非空字符串 ``strategy_id`` 或 parameters 不是映射时抛 ``TaskManifestError``。
     """
     if not isinstance(raw, Mapping):
         raise TaskManifestError("缺少必需字段: initialization")
@@ -214,10 +197,8 @@ def _parse_initialization(raw: Any) -> InitializationStrategySpec:
 def load_task_manifest(path: str | Path) -> TaskManifest:
     """从 YAML 构造并校验任务清单。
 
-    输入:
-      · path: 任务清单 YAML 文件路径。
-    输出:
-      · 返回满足 ``TaskManifestView`` 九字段的 ``TaskManifest``。
+    输入: path: 任务清单 YAML 文件路径。
+    输出: 返回满足 ``TaskManifestView`` 九字段的 ``TaskManifest``。
     失败行为:
       · 文件缺失/YAML 非法、缺字段、角色引用不存在的帧、未支持来源或初始化结构
         非法时抛 ``TaskManifestError``；策略是否受支持不在此判定。

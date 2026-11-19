@@ -25,10 +25,8 @@ def restore_source_demonstration_initial_state(
       · source_state: 61 维源状态，用于写受控关节与夹爪指关节。
       · behavior_root: BEHAVIOR 数据根；None 时从平台路径配置读取。
       · scene_access_factory / runtime_factory: 可选的注入实现，离线测试使用。
-    输出:
-      · 返回 ``scene``／``robot`` 都指向恢复后对象的 ``ProductionRuntime``，会话不变。
-    失败行为:
-      · TRO 文件缺失、恢复失败或会话缺 ``env`` 时异常原样抛出，不返回半恢复对象。
+    输出: 返回 ``scene``／``robot`` 都指向恢复后对象的 ``ProductionRuntime``，会话不变。
+    失败行为: TRO 文件缺失、恢复失败或会话缺 ``env`` 时异常原样抛出，不返回半恢复对象。
     """
     from wbog.sim.behavior_scene_restore import restore_behavior_source_scene
 

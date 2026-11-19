@@ -31,8 +31,7 @@ class ScreeningCandidate:
     属性:
       · candidate_id: 产物目录名与汇总用的稳定标识。
       · request: 已校验的初始化请求，直接交给任务初始化器。
-    失败行为:
-      · 本类型不做校验，正常构造不抛异常。
+    失败行为: 本类型不做校验，正常构造不抛异常。
     """
 
     candidate_id: str
@@ -69,12 +68,9 @@ class RoomScreeningRequest:
 def _default_runtime_factory(**kwargs):
     """创建生产运行时。
 
-    输入:
-      · kwargs: 交给 ``create_production_runtime`` 的环境配置与资产描述。
-    输出:
-      · 返回生产运行时。
-    失败行为:
-      · 会话创建失败时由工厂关闭已建会话并抛出。
+    输入: kwargs: 交给 ``create_production_runtime`` 的环境配置与资产描述。
+    输出: 返回生产运行时。
+    失败行为: 会话创建失败时由工厂关闭已建会话并抛出。
     """
     from wbog.pipelines.runtime_factory import create_production_runtime
 
@@ -88,10 +84,8 @@ def _default_source_restorer(runtime, seed, source_state):
       · runtime: 工厂创建的运行时。
       · seed: 种子清单。
       · source_state: 源首帧状态。
-    输出:
-      · 返回持有同一会话的新运行时。
-    失败行为:
-      · 恢复失败时异常原样抛出。
+    输出: 返回持有同一会话的新运行时。
+    失败行为: 恢复失败时异常原样抛出。
     """
     from wbog.pipelines.source_restore import restore_source_demonstration_initial_state
 
@@ -101,12 +95,9 @@ def _default_source_restorer(runtime, seed, source_state):
 def _default_source_reader(source_directory):
     """读取源归档的动作、目标、状态与逐帧底盘位姿。
 
-    输入:
-      · source_directory: 源回放目录。
-    输出:
-      · 返回 ``(actions, targets, states, source_base)``。
-    失败行为:
-      · 缺字段时抛 ``ValueError`` 或 ``OSError``。
+    输入: source_directory: 源回放目录。
+    输出: 返回 ``(actions, targets, states, source_base)``。
+    失败行为: 缺字段时抛 ``ValueError`` 或 ``OSError``。
     """
     from wbog.pipelines.trajectory_generation import _read_source_archive
 
@@ -119,10 +110,8 @@ def _default_snapshot_reader(source_directory, source_frame):
     输入:
       · source_directory: 源回放目录。
       · source_frame: 源帧号。
-    输出:
-      · 返回一维序列化数组。
-    失败行为:
-      · 快照缺失或不唯一时抛 ``ValueError``。
+    输出: 返回一维序列化数组。
+    失败行为: 快照缺失或不唯一时抛 ``ValueError``。
     """
     from wbog.pipelines.trajectory_generation import _read_snapshot_at
 
@@ -136,10 +125,7 @@ def _default_restore_snapshot(session, state, serialized=True):
       · session: 仿真会话。
       · state: 序列化状态。
       · serialized: 是否为序列化数组。
-    输出:
-      · 无返回值。
-    失败行为:
-      · 后端加载失败时异常原样抛出。
+    失败行为: 后端加载失败时异常原样抛出。
     """
     from wbog.sim.omnigibson_session import restore_simulation_snapshot
 
@@ -153,10 +139,7 @@ def _default_step_action(session, action, n_steps=1):
       · session: 仿真会话。
       · action: 环境动作数组。
       · n_steps: 执行步数。
-    输出:
-      · 无返回值。
-    失败行为:
-      · 后端执行失败时异常原样抛出。
+    失败行为: 后端执行失败时异常原样抛出。
     """
     from wbog.sim.omnigibson_session import step_environment_action
 
@@ -166,12 +149,9 @@ def _default_step_action(session, action, n_steps=1):
 def _default_state_reader(robot):
     """读取机器人实测状态。
 
-    输入:
-      · robot: 机器人运行时。
-    输出:
-      · 返回 ``RobotState``。
-    失败行为:
-      · 读数失败时异常原样抛出。
+    输入: robot: 机器人运行时。
+    输出: 返回 ``RobotState``。
+    失败行为: 读数失败时异常原样抛出。
     """
     from wbog.robots.r1pro_state import capture_robot_state
 
@@ -186,10 +166,8 @@ def _default_gripper_reader(actions, start_frame, robot, arms):
       · start_frame: 源起点帧。
       · robot: 机器人运行时。
       · arms: 末端执行器臂编号序列。
-    输出:
-      · 返回臂编号到夹爪指令的映射。
-    失败行为:
-      · 动作缺字段时异常原样抛出。
+    输出: 返回臂编号到夹爪指令的映射。
+    失败行为: 动作缺字段时异常原样抛出。
     """
     from wbog.robots.r1pro_state import END_EFFECTOR_ARMS, finger_command_from_action
 
@@ -212,10 +190,8 @@ def _default_execute_plan(scene, robot, request, plan, initializer, bindings, ba
       · bindings: 实体绑定。
       · baseline: 实测基线。
       · grippers: 稳定期夹爪指令。
-    输出:
-      · 返回 ``InitializationReport``。
-    失败行为:
-      · 场景写入或检查失败时异常原样抛出。
+    输出: 返回 ``InitializationReport``。
+    失败行为: 场景写入或检查失败时异常原样抛出。
     """
     from wbog.sim.initial_state_updates import execute_initial_state_plan
 
@@ -233,10 +209,8 @@ def _default_archive_builder(report, plan, baseline, request, robot_baseline_pos
       · baseline: 改动前基线。
       · request: 初始化请求。
       · robot_baseline_pose: 初始化前机器人根位姿。
-    输出:
-      · 返回可 JSON 序列化的字典。
-    失败行为:
-      · 字段缺失时抛 ``AttributeError``。
+    输出: 返回可 JSON 序列化的字典。
+    失败行为: 字段缺失时抛 ``AttributeError``。
     """
     from wbog.pipelines.trajectory_generation import _initialization_archive
 
@@ -246,12 +220,8 @@ def _default_archive_builder(report, plan, baseline, request, robot_baseline_pos
 def _default_close_runtime(runtime):
     """关闭批筛持有的会话。
 
-    输入:
-      · runtime: 批筛运行时。
-    输出:
-      · 无返回值。
-    失败行为:
-      · 关闭失败时异常原样抛出。
+    输入: runtime: 批筛运行时。
+    失败行为: 关闭失败时异常原样抛出。
     """
     from wbog.pipelines.trajectory_generation import _close_runtime
 
@@ -261,12 +231,9 @@ def _default_close_runtime(runtime):
 def _controlled_positions(source_state):
     """从 61 维源状态取 18 维受控关节位置。
 
-    输入:
-      · source_state: 源状态向量。
-    输出:
-      · 形状 (18,) 的浮点数组。
-    失败行为:
-      · 维度不足时抛 ``IndexError``。
+    输入: source_state: 源状态向量。
+    输出: 形状 (18,) 的浮点数组。
+    失败行为: 维度不足时抛 ``IndexError``。
     """
     values = np.asarray(source_state, dtype=np.float64)
     return np.concatenate([
@@ -280,10 +247,8 @@ def _safe_candidate_id(raw_id: str, used: set[str]) -> str:
     输入:
       · raw_id: 原始标识。
       · used: 已占用目录名集合。
-    输出:
-      · 返回唯一目录名。
-    失败行为:
-      · 原始标识为空时抛 ``ValueError``。
+    输出: 返回唯一目录名。
+    失败行为: 原始标识为空时抛 ``ValueError``。
     """
     text = str(raw_id).strip()
     if not text:
@@ -304,10 +269,8 @@ def _state_signature(state, anchor):
     输入:
       · state: 机器人实测状态。
       · anchor: 任务锚点世界位姿。
-    输出:
-      · 返回浮点数组与逐项字典。
-    失败行为:
-      · 位姿或关节形状不符时由 NumPy 抛 ``ValueError``。
+    输出: 返回浮点数组与逐项字典。
+    失败行为: 位姿或关节形状不符时由 NumPy 抛 ``ValueError``。
     """
     anchor_xy = np.asarray(anchor, dtype=np.float64)[:3, 3]
     base_xy = np.asarray(state.base_pose_world, dtype=np.float64)[:3, 3]
@@ -333,8 +296,7 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
     输入:
       · request: 批筛请求，含有序候选与任务组件。
       · dependencies: 可注入的工厂、源读取、快照回载、刷新、执行与关闭函数。
-    输出:
-      · 返回包含 status、逐候选结果与阶段计时的字典。
+    输出: 返回包含 status、逐候选结果与阶段计时的字典。
     失败行为:
       · 批次级配置错误向外抛出；候选级异常写入报告后停止，不伪装成判定。
     """
@@ -405,12 +367,8 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
     def save_summary():
         """落盘当前汇总，保证异常中断时已有结果可读。
 
-        输入:
-          · 无。
-        输出:
-          · 返回写入路径。
-        失败行为:
-          · 写盘失败时异常原样抛出。
+        输出: 返回写入路径。
+        失败行为: 写盘失败时异常原样抛出。
         """
         return write_json(out_dir / "summary.json", summary)
 

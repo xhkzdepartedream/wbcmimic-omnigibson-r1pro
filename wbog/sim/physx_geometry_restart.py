@@ -12,8 +12,7 @@ def _override_instance_methods(instance, **methods):
     输入:
       · instance: 可写实例。
       · methods: 本次调用替换的方法名与可调用对象。
-    输出:
-      · 返回作用域，进入后替换生效，退出后恢复此前的实例属性。
+    输出: 返回作用域，进入后替换生效，退出后恢复此前的实例属性。
     失败行为:
       · 替换期间的异常正常传播；已经写入的替换会回滚。
     """
@@ -39,15 +38,12 @@ def play_with_rebuilt_physx_geometry(sim):
       · Isaac Sim 6.0.1 默认启动回调用两个正时长子步热启动，碰撞可在这两步改变关节与根位姿。
       · PhysX 的 force_load_physics_from_usd 与 start_simulation 能直接构建场景查询几何。
       · 强制重载会使部分 Isaac 刚体视图失效，重播后必须在 OG 的状态缓存读取前重绑。
-    输入:
-      · sim: 已停止且 USD 已写好的 OmniGibson 3.9.3 PhysX 会话。
+    输入: sim: 已停止且 USD 已写好的 OmniGibson 3.9.3 PhysX 会话。
     过程:
       · 临时关闭默认预热回调，保留 OG 的 play、渲染、句柄刷新与控制器恢复顺序。
       · 在刷新句柄前重建 PhysX 视图并重绑失效刚体视图。
-    输出:
-      · 返回正在播放且步数与仿真时间均为零的仿真会话，无返回值。
-    失败行为:
-      · 停止态不成立、真实 prim 消失、重建失败、或有物理推进时抛异常并恢复临时回调配置。
+    输出: 返回正在播放且步数与仿真时间均为零的仿真会话，无返回值。
+    失败行为: 停止态不成立、真实 prim 消失、重建失败、或有物理推进时抛异常并恢复临时回调配置。
     """
     from isaacsim.core.simulation_manager import SimulationEvent, SimulationManager
     from omni.physx import get_physx_interface

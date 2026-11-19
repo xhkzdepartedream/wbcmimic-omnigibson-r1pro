@@ -38,10 +38,8 @@ def _tracking_passed(samples, limits: Mapping[str, float]) -> bool:
     输入:
       · samples: 回放摘要里的 ``samples`` 列表，每项含底盘位置、朝向与通用推进量误差。
       · limits: 三项上限的映射。
-    输出:
-      · 全部上限满足时返回 True；没有样本时返回 False。
-    失败行为:
-      · 样本缺少必需键时抛 KeyError，由调用方决定是否视为格式错误。
+    输出: 全部上限满足时返回 True；没有样本时返回 False。
+    失败行为: 样本缺少必需键时抛 KeyError，由调用方决定是否视为格式错误。
     """
     if not samples:
         return False
@@ -56,12 +54,9 @@ def _tracking_passed(samples, limits: Mapping[str, float]) -> bool:
 def initialization_changes_world_pose(initialization: Mapping[str, object]) -> bool:
     """比较初始化计划与源初态，识别实体或机器人根位姿的刚体变化。
 
-    输入:
-      · initialization: 初始化存档，包含同名实体的源位姿与计划位姿，也可包含机器人单独的源位姿与计划位姿。
-    输出:
-      · 至少一个已配对的根位姿变化时返回 True，矩阵元素比较的绝对容差为 1e-8。
-    失败行为:
-      · 未存档源位姿的历史配对不作为位姿变化证据，位姿数组无法比较时由 NumPy 抛出异常。
+    输入: initialization: 初始化存档，包含同名实体的源位姿与计划位姿，也可包含机器人单独的源位姿与计划位姿。
+    输出: 至少一个已配对的根位姿变化时返回 True，矩阵元素比较的绝对容差为 1e-8。
+    失败行为: 未存档源位姿的历史配对不作为位姿变化证据，位姿数组无法比较时由 NumPy 抛出异常。
     """
     baseline = initialization.get("baseline_root_poses_world") or {}
     plan = initialization.get("planned_root_poses_world") or {}
@@ -95,8 +90,7 @@ def combine_run_acceptance(
       · replay_task_report: 回放轨迹的任务判定。
       · initialization_report: 初始化报告，至少含 ``valid``。
       · acceptance_policy: 可选策略，``tracking_limits`` 覆盖默认三项上限。
-    输出:
-      · 返回含 ``overall``、``checks`` 与证据字段的字典；通用字段名与旧输出一致。
+    输出: 返回含 ``overall``、``checks`` 与证据字段的字典；通用字段名与旧输出一致。
     失败行为:
       · 必需键缺失时抛 KeyError；本函数不写文件。
     """
@@ -159,9 +153,7 @@ def finalize_run_acceptance(
       · artifact_layout: 该任务的存档布局。
       · acceptance_policy: 可选策略，含 ``acceptance_config``、``replay_config``、
         ``tracking_limits``。
-    输出:
-      · 返回写入 ``acceptance.json`` 的字典；同时按旧行为重写两边的
-        ``contact_assessment.json``。
+    输出: 返回写入 ``acceptance.json`` 的字典；同时按旧行为重写两边的 ``contact_assessment.json``。
     失败行为:
       · 必需文件缺失或字段不符时抛 ``TrajectoryFormatError``；任务判定器抛出的错误原样上抛。
     """
@@ -277,12 +269,9 @@ def finalize_run_acceptance(
 def _read_json(path: Path):
     """读取一个 JSON 文件。
 
-    输入:
-      · path: 文件路径。
-    输出:
-      · 返回解析后的对象。
-    失败行为:
-      · 文件不存在或 JSON 非法时抛 ``TrajectoryFormatError``。
+    输入: path: 文件路径。
+    输出: 返回解析后的对象。
+    失败行为: 文件不存在或 JSON 非法时抛 ``TrajectoryFormatError``。
     """
     if not path.is_file():
         raise TrajectoryFormatError(f"缺少文件: {path}")
@@ -295,12 +284,9 @@ def _read_json(path: Path):
 def _read_int(path: Path) -> int:
     """读取一个整数文本文件。
 
-    输入:
-      · path: 文件路径。
-    输出:
-      · 返回整数。
-    失败行为:
-      · 文件不存在或内容不是整数时抛 ``TrajectoryFormatError``。
+    输入: path: 文件路径。
+    输出: 返回整数。
+    失败行为: 文件不存在或内容不是整数时抛 ``TrajectoryFormatError``。
     """
     if not path.is_file():
         raise TrajectoryFormatError(f"缺少文件: {path}")

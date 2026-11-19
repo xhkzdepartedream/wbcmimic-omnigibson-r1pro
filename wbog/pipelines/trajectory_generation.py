@@ -49,12 +49,9 @@ IMAGE_INTERVAL = 15
 def _source_controlled_positions(source_state: np.ndarray) -> np.ndarray:
     """从 61 维源状态里取出 18 维受控关节位置。
 
-    输入:
-      · source_state: 形状 (61,) 的源状态。
-    输出:
-      · 返回形状 (18,) 的受控关节位置。
-    失败行为:
-      · 数组维度不足时抛 ``IndexError``。
+    输入: source_state: 形状 (61,) 的源状态。
+    输出: 返回形状 (18,) 的受控关节位置。
+    失败行为: 数组维度不足时抛 ``IndexError``。
     """
     values = np.asarray(source_state, dtype=np.float64)
     return np.concatenate([values[a:b] for a, b in SOURCE_CONTROLLED_SLICES])
@@ -66,10 +63,8 @@ def end_effector_error(actual: np.ndarray, target: np.ndarray) -> tuple[float, f
     输入:
       · actual: 实测 4×4 末端位姿。
       · target: 目标 4×4 末端位姿。
-    输出:
-      · 返回 ``(位置误差 m, 转角误差 rad)``；转角用旋转矩阵相对旋转的轴角模长，不是 Frobenius 范数。
-    失败行为:
-      · 形状不符时由 NumPy 抛 ``ValueError``。
+    输出: 返回 ``(位置误差 m, 转角误差 rad)``；转角用旋转矩阵相对旋转的轴角模长，不是 Frobenius 范数。
+    失败行为: 形状不符时由 NumPy 抛 ``ValueError``。
     """
     from scipy.spatial.transform import Rotation
 
@@ -83,13 +78,9 @@ def end_effector_error(actual: np.ndarray, target: np.ndarray) -> tuple[float, f
 def _read_source_archive(source_directory: str):
     """读取源回放的动作、世界目标、源状态序列与实测底盘位姿。
 
-    输入:
-      · source_directory: 已完成的源回放目录。
-    输出:
-      · 返回 ``(actions, targets, source_states, source_base)``；目标与观测优先取新产物，
-        缺失时回退旧归档。``source_base`` 是逐帧实测底盘位姿，不能拿 61 维源状态的前三项顶替。
-    失败行为:
-      · 缺字段时抛 ``ValueError`` 或 ``OSError``。
+    输入: source_directory: 已完成的源回放目录。
+    输出: 返回 ``(actions, targets, source_states, source_base)``；目标与观测优先取新产物， 缺失时回退旧归档。``source_base`` 是逐帧实测底盘位姿，不能拿 61 维源状态的前三项顶替。
+    失败行为: 缺字段时抛 ``ValueError`` 或 ``OSError``。
     """
     import os
 
@@ -120,10 +111,8 @@ def _read_snapshot_at(source_directory: str, source_frame: int) -> np.ndarray:
     输入:
       · source_directory: 源回放目录，含 ``scene_states.npz`` 或 ``sim_states.npz``。
       · source_frame: 源帧号。
-    输出:
-      · 返回一维序列化状态数组。
-    失败行为:
-      · 快照缺失、帧号重复或不存在时抛 ``ValueError``。
+    输出: 返回一维序列化状态数组。
+    失败行为: 快照缺失、帧号重复或不存在时抛 ``ValueError``。
     """
     import os
     for name in ("scene_states.npz", "sim_states.npz"):
@@ -145,10 +134,8 @@ def _build_context(request: GenerationRequest, control_dt_s: float) -> RunContex
     输入:
       · request: 生成请求，提供任务与初始化请求。
       · control_dt_s: 本次运行控制周期，单位 s。
-    输出:
-      · 返回 ``RunContext``。
-    失败行为:
-      · 任务字段缺失时抛 ``AttributeError``。
+    输出: 返回 ``RunContext``。
+    失败行为: 任务字段缺失时抛 ``AttributeError``。
     """
     initialization = request.initialization_request
     return RunContext(
@@ -174,20 +161,15 @@ def _initialization_archive(report, plan, baseline, request, robot_baseline_pose
       · baseline: 改动前实测基线。
       · request: 原始初始化请求。
       · robot_baseline_pose: 初始化前实测的机器人根位姿，缺省时保存为 None。
-    输出:
-      · 返回可 JSON 序列化的字典；旧字段保持不变，新增策略、种子、采样偏移与成员信息。
-    失败行为:
-      · 报告、计划或基线缺字段时向上抛 ``AttributeError``。
+    输出: 返回可 JSON 序列化的字典；旧字段保持不变，新增策略、种子、采样偏移与成员信息。
+    失败行为: 报告、计划或基线缺字段时向上抛 ``AttributeError``。
     """
     def check(value):
         """把一次检查转成字典，None 原样返回。
 
-        输入:
-          · value: ``InitializationCheck`` 或 None。
-        输出:
-          · 返回含 ``valid`` / ``reason`` / ``details`` 的字典或 None。
-        失败行为:
-          · 对象缺字段时抛 ``AttributeError``。
+        输入: value: ``InitializationCheck`` 或 None。
+        输出: 返回含 ``valid`` / ``reason`` / ``details`` 的字典或 None。
+        失败行为: 对象缺字段时抛 ``AttributeError``。
         """
         if value is None:
             return None
@@ -196,12 +178,9 @@ def _initialization_archive(report, plan, baseline, request, robot_baseline_pose
     def pose_or_none(matrix):
         """把可选位姿转成列表，None 原样返回。
 
-        输入:
-          · matrix: (4, 4) 位姿或 None。
-        输出:
-          · 返回嵌套列表或 None。
-        失败行为:
-          · 形状不符时由 NumPy 抛 ``ValueError``。
+        输入: matrix: (4, 4) 位姿或 None。
+        输出: 返回嵌套列表或 None。
+        失败行为: 形状不符时由 NumPy 抛 ``ValueError``。
         """
         if matrix is None:
             return None
@@ -261,10 +240,8 @@ def _initial_geometry(report: InitializationReport, translation, source_anchor,
       · source_anchor: 改动前实测锚点世界位姿。
       · target_anchor: 改动后实测锚点世界位姿。
       · grippers: 稳定期使用的夹爪指令。
-    输出:
-      · 返回 ``initial_geometry.json`` 内容的字典。
-    失败行为:
-      · 位姿形状不符时由 NumPy 抛 ``ValueError``。
+    输出: 返回 ``initial_geometry.json`` 内容的字典。
+    失败行为: 位姿形状不符时由 NumPy 抛 ``ValueError``。
     """
     details = dict(getattr(report.after_settling, "details", {}) or {}) if report.after_settling else {}
     before_details = dict(getattr(report.before_settling, "details", {}) or {}) if report.before_settling else {}
@@ -287,12 +264,8 @@ def _initial_geometry(report: InitializationReport, translation, source_anchor,
 def _close_runtime(runtime) -> None:
     """关闭一次运行持有的会话，兼容测试假会话的 ``close`` 方法。
 
-    输入:
-      · runtime: 带 ``session`` 属性的运行对象。
-    输出:
-      · 无返回值；创建运行时后必须在 finally 中调用。
-    失败行为:
-      · 会话关闭失败时异常原样抛出。
+    输入: runtime: 带 ``session`` 属性的运行对象。
+    失败行为: 会话关闭失败时异常原样抛出。
     """
     session = getattr(runtime, "session", runtime)
     close = getattr(session, "close", None)
@@ -311,10 +284,8 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
       · runtime_factory: 关键字接收 ``environment_config`` 与 ``asset_descriptions`` 的工厂。
       · velocity_solver: 与 ``solve_whole_body_velocity`` 同签名；测试可注入记录型替身。
       · source_restorer: 可选的源场景恢复步骤；None 时用生产实现。
-    输出:
-      · 返回 ``RunResult``；失败时保存已完成部分并标 ``PARTIAL``。
-    失败行为:
-      · 恢复、刷新校验、初始化或求解失败不再继续后续阶段，已完成记录在 finally 落盘。
+    输出: 返回 ``RunResult``；失败时保存已完成部分并标 ``PARTIAL``。
+    失败行为: 恢复、刷新校验、初始化或求解失败不再继续后续阶段，已完成记录在 finally 落盘。
     """
     if source_restorer is None:
         from wbog.pipelines.source_restore import restore_source_demonstration_initial_state
@@ -494,12 +465,8 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
         def image(step: int) -> None:
             """写一张头部相机进度图。
 
-            输入:
-              · step: 已执行动作数，用作文件名。
-            输出:
-              · 无返回值；未启用或没有头相机时跳过。
-            失败行为:
-              · 相机取值或写文件失败时异常向上抛出。
+            输入: step: 已执行动作数，用作文件名。
+            失败行为: 相机取值或写文件失败时异常向上抛出。
             """
             if not request.save_frames or head is None:
                 return
@@ -514,12 +481,7 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
         def flush() -> None:
             """把已完成部分写入磁盘。
 
-            输入:
-              · 无参数，读取闭包里的记录。
-            输出:
-              · 无返回值；摘要、轨迹、快照与接触事件均已写出。
-            失败行为:
-              · 记录器或 JSON 写入失败时异常向上抛出。
+            失败行为: 记录器或 JSON 写入失败时异常向上抛出。
             """
             summary["executed_actions"] = int(executed)
             summary["wall_seconds"] = time.monotonic() - start

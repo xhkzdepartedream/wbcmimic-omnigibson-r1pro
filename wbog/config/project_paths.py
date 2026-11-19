@@ -76,12 +76,9 @@ class ProjectPaths:
 def resolve_project_paths(project_root: str | Path | None = None) -> ProjectPaths:
     """按工程根或显式平台根解析基础设施路径。
 
-    输入:
-      · project_root: 显式工程根；None 时使用本模块推导的 ``PROJECT``。
-    输出:
-      · 返回一组绝对路径，结果与调用方的工作目录无关。
-    失败行为:
-      · 传入相对路径或非目录时抛 ``ValueError``。
+    输入: project_root: 显式工程根；None 时使用本模块推导的 ``PROJECT``。
+    输出: 返回一组绝对路径，结果与调用方的工作目录无关。
+    失败行为: 传入相对路径或非目录时抛 ``ValueError``。
     """
     root = Path(project_root) if project_root is not None else PROJECT
     root = root.expanduser().resolve()
@@ -108,10 +105,8 @@ def make_run_dir(root: str | Path, tag: str) -> Path:
     输入:
       · root: 运行输出根，不存在时创建。
       · tag: 运行目录名前缀。
-    输出:
-      · 返回新目录的绝对路径。
-    失败行为:
-      · ``root`` 下同名目录已存在时抛 ``FileExistsError``，不复用也不清空。
+    输出: 返回新目录的绝对路径。
+    失败行为: ``root`` 下同名目录已存在时抛 ``FileExistsError``，不复用也不清空。
     """
     base = Path(root).expanduser().resolve()
     base.mkdir(parents=True, exist_ok=True)
@@ -123,12 +118,9 @@ def make_run_dir(root: str | Path, tag: str) -> Path:
 def ensure_directory(path: str | Path) -> Path:
     """确保目录存在并返回绝对路径。
 
-    输入:
-      · path: 目录路径。
-    输出:
-      · 返回已存在的目录绝对路径。
-    失败行为:
-      · 路径已存在但不是目录时抛 ``NotADirectoryError``。
+    输入: path: 目录路径。
+    输出: 返回已存在的目录绝对路径。
+    失败行为: 路径已存在但不是目录时抛 ``NotADirectoryError``。
     """
     resolved = Path(path).expanduser().resolve()
     if resolved.exists() and not resolved.is_dir():
@@ -143,10 +135,8 @@ def project_file(root: str | Path, relative_path: str | Path) -> Path:
     输入:
       · root: 工程根或平台根。
       · relative_path: 相对工程根的路径。
-    输出:
-      · 返回根的绝对路径与相对路径拼接后的绝对路径。
-    失败行为:
-      · ``relative_path`` 为绝对路径或解析后越出根时抛 ``ValueError``。
+    输出: 返回根的绝对路径与相对路径拼接后的绝对路径。
+    失败行为: ``relative_path`` 为绝对路径或解析后越出根时抛 ``ValueError``。
     """
     base = Path(root).expanduser().resolve()
     candidate = (base / relative_path).resolve()
@@ -158,11 +148,7 @@ def project_file(root: str | Path, relative_path: str | Path) -> Path:
 def environment_marker() -> str:
     """返回当前运行工程根的短标识，供报告使用。
 
-    输入:
-      · 无外部输入。
-    输出:
-      · 返回 ``<project-name>:<absolute-root>`` 字符串。
-    失败行为:
-      · 本函数不做 I/O，正常路径不抛异常。
+    输出: 返回 ``<project-name>:<absolute-root>`` 字符串。
+    失败行为: 本函数不做 I/O，正常路径不抛异常。
     """
     return f"{PROJECT.name}:{PROJECT}"

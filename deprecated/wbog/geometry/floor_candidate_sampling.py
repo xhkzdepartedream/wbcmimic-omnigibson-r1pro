@@ -57,10 +57,8 @@ def _as_points(value, name: str) -> np.ndarray:
     输入:
       · value: 候选点数组。
       · name: 出错信息里的名字。
-    输出:
-      · 返回副本形状为 (N, 2) 的 float64 数组。
-    失败行为:
-      · 形状不是 (N, 2) 或含非有限值时抛 ``FloorSamplingError``。
+    输出: 返回副本形状为 (N, 2) 的 float64 数组。
+    失败行为: 形状不是 (N, 2) 或含非有限值时抛 ``FloorSamplingError``。
     """
     array = np.asarray(value, dtype=np.float64)
     if array.size == 0:
@@ -78,10 +76,8 @@ def _as_xy(value, name: str) -> np.ndarray:
     输入:
       · value: 平面位置，长度 2 或 3。
       · name: 出错信息里的名字。
-    输出:
-      · 返回长度 2 的 float64 数组。
-    失败行为:
-      · 长度不符或含非有限值时抛 ``FloorSamplingError``。
+    输出: 返回长度 2 的 float64 数组。
+    失败行为: 长度不符或含非有限值时抛 ``FloorSamplingError``。
     """
     array = np.asarray(value, dtype=np.float64).reshape(-1)
     if array.size not in (2, 3) or not np.isfinite(array).all():
@@ -95,10 +91,8 @@ def _non_negative(value, name: str) -> float:
     输入:
       · value: 参数取值。
       · name: 出错信息里的名字。
-    输出:
-      · 返回 float。
-    失败行为:
-      · 非有限或为负时抛 ``FloorSamplingError``。
+    输出: 返回 float。
+    失败行为: 非有限或为负时抛 ``FloorSamplingError``。
     """
     number = float(value)
     if not np.isfinite(number) or number < 0:
@@ -132,8 +126,7 @@ def sample_room_task_poses(
       · min_robot_source_distance_m: 机器人点与机器人源位置的最小距离，单位 m。
       · min_pair_distance_m: 两个选中点的最小间距，单位 m。
       · rng: 显式随机数生成器。
-    输出:
-      · 返回 ``RoomTaskPoseSample``，含选中坐标、下标、偏航与过滤前后数量。
+    输出: 返回 ``RoomTaskPoseSample``，含选中坐标、下标、偏航与过滤前后数量。
     失败行为:
       · 候选为空、过滤后为空、参数非有限或为负时抛 ``FloorSamplingError``；
         不回退到源位置，也不缩小角度范围。

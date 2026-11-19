@@ -86,12 +86,9 @@ class TrajectoryArrays:
     def __getitem__(self, name: str) -> np.ndarray:
         """按名取数组。
 
-        输入:
-          · name: 数组名。
-        输出:
-          · 返回该数组，只读使用。
-        失败行为:
-          · 名称不存在时抛 ``TrajectoryFormatError``。
+        输入: name: 数组名。
+        输出: 返回该数组，只读使用。
+        失败行为: 名称不存在时抛 ``TrajectoryFormatError``。
         """
         try:
             return self.arrays[name]
@@ -101,24 +98,17 @@ class TrajectoryArrays:
     def files(self) -> tuple[str, ...]:
         """列出全部数组名。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回按名称排序的元组。
-        失败行为:
-          · 本方法不做 I/O，正常路径不抛异常。
+        输出: 返回按名称排序的元组。
+        失败行为: 本方法不做 I/O，正常路径不抛异常。
         """
         return tuple(sorted(self.arrays))
 
     def __contains__(self, name: str) -> bool:
         """判断数组是否存在。
 
-        输入:
-          · name: 数组名。
-        输出:
-          · 存在返回 True。
-        失败行为:
-          · 本方法不做 I/O，正常路径不抛异常。
+        输入: name: 数组名。
+        输出: 存在返回 True。
+        失败行为: 本方法不做 I/O，正常路径不抛异常。
         """
         return name in self.arrays
 
@@ -176,10 +166,7 @@ def merge_execution_summary(
       · summary: 运行摘要字典，就地修改。
       · task_fields: 布局 ``encode_execution_summary`` 给出的字段。
       · reserved: 通用层独占字段集合。
-    输出:
-      · 无返回值；未冲突的字段被写入。
-    失败行为:
-      · 任务字段命中保留名时抛 ``ValueError``，避免任务改写执行状态或输入身份。
+    失败行为: 任务字段命中保留名时抛 ``ValueError``，避免任务改写执行状态或输入身份。
     """
     for name, value in task_fields.items():
         if name in reserved:
@@ -216,10 +203,7 @@ class TrajectoryRecorder(Protocol):
           · robot_state: 首帧机器人实测状态。
           · task_sample: 首帧任务样本。
           · snapshot: 首帧场景快照。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 已存在动作记录时抛 ``TrajectoryFormatError``：初始化只能在无动作时执行一次。
+        失败行为: 已存在动作记录时抛 ``TrajectoryFormatError``：初始化只能在无动作时执行一次。
         """
         ...
 
@@ -239,10 +223,7 @@ class TrajectoryRecorder(Protocol):
           · next_task_sample: 执行后的任务样本。
           · snapshot: 执行后的场景快照，可为 None。
           · generation_diagnostics: 生成阶段的目标、速度解与源帧号；回放阶段为 None。
-        输出:
-          · 无返回值；调用一次动作计数加一，状态计数加一。
-        失败行为:
-          · 动作或状态形状不符、或诊断数组长度与动作数不一致时抛 ``TrajectoryFormatError``。
+        失败行为: 动作或状态形状不符、或诊断数组长度与动作数不一致时抛 ``TrajectoryFormatError``。
         """
         ...
 
@@ -255,10 +236,7 @@ class TrajectoryRecorder(Protocol):
           · run_directory: 输出目录。
           · summary: 摘要字典。
           · context: 运行上下文。
-        输出:
-          · 无返回值；异常退出路径也必须调用。
-        失败行为:
-          · 目录不可写时向上抛出 OSError，不吞掉。
+        失败行为: 目录不可写时向上抛出 OSError，不吞掉。
         """
         ...
 
@@ -273,12 +251,9 @@ class TaskArtifactLayout(Protocol):
     def describe_array_fields(self, run_kind: str) -> tuple[ArrayFieldSpec, ...]:
         """声明某类运行需要哪些数组字段。
 
-        输入:
-          · run_kind: 取 ``RUN_KINDS`` 之一。
-        输出:
-          · 返回字段说明元组；各阶段字段集合可以不同，不要求补齐到同一套。
-        失败行为:
-          · 未知运行类型时抛 ``TrajectoryFormatError``。
+        输入: run_kind: 取 ``RUN_KINDS`` 之一。
+        输出: 返回字段说明元组；各阶段字段集合可以不同，不要求补齐到同一套。
+        失败行为: 未知运行类型时抛 ``TrajectoryFormatError``。
         """
         ...
 
@@ -288,10 +263,8 @@ class TaskArtifactLayout(Protocol):
         输入:
           · task_sample: 某时刻的任务样本。
           · run_kind: 运行种类。
-        输出:
-          · 返回数组名到数组的映射，须与 ``describe_array_fields`` 一致。
-        失败行为:
-          · 样本缺必需数组或形状不符时抛 ``TrajectoryFormatError``。
+        输出: 返回数组名到数组的映射，须与 ``describe_array_fields`` 一致。
+        失败行为: 样本缺必需数组或形状不符时抛 ``TrajectoryFormatError``。
         """
         ...
 
@@ -301,10 +274,8 @@ class TaskArtifactLayout(Protocol):
         输入:
           · task_sample: 任务样本。
           · run_kind: 运行种类。
-        输出:
-          · 返回可落盘的接触事件结构，保留源整物体与生成运动 link 的区别。
-        失败行为:
-          · 事件结构不可序列化时抛 ``TrajectoryFormatError``。
+        输出: 返回可落盘的接触事件结构，保留源整物体与生成运动 link 的区别。
+        失败行为: 事件结构不可序列化时抛 ``TrajectoryFormatError``。
         """
         ...
 
@@ -314,34 +285,26 @@ class TaskArtifactLayout(Protocol):
         输入:
           · reference: 生成侧只读轨迹视图。
           · replay: 回放侧只读轨迹视图。
-        输出:
-          · 返回 ``{"progress_joint_max_error": 米}``；任务可另加旧字段供旧报告使用。
-        失败行为:
-          · 两侧缺该任务的推进数组时抛 ``TrajectoryFormatError``。
+        输出: 返回 ``{"progress_joint_max_error": 米}``；任务可另加旧字段供旧报告使用。
+        失败行为: 两侧缺该任务的推进数组时抛 ``TrajectoryFormatError``。
         """
         ...
 
     def normalize_replay_samples(self, samples: object) -> list:
         """把历史回放摘要里的误差字段归一化成本轮使用的通用字段。
 
-        输入:
-          · samples: 回放摘要的 ``samples`` 列表，可能是旧字段集合。
-        输出:
-          · 返回新列表；每项补上通用字段并保留原有键，无法转换的项原样返回。
-        失败行为:
-          · 输入不是列表时抛 ``TrajectoryFormatError``。
+        输入: samples: 回放摘要的 ``samples`` 列表，可能是旧字段集合。
+        输出: 返回新列表；每项补上通用字段并保留原有键，无法转换的项原样返回。
+        失败行为: 输入不是列表时抛 ``TrajectoryFormatError``。
         """
         ...
 
     def encode_execution_summary(self, task_sample: TaskSample) -> Mapping[str, object]:
         """把已经观测到的任务状态编码进运行摘要。
 
-        输入:
-          · task_sample: 本次运行的末次任务样本；只读，不调用验收器。
-        输出:
-          · 返回任务侧摘要字段，例如由 ``Open`` 谓词得出的闭合标志；没有可写字段时返回空映射。
-        失败行为:
-          · 样本缺该任务声明要用的谓词时抛 ``TrajectoryFormatError``，不得用默认值冒充读数。
+        输入: task_sample: 本次运行的末次任务样本；只读，不调用验收器。
+        输出: 返回任务侧摘要字段，例如由 ``Open`` 谓词得出的闭合标志；没有可写字段时返回空映射。
+        失败行为: 样本缺该任务声明要用的谓词时抛 ``TrajectoryFormatError``，不得用默认值冒充读数。
         """
         ...
 
@@ -351,8 +314,7 @@ class TaskArtifactLayout(Protocol):
         输入:
           · trajectory_arrays: 已加载的轨迹数组。
           · run_kind: 运行种类。
-        输出:
-          · 返回任务判定所需的只读视图。
+        输出: 返回任务判定所需的只读视图。
         失败行为:
           · 缺必需字段时抛 ``TrajectoryFormatError``；不用默认零数组填补。
         """
@@ -361,24 +323,18 @@ class TaskArtifactLayout(Protocol):
     def encode_task_assessment(self, task_assessment: TaskAssessment) -> Mapping[str, object]:
         """把任务判定编码成旧 CLI 要求的 JSON 字典。
 
-        输入:
-          · task_assessment: 任务判定结果。
-        输出:
-          · 返回可落盘的字典，字段集合由任务决定。
-        失败行为:
-          · 判定结果缺必需字段时抛 ``TrajectoryFormatError``。
+        输入: task_assessment: 任务判定结果。
+        输出: 返回可落盘的字典，字段集合由任务决定。
+        失败行为: 判定结果缺必需字段时抛 ``TrajectoryFormatError``。
         """
         ...
 
     def encode_task_replay_comparison(self, comparison: Mapping[str, object]) -> Mapping[str, object]:
         """把回放任务一致性结果编码成报告字段。
 
-        输入:
-          · comparison: 任务判定器给出的比较结果。
-        输出:
-          · 返回可落盘的字典，字段集合由任务决定。
-        失败行为:
-          · 输入含不可序列化值时抛 ``TrajectoryFormatError``。
+        输入: comparison: 任务判定器给出的比较结果。
+        输出: 返回可落盘的字典，字段集合由任务决定。
+        失败行为: 输入含不可序列化值时抛 ``TrajectoryFormatError``。
         """
         ...
 
@@ -390,9 +346,7 @@ class TaskArtifactLayout(Protocol):
         输入:
           · common_report: 通用层结论。
           · task_report: 任务层结论。
-        输出:
-          · 返回该任务布局的最终报告字典；通用结论不得被任务编码器改写。
-        失败行为:
-          · 两侧必需字段缺失时抛 ``TrajectoryFormatError``。
+        输出: 返回该任务布局的最终报告字典；通用结论不得被任务编码器改写。
+        失败行为: 两侧必需字段缺失时抛 ``TrajectoryFormatError``。
         """
         ...

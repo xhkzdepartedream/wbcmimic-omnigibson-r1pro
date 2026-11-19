@@ -49,10 +49,8 @@ def pose_at(x, y, z=0.0, yaw=0.0):
     输入:
       · x, y, z: 平移，单位 m。
       · yaw: 绕 z 轴偏航，单位 rad。
-    输出:
-      · 返回 (4, 4) 齐次变换。
-    失败行为:
-      · 输入非有限时由 NumPy 抛 ``ValueError``。
+    输出: 返回 (4, 4) 齐次变换。
+    失败行为: 输入非有限时由 NumPy 抛 ``ValueError``。
     """
     cos, sin = np.cos(yaw), np.sin(yaw)
     matrix = np.eye(4)
@@ -72,10 +70,8 @@ class FakeGroupScene:
           · joints: 对象名到关节位置的映射，缺省为空数组。
           · inside: 容器名到成员名集合的映射。
           · overlaps: 初始路径对集合。
-        输出:
-          · 返回已装好实体、Inside 关系与重叠的假场景。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回已装好实体、Inside 关系与重叠的假场景。
+        失败行为: 无显式失败行为。
         """
         self.poses = {name: np.array(matrix, dtype=float) for name, matrix in (poses or {}).items()}
         self.joints = {name: np.array(values, dtype=float) for name, values in (joints or {}).items()}
@@ -89,36 +85,26 @@ class FakeGroupScene:
     def resolve_scene_entity(self, description):
         """按选择子返回实体引用。
 
-        输入:
-          · description: 资产描述。
-        输出:
-          · 返回对应 ``EntityRef``。
-        失败行为:
-          · 对象不存在时由字典访问抛 ``KeyError``。
+        输入: description: 资产描述。
+        输出: 返回对应 ``EntityRef``。
+        失败行为: 对象不存在时由字典访问抛 ``KeyError``。
         """
         return EntityRef(object_name=description.selector)
 
     def validate_frame_reference(self, frame):
         """校验坐标系可读。
 
-        输入:
-          · frame: 待校验坐标系。
-        输出:
-          · 无返回值；静默通过。
-        失败行为:
-          · 本替身不抛异常。
+        输入: frame: 待校验坐标系。
+        失败行为: 本替身不抛异常。
         """
         return None
 
     def read_frame_pose_world(self, frame):
         """读取实体世界位姿副本。
 
-        输入:
-          · frame: 目标坐标系。
-        输出:
-          · 返回 (4, 4) 位姿副本。
-        失败行为:
-          · 对象不存在时抛 ``KeyError``。
+        输入: frame: 目标坐标系。
+        输出: 返回 (4, 4) 位姿副本。
+        失败行为: 对象不存在时抛 ``KeyError``。
         """
         self.pose_reads += 1
         return self.poses[frame.entity.object_name].copy()
@@ -126,12 +112,9 @@ class FakeGroupScene:
     def read_articulated_joint_positions(self, entity):
         """读取实体关节位置副本。
 
-        输入:
-          · entity: 目标实体。
-        输出:
-          · 返回关节位置数组副本；未登记时返回空数组。
-        失败行为:
-          · 本替身不抛异常。
+        输入: entity: 目标实体。
+        输出: 返回关节位置数组副本；未登记时返回空数组。
+        失败行为: 本替身不抛异常。
         """
         return self.joints.get(entity.object_name, np.zeros(0)).copy()
 
@@ -142,22 +125,17 @@ class FakeGroupScene:
           · end_effector: 手标识。
           · frame: 查询坐标系。
           · current_only: 是否只看当前步。
-        输出:
-          · 空元组。
-        失败行为:
-          · 本替身不抛异常。
+        输出: 空元组。
+        失败行为: 本替身不抛异常。
         """
         return ()
 
     def query_external_overlaps(self, entity):
         """返回该实体的外部重叠路径对。
 
-        输入:
-          · entity: 被查询实体。
-        输出:
-          · 返回路径对集合副本，已剔除自身路径。
-        失败行为:
-          · 本替身不抛异常。
+        输入: entity: 被查询实体。
+        输出: 返回路径对集合副本，已剔除自身路径。
+        失败行为: 本替身不抛异常。
         """
         own = {f"/World/{entity.object_name}/root"}
         return {(link, other) for link, other in self.overlaps if link in own and other not in own}
@@ -168,10 +146,8 @@ class FakeGroupScene:
         输入:
           · entity: 容器实体。
           · candidate_entities: 候选序列。
-        输出:
-          · 返回仍在内侧的实体元组。
-        失败行为:
-          · 本替身不抛异常。
+        输出: 返回仍在内侧的实体元组。
+        失败行为: 本替身不抛异常。
         """
         members = self.inside.get(entity.object_name, set())
         return tuple(item for item in candidate_entities if item.object_name in members)
@@ -182,46 +158,33 @@ class FakeGroupScene:
         输入:
           · predicate_spec: 谓词请求。
           · bindings: 绑定结果。
-        输出:
-          · 固定返回 True。
-        失败行为:
-          · 本替身不抛异常。
+        输出: 固定返回 True。
+        失败行为: 本替身不抛异常。
         """
         return True
 
     def list_entity_rigid_body_paths(self, entity):
         """返回实体的单条刚体路径。
 
-        输入:
-          · entity: 目标实体。
-        输出:
-          · 一格元组。
-        失败行为:
-          · 本替身不抛异常。
+        输入: entity: 目标实体。
+        输出: 一格元组。
+        失败行为: 本替身不抛异常。
         """
         return (f"/World/{entity.object_name}/root",)
 
     def clear_entity_velocities(self, entity):
         """记录被清零速度的实体。
 
-        输入:
-          · entity: 目标实体。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 本替身不抛异常。
+        输入: entity: 目标实体。
+        失败行为: 本替身不抛异常。
         """
         self.cleared.append(entity.object_name)
 
     def set_entity_pose_world(self, update):
         """写入实体根位姿。
 
-        输入:
-          · update: 位姿更新请求。
-        输出:
-          · 无返回值；更新内部位姿。
-        失败行为:
-          · 本替身不抛异常。
+        输入: update: 位姿更新请求。
+        失败行为: 本替身不抛异常。
         """
         self.poses[update.entity.object_name] = np.array(update.target_pose_world, dtype=float).copy()
         self.writes += 1
@@ -234,10 +197,7 @@ class FakeGroupScene:
           · updates: 位姿更新序列。
           · robot_root_pose_world: 机器人根位姿。
           · robot_joint_positions: 机器人关节位置。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 本替身不抛异常。
+        失败行为: 本替身不抛异常。
         """
         self.teleports = getattr(self, "teleports", 0) + 1
         for update in updates:
@@ -253,12 +213,9 @@ class FakeGroupScene:
     def list_scene_entities(self, scope):
         """枚举全部实体。
 
-        输入:
-          · scope: 枚举范围。
-        输出:
-          · 返回全部实体引用元组。
-        失败行为:
-          · 本替身不抛异常。
+        输入: scope: 枚举范围。
+        输出: 返回全部实体引用元组。
+        失败行为: 本替身不抛异常。
         """
         return tuple(EntityRef(object_name=name) for name in self.poses)
 
@@ -272,10 +229,8 @@ class FakeRobot:
         输入:
           · scene: 假场景。
           · name: 机器人对象名。
-        输出:
-          · 返回替身实例。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回替身实例。
+        失败行为: 无显式失败行为。
         """
         self.scene = scene
         self.name = name
@@ -292,12 +247,8 @@ class FakeRobot:
     def controller_contract(self):
         """返回动作映射所需的控制器契约。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回含动作索引与基座限位的字典。
-        失败行为:
-          · 本替身不抛异常。
+        输出: 返回含动作索引与基座限位的字典。
+        失败行为: 本替身不抛异常。
         """
         return {
             "action_idx": {
@@ -312,12 +263,8 @@ class FakeRobot:
     def set_base_pose_world(self, matrix):
         """写入机器人根位姿。
 
-        输入:
-          · matrix: (4, 4) 世界位姿。
-        输出:
-          · 无返回值；同步到场景。
-        失败行为:
-          · 无显式失败行为。
+        输入: matrix: (4, 4) 世界位姿。
+        失败行为: 无显式失败行为。
         """
         self.pose = np.array(matrix, dtype=float).copy()
         self.scene.poses[self.name] = self.pose.copy()
@@ -325,20 +272,15 @@ class FakeRobot:
     def joint_state_for_replay(self):
         """返回重播写入用关节位置：替身返回零向量。
 
-        输出:
-          · 长度 27 的零向量。
+        输出: 长度 27 的零向量。
         """
         return np.zeros(27)
 
     def read(self):
         """返回最小的实测状态字典。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 含底盘位姿、全部关节与两手末端世界位姿的字典。
-        失败行为:
-          · 本替身不抛异常。
+        输出: 含底盘位姿、全部关节与两手末端世界位姿的字典。
+        失败行为: 本替身不抛异常。
         """
         return {
             "T_world_base": self.pose.copy(),
@@ -349,12 +291,9 @@ class FakeRobot:
     def relative_eef(self, arm):
         """返回该手的相对末端位姿。
 
-        输入:
-          · arm: ``left`` 或 ``right``。
-        输出:
-          · 返回 4×4 单位位姿。
-        失败行为:
-          · 臂名非法时抛 ``KeyError``。
+        输入: arm: ``left`` 或 ``right``。
+        输出: 返回 4×4 单位位姿。
+        失败行为: 臂名非法时抛 ``KeyError``。
         """
         if arm not in ("left", "right"):
             raise KeyError(arm)
@@ -363,24 +302,17 @@ class FakeRobot:
     def q21(self, state):
         """返回 21 维零速度坐标。
 
-        输入:
-          · state: 忽略。
-        输出:
-          · 返回长度 21 的零数组。
-        失败行为:
-          · 本替身不抛异常。
+        输入: state: 忽略。
+        输出: 返回长度 21 的零数组。
+        失败行为: 本替身不抛异常。
         """
         return np.zeros(21)
 
     def act(self, action):
         """记录一次动作。
 
-        输入:
-          · action: 23 维动作。
-        输出:
-          · 无返回值；步数加一。
-        失败行为:
-          · 本替身不抛异常。
+        输入: action: 23 维动作。
+        失败行为: 本替身不抛异常。
         """
         vector = np.asarray(action, dtype=np.float64)
         if vector.shape != (23,):
@@ -395,10 +327,8 @@ def make_manifest(strategy, parameters):
     输入:
       · strategy: 策略标识。
       · parameters: 初始化参数字典。
-    输出:
-      · 返回 ``TaskManifest``。
-    失败行为:
-      · 无显式失败行为。
+    输出: 返回 ``TaskManifest``。
+    失败行为: 无显式失败行为。
     """
     from wbog.contracts.scene_entities import AssetDescription
 
@@ -433,12 +363,8 @@ def make_manifest(strategy, parameters):
 def bindings_for():
     """构造柜体与机器人的绑定。
 
-    输入:
-      · 无外部输入。
-    输出:
-      · 返回 ``TaskBindings``。
-    失败行为:
-      · 无显式失败行为。
+    输出: 返回 ``TaskBindings``。
+    失败行为: 无显式失败行为。
     """
     return TaskBindings(
         entities={
@@ -452,12 +378,9 @@ def bindings_for():
 def scene_with_members(nested=True):
     """构造带柜体、机器人与柜内成员的假场景。
 
-    输入:
-      · nested: 是否把球放进盒子形成嵌套容器。
-    输出:
-      · 返回已摆好位姿的假场景。
-    失败行为:
-      · 无显式失败行为。
+    输入: nested: 是否把球放进盒子形成嵌套容器。
+    输出: 返回已摆好位姿的假场景。
+    失败行为: 无显式失败行为。
     """
     poses = {
         CABINET: pose_at(4.0, 6.0, yaw=0.2),
@@ -486,10 +409,8 @@ def explicit_request(object_xy=(0.0, 0.0, 0.0), object_yaw=0.0,
       · object_yaw: 柜体偏航，单位 rad。
       · robot_xy: 机器人世界平移，单位 m。
       · robot_yaw: 机器人偏航，单位 rad。
-    输出:
-      · 返回 ``InitializationRequest``。
-    失败行为:
-      · 无显式失败行为。
+    输出: 返回 ``InitializationRequest``。
+    失败行为: 无显式失败行为。
     """
     return InitializationRequest(
         strategy_id="explicit_task_poses",
@@ -508,12 +429,7 @@ class GroupGeometryTest(unittest.TestCase):
     def test_member_relative_pose_preserved(self):
         """偏心成员随柜体搬移后相对位姿保持不变。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言相对位姿差在 1e-12 内。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         cabinet = pose_at(4.0, 6.0, yaw=0.2)
         member = pose_at(4.6, 6.3, z=0.4, yaw=-0.7)
@@ -529,12 +445,7 @@ class GroupGeometryTest(unittest.TestCase):
     def test_yaw_does_not_rotate_about_world_origin(self):
         """偏航只绕实体自身原点，不把实体位置绕世界原点旋转。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言位置只发生请求的世界平移。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         cabinet = pose_at(4.0, 6.0, yaw=0.3)
         target = planar_pose(cabinet, [0.0, 0.0, 0.0], 0.5)
@@ -545,12 +456,7 @@ class GroupGeometryTest(unittest.TestCase):
     def test_plan_does_not_mutate_baseline(self):
         """计划阶段不修改基线数组。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言位姿与关节数组逐元素不变。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -570,12 +476,7 @@ class GroupGeometryTest(unittest.TestCase):
     def test_plan_independent_of_update_order(self):
         """同一计划不因实体更新顺序改变结果。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言两次计划给出的目标字典相同。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -596,12 +497,7 @@ class MemberSelectionTest(unittest.TestCase):
     def test_empty_cabinet_has_no_members(self):
         """空柜体的成员集为空。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成员为空。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = FakeGroupScene(
             poses={CABINET: np.eye(4), ROBOT: pose_at(1.0, 0.0)},
@@ -615,12 +511,7 @@ class MemberSelectionTest(unittest.TestCase):
     def test_nested_members_collected_without_robot(self):
         """嵌套容器内的物体被递归收集，机器人不进入成员组。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成员为盒子与球，且不含柜体与机器人。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members(nested=True)
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -633,12 +524,7 @@ class MemberSelectionTest(unittest.TestCase):
     def test_duplicate_candidates_are_not_duplicated(self):
         """候选重复出现时成员仍只入组一次。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成员数等于去重后的数量。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members(nested=False)
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -653,12 +539,7 @@ class IndependentPoseTest(unittest.TestCase):
     def test_robot_only_change_keeps_cabinet_anchor(self):
         """只改机器人时柜体目标不变，机器人首状态改变。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言柜体目标相等、机器人目标不同。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -676,12 +557,7 @@ class IndependentPoseTest(unittest.TestCase):
     def test_cabinet_only_change_does_not_move_robot(self):
         """只改柜体时机器人初态不被同一 D 搬移。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言机器人目标等于其原位姿。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -702,10 +578,8 @@ class RandomSamplingTest(unittest.TestCase):
         输入:
           · seed: 随机种子。
           · bounds: 可选的区间覆盖。
-        输出:
-          · 返回 ``InitializationRequest``。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回 ``InitializationRequest``。
+        失败行为: 无显式失败行为。
         """
         parameters = {
             "object_xy_offset_bounds_m": [[-0.15, -0.05], [-0.08, 0.08]],
@@ -720,12 +594,7 @@ class RandomSamplingTest(unittest.TestCase):
     def test_same_seed_reproduces_plan(self):
         """同基线同请求同种子产生相同计划。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言两次采样偏移完全相等。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("random_task_poses", {}))
@@ -739,12 +608,7 @@ class RandomSamplingTest(unittest.TestCase):
     def test_different_seed_changes_a_pose(self):
         """不同种子至少改变一个位姿。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言采样偏移不同。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("random_task_poses", {}))
@@ -758,12 +622,7 @@ class RandomSamplingTest(unittest.TestCase):
     def test_samples_stay_inside_bounds(self):
         """采样结果落在请求区间内。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言六个分量都在区间内。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("random_task_poses", {}))
@@ -780,12 +639,7 @@ class RandomSamplingTest(unittest.TestCase):
     def test_zero_seed_is_legal(self):
         """零种子可用于随机策略。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言计划生成成功且种子记录为 0。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("random_task_poses", {}))
@@ -797,12 +651,7 @@ class RandomSamplingTest(unittest.TestCase):
     def test_missing_seed_fails_before_scene_write(self):
         """随机策略缺种子时在任何场景写入之前失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言抛错且场景未被写入。
-        失败行为:
-          · 未抛错时断言失败。
+        失败行为: 未抛错时断言失败。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("random_task_poses", {}))
@@ -822,12 +671,7 @@ class RequestValidationTest(unittest.TestCase):
     def test_reversed_bounds_rejected(self):
         """反向区间在加载阶段被拒绝。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言抛 ``UnsupportedInitializationStrategy``。
-        失败行为:
-          · 未抛错时断言失败。
+        失败行为: 未抛错时断言失败。
         """
         payload = {
             "strategy_id": "random_task_poses",
@@ -845,12 +689,7 @@ class RequestValidationTest(unittest.TestCase):
     def test_nonzero_z_offset_rejected(self):
         """显式平移的 z 偏移必须为零。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言抛错。
-        失败行为:
-          · 未抛错时断言失败。
+        失败行为: 未抛错时断言失败。
         """
         payload = {
             "strategy_id": "explicit_task_poses",
@@ -867,12 +706,7 @@ class RequestValidationTest(unittest.TestCase):
     def test_random_strategy_without_seed_rejected(self):
         """随机策略缺种子时加载失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言抛错。
-        失败行为:
-          · 未抛错时断言失败。
+        失败行为: 未抛错时断言失败。
         """
         payload = {
             "strategy_id": "random_task_poses",
@@ -889,12 +723,7 @@ class RequestValidationTest(unittest.TestCase):
     def test_sample_request_files_are_valid(self):
         """随仓库提供的请求样例都能通过校验。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言六个样例全部可加载。
-        失败行为:
-          · 任一样例非法时抛错。
+        失败行为: 任一样例非法时抛错。
         """
         from pathlib import Path
 
@@ -910,12 +739,7 @@ class CollisionGranularityTest(unittest.TestCase):
     def test_intra_group_overlap_is_not_new(self):
         """柜体与成员之间的重叠不计入新增外部碰撞。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言稳定前检查通过。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -932,12 +756,7 @@ class CollisionGranularityTest(unittest.TestCase):
     def test_robot_hitting_cabinet_is_detected(self):
         """机器人撞柜体属于新增外部碰撞。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言检查不通过且记录路径对。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -956,12 +775,7 @@ class CollisionGranularityTest(unittest.TestCase):
     def test_member_hitting_wall_is_detected(self):
         """成员新增撞墙被检出。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言检查不通过。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -977,12 +791,7 @@ class CollisionGranularityTest(unittest.TestCase):
     def test_failed_before_settling_runs_zero_settle_steps(self):
         """稳定前拒绝时稳定步数为零。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言报告字段与运行时步数。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -1008,12 +817,8 @@ class ApplyVerificationTest(unittest.TestCase):
     def _empty_cabinet_scene(self):
         """构造空柜、机器人、柜体原有撞墙的场景。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回假场景。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回假场景。
+        失败行为: 无显式失败行为。
         """
         return FakeGroupScene(
             poses={CABINET: pose_at(4.0, 6.0, yaw=0.2), ROBOT: pose_at(3.0, 5.0, yaw=-0.1)},
@@ -1025,12 +830,7 @@ class ApplyVerificationTest(unittest.TestCase):
     def test_zero_offset_with_preexisting_collision_passes(self):
         """空柜零偏移：柜体原有重叠不算新增。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言稳定前检查通过。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = self._empty_cabinet_scene()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -1046,12 +846,7 @@ class ApplyVerificationTest(unittest.TestCase):
     def test_empty_cabinet_new_collision_still_rejected(self):
         """空柜零偏移时新增碰撞仍被拒绝。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言检查失败且原因正确。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = self._empty_cabinet_scene()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -1069,12 +864,7 @@ class ApplyVerificationTest(unittest.TestCase):
     def test_cabinet_orientation_uses_radian_threshold(self):
         """柜体 0.005 rad 朝向误差通过角度门槛，不按位置容差判失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言检查通过。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = self._empty_cabinet_scene()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -1094,12 +884,7 @@ class ApplyVerificationTest(unittest.TestCase):
     def test_robot_pose_not_applied_rejected_with_zero_settle(self):
         """机器人根位姿没写进场景时稳定前拒绝且稳定步数为零。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言原因、稳定步数与执行器步数。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = self._empty_cabinet_scene()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -1122,12 +907,7 @@ class ApplyVerificationTest(unittest.TestCase):
     def test_robot_orientation_mismatch_rejected(self):
         """机器人位置到位但朝向不符时仍拒绝。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言原因与朝向误差。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = self._empty_cabinet_scene()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -1153,12 +933,8 @@ class NoWriteRobot(FakeRobot):
     def set_base_pose_world(self, matrix):
         """只更新替身自己的位姿，不改场景。
 
-        输入:
-          · matrix: (4, 4) 世界位姿。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 无显式失败行为。
+        输入: matrix: (4, 4) 世界位姿。
+        失败行为: 无显式失败行为。
         """
         self.pose = np.array(matrix, dtype=float).copy()
 
@@ -1169,12 +945,7 @@ class RigidMemberReportTest(unittest.TestCase):
     def test_rigid_member_is_not_queried_for_joints(self):
         """无关节成员不会被查关节，位姿仍写入报告。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言报告只含柜体关节、成员位姿已记录、成员关节读取未发生。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = StrictMemberScene()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -1199,12 +970,8 @@ class StrictMemberScene(FakeGroupScene):
     def __init__(self):
         """构造含柜体、机器人与一个无关节成员的场景。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回已摆好位姿的场景。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回已摆好位姿的场景。
+        失败行为: 无显式失败行为。
         """
         super().__init__(
             poses={CABINET: pose_at(4.0, 6.0, yaw=0.2), ROBOT: pose_at(3.0, 5.0, yaw=-0.1),
@@ -1218,12 +985,9 @@ class StrictMemberScene(FakeGroupScene):
     def read_articulated_joint_positions(self, entity):
         """柜体返回关节位置，其他对象模拟 OmniGibson 的断言。
 
-        输入:
-          · entity: 目标实体。
-        输出:
-          · 柜体返回关节数组。
-        失败行为:
-          · 非柜体实体抛 ``AssertionError``，与 OG 对无关节实体的行为一致。
+        输入: entity: 目标实体。
+        输出: 柜体返回关节数组。
+        失败行为: 非柜体实体抛 ``AssertionError``，与 OG 对无关节实体的行为一致。
         """
         if entity.object_name != CABINET:
             self.rigid_joint_reads.append(entity.object_name)
@@ -1237,12 +1001,8 @@ class AfterSettlingTest(unittest.TestCase):
     def _prepare(self):
         """构造已执行的计划与场景。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回 ``(scene, initializer, bindings, baseline, plan)``。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回 ``(scene, initializer, bindings, baseline, plan)``。
+        失败行为: 无显式失败行为。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("explicit_task_poses", {}))
@@ -1261,12 +1021,7 @@ class AfterSettlingTest(unittest.TestCase):
     def test_lost_member_detected(self):
         """成员离开柜体内部时稳定后检查失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言原因为关系变化。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene, initializer, bindings, baseline, plan = self._prepare()
         scene.inside[CABINET] = set()
@@ -1278,12 +1033,7 @@ class AfterSettlingTest(unittest.TestCase):
     def test_cabinet_orientation_drift_detected(self):
         """柜体朝向漂移被检出。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言检查失败且记录朝向误差。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene, initializer, bindings, baseline, plan = self._prepare()
         scene.poses[CABINET] = scene.poses[CABINET] @ planar_pose(np.eye(4), [0.0, 0.0, 0.0], 0.2)
@@ -1295,12 +1045,7 @@ class AfterSettlingTest(unittest.TestCase):
     def test_joint_change_detected(self):
         """柜体关节改变被检出。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言检查失败。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene, initializer, bindings, baseline, plan = self._prepare()
         scene.joints[CABINET] = np.array([0.13, 0.0])
@@ -1310,12 +1055,7 @@ class AfterSettlingTest(unittest.TestCase):
     def test_robot_drift_detected(self):
         """机器人根位姿漂移被检出。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言检查失败并记录机器人误差。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene, initializer, bindings, baseline, plan = self._prepare()
         scene.poses[ROBOT] = scene.poses[ROBOT].copy()
@@ -1328,12 +1068,7 @@ class AfterSettlingTest(unittest.TestCase):
     def test_member_settle_change_reported_separately(self):
         """稳定后成员小幅移动单独报告，不冒充搬移前几何错误。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言两类误差都有字段。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene, initializer, bindings, baseline, plan = self._prepare()
         before = initializer.check_initial_state_before_settling(scene, bindings, baseline, plan)
@@ -1351,12 +1086,7 @@ class ArchiveTest(unittest.TestCase):
     def test_archive_records_complete_plan(self):
         """归档写出策略、种子、采样偏移、成员、基线与计划位姿。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言关键字段非空且可序列化。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         scene = scene_with_members()
         initializer = CloseDrawerInitializer(make_manifest("random_task_poses", {}))
@@ -1399,12 +1129,7 @@ class TaskConfigTest(unittest.TestCase):
     def test_random_placement_config_loads(self):
         """新清单声明机器人角色、整组策略与全场景候选。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言角色、策略与候选范围。
-        失败行为:
-          · 加载或断言失败时抛错。
+        失败行为: 加载或断言失败时抛错。
         """
         from wbog.config.task_manifest import load_task_manifest
         from wbog.tasks.close_drawer import build_close_drawer_components
@@ -1426,12 +1151,7 @@ class ReplayWiringTest(unittest.TestCase):
     def test_build_context_preserves_zero_seed(self):
         """生成上下文里的 0 种子被原样带进回放上下文。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言 ``random_seed`` 为 0 而非 None，缺键时为 None。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.pipelines.action_replay import _build_context
 
@@ -1451,12 +1171,7 @@ class ReplayWiringTest(unittest.TestCase):
     def test_replay_cli_passes_task_config(self):
         """回放入口把 ``--task-config`` 传给任务装配函数。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言装配函数收到该路径，且流程以 COMPLETED 结束。
-        失败行为:
-          · 未传或流程异常时断言失败。
+        失败行为: 未传或流程异常时断言失败。
         """
         import sys
         from unittest import mock
@@ -1472,10 +1187,8 @@ class ReplayWiringTest(unittest.TestCase):
             输入:
               · seed: 种子清单。
               · task_config: 任务清单路径。
-            输出:
-              · 返回 ``(manifest, components)``。
-            失败行为:
-              · 本替身不抛异常。
+            输出: 返回 ``(manifest, components)``。
+            失败行为: 本替身不抛异常。
             """
             seen["task_config"] = task_config
             return manifest, type("C", (), {})()
@@ -1506,12 +1219,7 @@ class ReplayWiringTest(unittest.TestCase):
     def test_replay_cli_default_keeps_old_manifest(self):
         """不传 ``--task-config`` 时装配函数收到 None，旧默认不变。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言装配函数的第二个参数为 None。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         import sys
         from unittest import mock
@@ -1527,10 +1235,8 @@ class ReplayWiringTest(unittest.TestCase):
             输入:
               · seed: 种子清单。
               · task_config: 任务清单路径。
-            输出:
-              · 返回 ``(manifest, components)``。
-            失败行为:
-              · 本替身不抛异常。
+            输出: 返回 ``(manifest, components)``。
+            失败行为: 本替身不抛异常。
             """
             seen["task_config"] = task_config
             return manifest, type("C", (), {})()
@@ -1560,12 +1266,7 @@ class CliConflictTest(unittest.TestCase):
     def test_conflict_reports_error(self):
         """同时给出 ``--translation`` 与 ``--initialization-request`` 时报参数冲突。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言解析器以 SystemExit 退出。
-        失败行为:
-          · 未退出时断言失败。
+        失败行为: 未退出时断言失败。
         """
         import sys
         from unittest import mock

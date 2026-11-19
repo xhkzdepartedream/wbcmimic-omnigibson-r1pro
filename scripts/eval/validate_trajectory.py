@@ -42,12 +42,8 @@ whole_behavior_task_success_required: false
 def main():
     """解析参数、跑结构检查与任务判定并写三份判定文件。
 
-    输入:
-      · 无外部输入；参数来自命令行。
-    输出:
-      · 打印检查字典，返回 0。
-    失败行为:
-      · 产物缺失或字段不符时由底层抛错，进程以非零码退出。
+    输出: 打印检查字典，返回 0。
+    失败行为: 产物缺失或字段不符时由底层抛错，进程以非零码退出。
     """
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("run", type=Path)

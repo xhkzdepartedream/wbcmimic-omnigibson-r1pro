@@ -23,12 +23,8 @@ class Rect2D:
     def corners(self) -> np.ndarray:
         """返回矩形四个世界角点。
 
-        输入:
-          · 无外部输入，使用实例的中心、半长与偏航。
-        输出:
-          · 返回形状 (4, 2) 的世界坐标角点数组，顺序为左下、右下、右上、左上。
-        失败行为:
-          · 半长或中心形状非法时由 NumPy 广播报错。
+        输出: 返回形状 (4, 2) 的世界坐标角点数组，顺序为左下、右下、右上、左上。
+        失败行为: 半长或中心形状非法时由 NumPy 广播报错。
         """
         yaw = float(self.yaw_rad)
         cos_yaw = float(np.cos(yaw))
@@ -42,12 +38,9 @@ class Rect2D:
     def z_overlaps(self, other: "Rect2D") -> bool:
         """判断自身与另一个矩形是否有垂向重叠。
 
-        输入:
-          · other: 另一个带可选高度区间的世界系矩形。
-        输出:
-          · 两边均给出高度区间时返回区间是否相交；任一边未给出时返回 True。
-        失败行为:
-          · 区间上下界非法时返回 False。
+        输入: other: 另一个带可选高度区间的世界系矩形。
+        输出: 两边均给出高度区间时返回区间是否相交；任一边未给出时返回 True。
+        失败行为: 区间上下界非法时返回 False。
         """
         if self.z_range_m is None or other.z_range_m is None:
             return True
@@ -71,10 +64,8 @@ class FootprintRect2D:
         输入:
           · root_xy: 角色根世界平面位置，单位 m，长度 2。
           · root_yaw: 角色根世界偏航，单位 rad。
-        输出:
-          · 返回世界系 ``Rect2D``，高度区间原样保留。
-        失败行为:
-          · 位置长度不是 2 时由 NumPy 广播报错。
+        输出: 返回世界系 ``Rect2D``，高度区间原样保留。
+        失败行为: 位置长度不是 2 时由 NumPy 广播报错。
         """
         yaw = float(root_yaw)
         rotation = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
@@ -104,10 +95,8 @@ def _rects_intersect(first: Rect2D, second: Rect2D, margin_m: float) -> bool:
     输入:
       · first / second: 世界系有向矩形。
       · margin_m: 判定外扩余量，单位 m，可为 0。
-    输出:
-      · 相交（含仅相切在 margin 内）返回 True，否则返回 False。
-    失败行为:
-      · 矩形数据形状非法时由 NumPy 报错。
+    输出: 相交（含仅相切在 margin 内）返回 True，否则返回 False。
+    失败行为: 矩形数据形状非法时由 NumPy 报错。
     """
     if not first.z_overlaps(second):
         return False
@@ -141,10 +130,8 @@ def _footprint_supported(rect: Rect2D, tree: cKDTree, tolerance_m: float) -> boo
       · rect: 世界系足迹矩形，通常是一条接地 link。
       · tree: 支撑点的 K-D 树。
       · tolerance_m: 允许的最近支撑点距离，单位 m。
-    输出:
-      · 全部网格点被覆盖返回 True，否则返回 False。
-    失败行为:
-      · 矩形半长非正或支撑树为空时由 NumPy／SciPy 报错。
+    输出: 全部网格点被覆盖返回 True，否则返回 False。
+    失败行为: 矩形半长非正或支撑树为空时由 NumPy／SciPy 报错。
     """
     half = np.asarray(rect.half_extents_m, dtype=np.float64)
     steps = np.maximum(2, np.ceil(half / max(float(tolerance_m), 0.05)).astype(int))
@@ -162,12 +149,9 @@ def _footprint_supported(rect: Rect2D, tree: cKDTree, tolerance_m: float) -> boo
 def _rect_transforms(tolerance_m: float):
     """构造局部有向矩形到世界有向矩形的变换器。
 
-    输入:
-      · tolerance_m: 预留的支撑容差参数，仅用于保持调用签名一致。
-    输出:
-      · 返回可调用的 ``transform`` 变换器。
-    失败行为:
-      · 无显式失败行为，参数不被本函数使用。
+    输入: tolerance_m: 预留的支撑容差参数，仅用于保持调用签名一致。
+    输出: 返回可调用的 ``transform`` 变换器。
+    失败行为: 无显式失败行为，参数不被本函数使用。
     """
     def transform(footprints: Sequence[FootprintRect2D], xy: np.ndarray, yaw: float):
         """把一组局部足迹变换成世界矩形。
@@ -176,10 +160,8 @@ def _rect_transforms(tolerance_m: float):
           · footprints: 角色局部系足迹矩形序列。
           · xy: 角色根世界平面位置，单位 m。
           · yaw: 角色根世界偏航，单位 rad。
-        输出:
-          · 返回与输入等长的世界系 ``Rect2D`` 元组。
-        失败行为:
-          · 足迹元素缺少变换方法时抛 AttributeError。
+        输出: 返回与输入等长的世界系 ``Rect2D`` 元组。
+        失败行为: 足迹元素缺少变换方法时抛 AttributeError。
         """
         return tuple(item.to_world(xy, yaw) for item in footprints)
     return transform
@@ -194,10 +176,7 @@ class _ObstacleIndex:
         输入:
           · obstacles: 世界系障碍矩形序列。
           · cell_m: 网格边长，单位 m。
-        输出:
-          · 无返回值，实例持有网格字典与障碍序列。
-        失败行为:
-          · 网格边长非正时抛 ValueError。
+        失败行为: 网格边长非正时抛 ValueError。
         """
         if cell_m <= 0:
             raise ValueError("障碍网格边长必须为正")
@@ -214,10 +193,8 @@ class _ObstacleIndex:
         输入:
           · rect: 世界系有向矩形。
           · margin_m: 包围盒外扩余量，单位 m，保证近邻不被漏查。
-        输出:
-          · 返回 ``(cell_x, cell_y)`` 整数键列表。
-        失败行为:
-          · 矩形数据非法时由 NumPy 报错。
+        输出: 返回 ``(cell_x, cell_y)`` 整数键列表。
+        失败行为: 矩形数据非法时由 NumPy 报错。
         """
         corners = rect.corners()
         low = corners.min(axis=0) - float(margin_m)
@@ -233,12 +210,8 @@ class _ObstacleIndex:
     def __len__(self) -> int:
         """返回障碍矩形条数。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回索引里保存的障碍矩形数量。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回索引里保存的障碍矩形数量。
+        失败行为: 无显式失败行为。
         """
         return len(self._obstacles)
 
@@ -248,10 +221,8 @@ class _ObstacleIndex:
         输入:
           · rects: 待检查的世界系足迹矩形。
           · margin_m: 相交判定外扩余量，单位 m。
-        输出:
-          · 有相交返回 True，否则返回 False。
-        失败行为:
-          · 矩形数据非法时由 ``_rects_intersect`` 抛异常。
+        输出: 有相交返回 True，否则返回 False。
+        失败行为: 矩形数据非法时由 ``_rects_intersect`` 抛异常。
         """
         for rect in rects:
             for key in self._keys(rect, margin_m):
@@ -268,10 +239,8 @@ def _footprints_supported(rects: Sequence[Rect2D], tree: cKDTree, tolerance_m: f
       · rects: 需要被支撑覆盖的世界系足迹矩形序列。
       · tree: 支撑点的 K-D 树。
       · tolerance_m: 允许的最近支撑点距离，单位 m。
-    输出:
-      · 全部矩形都被覆盖返回 True；空序列视为 True。
-    失败行为:
-      · 单个矩形数据非法时由 ``_footprint_supported`` 抛错。
+    输出: 全部矩形都被覆盖返回 True；空序列视为 True。
+    失败行为: 单个矩形数据非法时由 ``_footprint_supported`` 抛错。
     """
     return all(_footprint_supported(rect, tree, tolerance_m) for rect in rects)
 
@@ -308,10 +277,8 @@ def sample_constrained_room_layout(
       · object_footprints / robot_footprints: 角色局部系带偏置足迹矩形集合。
       · object_ground_footprints / robot_ground_footprints: 仅用于支撑判断的接地足迹；None 时用全部足迹。
       · 其余参数与旧版相同。
-    输出:
-      · LayoutSample，stats 含尝试和排除计数。
-    失败行为:
-      · 候选为空或预算耗尽时抛 ValueError，不回退源位姿。
+    输出: LayoutSample，stats 含尝试和排除计数。
+    失败行为: 候选为空或预算耗尽时抛 ValueError，不回退源位姿。
     """
     object_points = np.asarray(object_support_xy, dtype=np.float64).reshape(-1, 2)
     robot_points = np.asarray(robot_support_xy, dtype=np.float64).reshape(-1, 2)

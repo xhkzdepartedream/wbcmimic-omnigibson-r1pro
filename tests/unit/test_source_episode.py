@@ -17,12 +17,9 @@ from wbog.storage.behavior_r1pro_demonstrations import load_behavior_demonstrati
 def source_episode(episode: int = 543):
     """按 episode 编号取种子清单。
 
-    输入:
-      · episode: 543 或 577 等已登记的 episode。
-    输出:
-      · 返回 ``SeedManifest``。
-    失败行为:
-      · 未登记的 episode 抛 ``SeedManifestError``。
+    输入: episode: 543 或 577 等已登记的 episode。
+    输出: 返回 ``SeedManifest``。
+    失败行为: 未登记的 episode 抛 ``SeedManifestError``。
     """
     return load_seed_manifest(episode)
 
@@ -30,12 +27,9 @@ def source_episode(episode: int = 543):
 def load_episode(episode: int):
     """加载该 episode 的动作与状态数组。
 
-    输入:
-      · episode: episode 编号。
-    输出:
-      · 返回 ``(actions, states)`` 两个数组。
-    失败行为:
-      · 源数据缺失、乱序或含非法值时抛 ``ValueError``。
+    输入: episode: episode 编号。
+    输出: 返回 ``(actions, states)`` 两个数组。
+    失败行为: 源数据缺失、乱序或含非法值时抛 ``ValueError``。
     """
     return load_behavior_demonstration_arrays(load_seed_manifest(episode))
 
@@ -46,10 +40,8 @@ def configuration(resolution: int = 256, instance_id: int = 188):
     输入:
       · resolution: 相机分辨率。
       · instance_id: 场景实例号；给出时覆盖清单默认值。
-    输出:
-      · 返回环境配置字典。
-    失败行为:
-      · 平台路径或清单字段非法时抛 ``SeedManifestError``。
+    输出: 返回环境配置字典。
+    失败行为: 平台路径或清单字段非法时抛 ``SeedManifestError``。
     """
     config = build_behavior_environment_config(
         resolution=resolution, manifest=load_seed_manifest(543)
@@ -63,12 +55,8 @@ def configuration(resolution: int = 256, instance_id: int = 188):
 def episode543():
     """加载 ep543 的动作与状态数组。
 
-    输入:
-      · 无参数。
-    输出:
-      · 返回 ``(actions, states)``。
-    失败行为:
-      · 源数据非法时抛 ``ValueError``。
+    输出: 返回 ``(actions, states)``。
+    失败行为: 源数据非法时抛 ``ValueError``。
     """
     return load_episode(543)
 

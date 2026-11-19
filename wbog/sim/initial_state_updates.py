@@ -20,8 +20,6 @@ def apply_robot_root_pose(runtime, pose_4x4):
     输入:
       · runtime: 提供 ``set_base_pose_world`` 或 ``set_base`` 的机器人执行器。
       · pose_4x4: 形状 (4, 4) 的目标世界位姿矩阵。
-    输出:
-      · 无返回值；调用运行时写入接口，由该接口在写入后刷新内部几何。
     失败行为:
       · 位姿非有限或不是 4x4 时抛 ``ValueError``；运行时两个接口都不可用或写入失败时抛 ``RuntimeError``。
     """
@@ -45,10 +43,8 @@ def apply_entity_pose_updates(scene, updates):
     输入:
       · scene: 实现了 ``SceneAccess.set_entity_pose_world`` 的场景接口。
       · updates: ``EntityPoseUpdate`` 序列，顺序即写入顺序。
-    输出:
-      · 返回实际写入的更新数量。
-    失败行为:
-      · 任一更新位姿非法或写入失败时异常原样抛出，不吞掉已写入部分。
+    输出: 返回实际写入的更新数量。
+    失败行为: 任一更新位姿非法或写入失败时异常原样抛出，不吞掉已写入部分。
     """
     # 先全部校验再写入：任一计划位姿非法时不能留下"搬了一半"的场景。
     for update in updates:
@@ -71,8 +67,7 @@ def hold_robot_for_steps(runtime, steps, gripper_commands=None):
       · runtime: 提供 ``read`` / ``q21`` / ``controller_contract`` / ``act`` 的机器人运行时。
       · steps: 稳定步数，必须为非负整数。
       · gripper_commands: 每步原样写进动作的源夹爪命令映射，steps 大于 0 时必填。
-    输出:
-      · 返回实际执行的步数。
+    输出: 返回实际执行的步数。
     失败行为:
       · steps 为负数或 steps 大于 0 且缺夹爪命令时抛 ``ValueError``；执行器读写失败时异常原样抛出。
     """
@@ -102,10 +97,8 @@ def clear_plan_velocities(scene, entities):
     输入:
       · scene: 场景接口。
       · entities: ``EntityRef`` 序列。
-    输出:
-      · 返回实际清零的实体数量。
-    失败行为:
-      · 后端不支持速度写入时由场景接口抛 ``SceneBindingError``，不吞掉失败。
+    输出: 返回实际清零的实体数量。
+    失败行为: 后端不支持速度写入时由场景接口抛 ``SceneBindingError``，不吞掉失败。
     """
     cleared = 0
     for entity in entities:
@@ -126,11 +119,7 @@ def apply_poses_with_replay(scene, runtime, plan):
       · scene: 实现 ``apply_stopped_physics_teleport`` 的场景接口。
       · runtime: 提供 ``joint_state_for_replay`` 的机器人执行器。
       · plan: 已计划的 ``InitializationPlan``，其 ``replay_physics_after_pose_write`` 为真。
-    输出:
-      · 无返回值；返回时物理已重播且实测位姿与关节在容差内等于计划值。
-    失败行为:
-      · 场景缺少该能力、机器人缺少关节重算接口、或重播核对超差时抛
-        ``RuntimeError``／``SceneBindingError``，不退回播放态写入。
+    失败行为: 场景缺少该能力、机器人缺少关节重算接口、或重播核对超差时抛 ``RuntimeError``／``SceneBindingError``，不退回播放态写入。
     """
     teleport = getattr(scene, "apply_stopped_physics_teleport", None)
     if not callable(teleport):
@@ -159,8 +148,7 @@ def execute_initial_state_plan(
       · bindings: 当前绑定的 ``TaskBindings``。
       · baseline: 改动前实测 ``InitializationBaseline``。
       · gripper_commands: 稳定期每步原样透传的源夹爪命令映射，steps 大于 0 时必填。
-    输出:
-      · 返回 ``InitializationReport``；稳定前拒绝时 settle_steps_executed=0、after_settling=None。
+    输出: 返回 ``InitializationReport``；稳定前拒绝时 settle_steps_executed=0、after_settling=None。
     失败行为:
       · 位姿写入、根位姿写入、场景查询或稳定执行失败时异常原样抛出；检查不合法时返回失败报告而非抛错。
     """
@@ -220,12 +208,9 @@ def execute_initial_state_plan(
 def _copy_robot_pose(pose):
     """复制计划里的机器人根位姿，供报告落盘。
 
-    输入:
-      · pose: 计划中的 (4, 4) 位姿或 None。
-    输出:
-      · 返回位姿副本；None 原样返回。
-    失败行为:
-      · 位姿形状不符时由 NumPy 抛 ``ValueError``。
+    输入: pose: 计划中的 (4, 4) 位姿或 None。
+    输出: 返回位姿副本；None 原样返回。
+    失败行为: 位姿形状不符时由 NumPy 抛 ``ValueError``。
     """
     if pose is None:
         return None
@@ -235,10 +220,8 @@ def _copy_robot_pose(pose):
 def _read_robot_root_pose(runtime):
     """读取机器人实测根位姿，读不到时返回 None。
 
-    输入:
-      · runtime: 机器人运行时。
-    输出:
-      · 返回 (4, 4) 位姿副本；运行时无位姿接口时返回 None。
+    输入: runtime: 机器人运行时。
+    输出: 返回 (4, 4) 位姿副本；运行时无位姿接口时返回 None。
     失败行为:
       · 位姿形状不符时由 NumPy 抛 ``ValueError``；属性缺失不抛错，改为返回 None。
     """
@@ -267,8 +250,7 @@ def _joint_positions_after_settling(scene, baseline, requested):
       · scene: 场景接口。
       · baseline: 改动前实测基线。
       · requested: 计划写入的对象名序列。
-    输出:
-      · 返回对象名到关节位置数组的映射，只含确实有关节的实体。
+    输出: 返回对象名到关节位置数组的映射，只含确实有关节的实体。
     失败行为:
       · 关节实体读取失败时异常原样抛出；无关节实体不会进入该映射。
     """

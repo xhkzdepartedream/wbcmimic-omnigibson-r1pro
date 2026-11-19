@@ -22,12 +22,9 @@ from wbog.config.task_manifest import TaskManifestError, load_task_manifest
 
 def _valid_manifest_dict() -> dict:
     """返回一份能通过校验的任务清单字典。
-    输入:
-    · 见测试上下文中的输入。
-    输出:
-    · 断言成立即通过或有返回值。
-    失败行为:
-    · 断言不成立或输入非法时抛异常。
+    输入: 见测试上下文中的输入。
+    输出: 断言成立即通过或有返回值。
+    失败行为: 断言不成立或输入非法时抛异常。
     """
     return {
         "task_id": "close_drawer_r05",
@@ -57,12 +54,9 @@ def _valid_manifest_dict() -> dict:
 
 def _write_manifest(directory: Path, data: dict) -> Path:
     """把清单字典写入临时 YAML 并返回路径。
-    输入:
-    · 见测试上下文中的输入。
-    输出:
-    · 断言成立即通过或有返回值。
-    失败行为:
-    · 断言不成立或输入非法时抛异常。
+    输入: 见测试上下文中的输入。
+    输出: 断言成立即通过或有返回值。
+    失败行为: 断言不成立或输入非法时抛异常。
     """
     path = directory / "task.yaml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
@@ -74,12 +68,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_satisfies_nine_field_view(self):
         """TaskManifest 满足契约九字段视图。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         with tempfile.TemporaryDirectory() as directory:
             manifest = load_task_manifest(_write_manifest(Path(directory), _valid_manifest_dict()))
@@ -92,12 +83,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_all_fields_passed_through_unchanged(self):
         """角色/帧/任务参数/判据/回放原样带出，不丢字段不改名不填默认。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         data = _valid_manifest_dict()
         with tempfile.TemporaryDirectory() as directory:
@@ -118,12 +106,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_roles_and_native_config_passed_through(self):
         """三种来源与 native_object_config 完整透传，保持 Mapping[str, object] | None。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         data = _valid_manifest_dict()
         data["roles"]["scene_obj"] = {"source": "scene_object", "selector": "existing"}
@@ -140,12 +125,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_scheme_spellings_scope_key_and_link_name(self):
         """方案写法 scope_key/link_name 归一化为 selector/link_name。
-        输入:
-          · 见测试上下文中的输入。
-        输出:
-          · 断言成立即通过或有返回值。
-        失败行为:
-          · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         data = _valid_manifest_dict()
         data["roles"]["operated"] = {"source": "behavior_scope", "scope_key": "cabinet.n.01_1"}
@@ -162,12 +144,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_frames_normalized_root_and_link(self):
         """frame: root/link 归一化为 link_name=None / 具体 link。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         with tempfile.TemporaryDirectory() as directory:
             manifest = load_task_manifest(_write_manifest(Path(directory), _valid_manifest_dict()))
@@ -181,12 +160,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_missing_field_error(self):
         """缺必需字段抛 TaskManifestError。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         for field_name in ("task_id", "task_type", "artifact_layout_id", "roles",
                            "frames", "initialization", "task_parameters",
@@ -199,12 +175,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_role_references_nonexistent_frame_error(self):
         """帧引用不存在的角色抛 TaskManifestError。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         data = _valid_manifest_dict()
         data["frames"]["bad"] = {"role": "does_not_exist", "frame": "root"}
@@ -214,12 +187,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_unsupported_source_error(self):
         """未支持来源抛 TaskManifestError。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         data = _valid_manifest_dict()
         data["roles"]["cabinet"]["source"] = "magic_source"
@@ -229,12 +199,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_loader_accepts_unknown_strategy_name(self):
         """通用加载器接受任意非空字符串策略名，不查全局白名单。
-        输入:
-        · 一份 strategy_id 为假任务自有策略名的清单字典。
-        输出:
-        · 加载成功且 initialization.strategy_id 原样带出。
-        失败行为:
-        · 加载器拒绝该策略名或改写其值时断言失败。
+        输入: 一份 strategy_id 为假任务自有策略名的清单字典。
+        输出: 加载成功且 initialization.strategy_id 原样带出。
+        失败行为: 加载器拒绝该策略名或改写其值时断言失败。
         """
         data = _valid_manifest_dict()
         data["initialization"]["strategy_id"] = "custom_test_strategy"
@@ -244,12 +211,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_loader_rejects_non_string_strategy(self):
         """strategy_id 不是非空字符串时抛 TaskManifestError。
-        输入:
-        · 一份 strategy_id 为整数 123 的清单字典。
-        输出:
-        · 断言加载抛出 TaskManifestError。
-        失败行为:
-        · 加载器接受非字符串策略名时断言失败。
+        输入: 一份 strategy_id 为整数 123 的清单字典。
+        输出: 断言加载抛出 TaskManifestError。
+        失败行为: 加载器接受非字符串策略名时断言失败。
         """
         data = _valid_manifest_dict()
         data["initialization"]["strategy_id"] = 123
@@ -259,12 +223,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_loader_rejects_non_mapping_parameters(self):
         """initialization.parameters 不是映射时抛 TaskManifestError。
-        输入:
-        · 一份 parameters 为列表 [1, 2] 的清单字典。
-        输出:
-        · 断言加载抛出 TaskManifestError。
-        失败行为:
-        · 加载器接受非映射参数时断言失败。
+        输入: 一份 parameters 为列表 [1, 2] 的清单字典。
+        输出: 断言加载抛出 TaskManifestError。
+        失败行为: 加载器接受非映射参数时断言失败。
         """
         data = _valid_manifest_dict()
         data["initialization"]["parameters"] = [1, 2]
@@ -274,13 +235,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_repo_yaml_matches_scheme_example(self):
         """仓库 YAML 的初始化数值、九项阈值与回放容差逐项对齐旧实现。
-        输入:
-        · 仓库 configs/tasks/close_drawer_r05.yaml 与已验收的固定阈值。
-        输出:
-        · 九项阈值等于旧 THRESHOLDS；settle_steps==6、两个容差==0.002、
-          translation_world_m==[0,0,0]；回放三项为 0.02 / 0.05235987755982989 / 0.01。
-        失败行为:
-        · 任一数值与旧实现不一致或 YAML 字段名漂移时断言失败。
+        输入: 仓库 configs/tasks/close_drawer_r05.yaml 与已验收的固定阈值。
+        输出: 九项阈值等于旧 THRESHOLDS；settle_steps==6、两个容差==0.002、 translation_world_m==[0,0,0]；回放三项为 0.02 / 0.05235987755982989 / 0.01。
+        失败行为: 任一数值与旧实现不一致或 YAML 字段名漂移时断言失败。
         """
         from wbog.config.project_paths import CONFIGS
 
@@ -344,12 +301,9 @@ class TaskManifestTests(unittest.TestCase):
 
     def test_task_parameters_have_no_seed_or_media_fields(self):
         """task_parameters 不含 episode/区间/控制周期/展示相机等种子或媒体字段。
-        输入:
-        · 仓库 configs/tasks/close_drawer_r05.yaml 的 task_parameters。
-        输出:
-        · 断言五个种子/媒体字段均不在 task_parameters 中。
-        失败行为:
-        · 任一字段被复制进 task_parameters 时断言失败。
+        输入: 仓库 configs/tasks/close_drawer_r05.yaml 的 task_parameters。
+        输出: 断言五个种子/媒体字段均不在 task_parameters 中。
+        失败行为: 任一字段被复制进 task_parameters 时断言失败。
         """
         from wbog.config.project_paths import CONFIGS
 

@@ -21,10 +21,8 @@ def _yaw_pose(x: float, y: float, yaw: float) -> np.ndarray:
     输入:
       · x、y: 平移，单位 m。
       · yaw: 偏航，单位 rad。
-    输出:
-      · 形状 (4, 4) 的刚体变换。
-    失败行为:
-      · 无。
+    输出: 形状 (4, 4) 的刚体变换。
+    失败行为: 无。
     """
     pose = np.eye(4)
     pose[:3, 3] = [x, y, 0.0]
@@ -89,12 +87,9 @@ class TestRankedPlan(unittest.TestCase):
         def fake_plan(baseline, offsets, parameters, strategy, extra_sampling=None):
             """捕获传给通用组计划的参数。
 
-            输入:
-              · baseline、offsets、parameters、strategy、extra_sampling: 计划参数。
-            输出:
-              · 返回标记字符串。
-            失败行为:
-              · 无。
+            输入: baseline、offsets、parameters、strategy、extra_sampling: 计划参数。
+            输出: 返回标记字符串。
+            失败行为: 无。
             """
             self.captured.update(offsets=offsets, strategy=strategy,
                                  extra=extra_sampling, parameters=parameters)

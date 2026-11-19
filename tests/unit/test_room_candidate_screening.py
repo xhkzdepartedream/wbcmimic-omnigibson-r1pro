@@ -29,10 +29,8 @@ def _state(base_xyz=(1.0, 2.0, 0.0), joint_bias=0.0):
     输入:
       · base_xyz: 底盘平移。
       · joint_bias: 关节位置偏移。
-    输出:
-      · 带底盘位姿与 18 维关节位置的假状态。
-    失败行为:
-      · 无。
+    输出: 带底盘位姿与 18 维关节位置的假状态。
+    失败行为: 无。
     """
     pose = np.eye(4)
     pose[:3, 3] = base_xyz
@@ -122,10 +120,7 @@ class _Harness:
           · seeds: 候选种子序列。
           · execute: 可选初态执行函数。
           · source_state: 可选的刷新后机器人状态。
-        输出:
-          · 无。
-        失败行为:
-          · 无。
+        失败行为: 无。
         """
         self.events = []
         self.session = _FakeSession()
@@ -162,8 +157,7 @@ class _Harness:
     def dependencies(self):
         """返回全部注入函数。
 
-        输出:
-          · 依赖字典。
+        输出: 依赖字典。
         """
         harness = self
 

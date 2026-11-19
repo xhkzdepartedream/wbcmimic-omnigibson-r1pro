@@ -22,11 +22,8 @@ def decode_source_video_frame(
       · video: 视频文件路径；None 时从 ``seed.video`` 取。
       · episode_start_s: 起始秒；None 时从 ``seed.video_start_s`` 取。
       · seed: ``SeedManifest``，提供默认视频与起始秒。
-    输出:
-      · 返回 ``(rgb, frame_number, timestamp_ms)``，rgb 为 uint8 的 HxWx3 数组。
-    失败行为:
-      · 未给出 video/起始秒且无 seed、视频打不开或指定时刻无法解码时抛
-        ``RuntimeError``（参数缺失时抛 ``ValueError``）。
+    输出: 返回 ``(rgb, frame_number, timestamp_ms)``，rgb 为 uint8 的 HxWx3 数组。
+    失败行为: 未给出 video/起始秒且无 seed、视频打不开或指定时刻无法解码时抛 ``RuntimeError``（参数缺失时抛 ``ValueError``）。
     """
     import cv2
 
@@ -61,10 +58,8 @@ def decode_source_video_frame_for_episode(
     输入:
       · episode: episode 编号。
       · project_root: 工程根；None 时使用默认工程根。
-    输出:
-      · 返回 ``(rgb, frame_number, timestamp_ms)``。
-    失败行为:
-      · 清单非法或视频解码失败时抛 ``SeedManifestError`` 或 ``RuntimeError``。
+    输出: 返回 ``(rgb, frame_number, timestamp_ms)``。
+    失败行为: 清单非法或视频解码失败时抛 ``SeedManifestError`` 或 ``RuntimeError``。
     """
     from wbog.config.seed_manifest import load_seed_manifest
 

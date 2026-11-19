@@ -44,10 +44,8 @@ def _field_lengths(artifact_layout, run_kind):
     输入:
       · artifact_layout: 提供 ``describe_array_fields`` 的任务布局。
       · run_kind: 运行种类。
-    输出:
-      · 返回 (状态字段名元组, 动作字段名元组)。
-    失败行为:
-      · 布局返回未知长度归属时抛 ``TrajectoryFormatError``。
+    输出: 返回 (状态字段名元组, 动作字段名元组)。
+    失败行为: 布局返回未知长度归属时抛 ``TrajectoryFormatError``。
     """
     state_fields = []
     action_fields = []
@@ -69,10 +67,8 @@ def _relative_pair_error(source_object_world, source_targets, target_object_worl
       · source_targets: 形状 (T, 4, 4) 的源末端目标。
       · target_object_world: 新锚点 4×4 世界位姿。
       · transformed_targets: 形状 (T, 4, 4) 的搬运后目标。
-    输出:
-      · 返回 (位置最大偏差 m, 角度最大偏差 rad)。
-    失败行为:
-      · 形状不符时由 NumPy 抛 ValueError。
+    输出: 返回 (位置最大偏差 m, 角度最大偏差 rad)。
+    失败行为: 形状不符时由 NumPy 抛 ValueError。
     """
     source_relative = np.linalg.solve(source_object_world, source_targets)
     new_relative = np.linalg.solve(target_object_world, transformed_targets)
@@ -87,12 +83,9 @@ def _relative_pair_error(source_object_world, source_targets, target_object_worl
 def _joint_command_from_action(actions):
     """把 23 维动作里的关节位置段拼成 N×18 命令矩阵。
 
-    输入:
-      · actions: 形状 (N, 23) 的动作数组。
-    输出:
-      · 返回形状 (N, 18) 的关节位置命令，顺序为躯干 4 + 左臂 7 + 右臂 7。
-    失败行为:
-      · 动作维数不是 23 时抛 IndexError 或 ValueError。
+    输入: actions: 形状 (N, 23) 的动作数组。
+    输出: 返回形状 (N, 18) 的关节位置命令，顺序为躯干 4 + 左臂 7 + 右臂 7。
+    失败行为: 动作维数不是 23 时抛 IndexError 或 ValueError。
     """
     return np.concatenate(
         [actions[:, start:stop] for start, stop in JOINT_ACTION_SEGMENTS], axis=1
@@ -119,10 +112,8 @@ def check_trajectory_integrity(
       · run_summary: 运行摘要；提供 ``source_start_frame`` 与 ``source_end_frame`` 时用于检查
         源帧覆盖，缺失时跳过该两项检查。
       · run_kind: 运行种类，默认 ``generation``。
-    输出:
-      · 返回 ``IntegrityReport``，``checks`` 含各检查值与阈值，``passed`` 表示全部通用检查通过。
-    失败行为:
-      · 布局声明缺字段、数组形状不符或动作维数错误时抛 ``TrajectoryFormatError``。
+    输出: 返回 ``IntegrityReport``，``checks`` 含各检查值与阈值，``passed`` 表示全部通用检查通过。
+    失败行为: 布局声明缺字段、数组形状不符或动作维数错误时抛 ``TrajectoryFormatError``。
     """
     state_fields, action_fields = _field_lengths(artifact_layout, run_kind)
     try:
@@ -224,12 +215,9 @@ def check_trajectory_integrity(
 def load_trace_arrays(run_directory) -> TrajectoryArrays:
     """从一个运行目录读出轨迹数组。
 
-    输入:
-      · run_directory: 含 ``trajectory.npz`` 的目录。
-    输出:
-      · 返回 ``TrajectoryArrays``；数组按文件内名称保存。
-    失败行为:
-      · 文件不存在或无法读取时抛 ``TrajectoryFormatError``。
+    输入: run_directory: 含 ``trajectory.npz`` 的目录。
+    输出: 返回 ``TrajectoryArrays``；数组按文件内名称保存。
+    失败行为: 文件不存在或无法读取时抛 ``TrajectoryFormatError``。
     """
     from pathlib import Path
 
@@ -243,12 +231,9 @@ def load_trace_arrays(run_directory) -> TrajectoryArrays:
 def load_seed_targets(run_directory) -> dict[str, np.ndarray]:
     """从一个运行目录读出种子目标数组。
 
-    输入:
-      · run_directory: 含 ``seed_targets.npz`` 的目录。
-    输出:
-      · 返回名称到数组的字典。
-    失败行为:
-      · 文件不存在或无法读取时抛 ``TrajectoryFormatError``。
+    输入: run_directory: 含 ``seed_targets.npz`` 的目录。
+    输出: 返回名称到数组的字典。
+    失败行为: 文件不存在或无法读取时抛 ``TrajectoryFormatError``。
     """
     from pathlib import Path
 

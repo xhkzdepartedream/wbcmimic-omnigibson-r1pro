@@ -49,10 +49,8 @@ def find_encrypted_mount(path=None, mountinfo=None):
     输入:
       · path: 待检查路径；None 时用运行根（产物真正落盘的位置）。
       · mountinfo: 挂载表文本；None 时读 ``MOUNTINFO_PATH``。
-    输出:
-      · 命中时返回挂载点字符串，未命中返回 None。最长前缀优先，避免被上层挂载误判。
-    失败行为:
-      · 挂载表不可读时按未加密处理（返回 None），不因检测失败阻止普通目录的 detach。
+    输出: 命中时返回挂载点字符串，未命中返回 None。最长前缀优先，避免被上层挂载误判。
+    失败行为: 挂载表不可读时按未加密处理（返回 None），不因检测失败阻止普通目录的 detach。
     """
     base = path if path is not None else runs_root()
     target = Path(base).expanduser().resolve()
@@ -85,10 +83,7 @@ def ensure_detach_allowed(path=None, mountinfo=None):
     输入:
       · path: 待检查路径；None 时用运行根，因为产物写在它下面。
       · mountinfo: 挂载表文本，供测试注入。
-    输出:
-      · 无返回值；允许 detach 时静默返回。
-    失败行为:
-      · 工程位于 gocryptfs 挂载内时抛 ``SystemExit``，消息说明改用前台调用。
+    失败行为: 工程位于 gocryptfs 挂载内时抛 ``SystemExit``，消息说明改用前台调用。
     """
     mount_point = find_encrypted_mount(path, mountinfo)
     if mount_point is not None:

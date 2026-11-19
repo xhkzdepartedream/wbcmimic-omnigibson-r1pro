@@ -41,10 +41,8 @@ def _controller_contract(action_index, input_limits, output_limits):
       · action_index: 控制器组名到索引数组的映射。
       · input_limits: 底盘归一化输入限位 ``[low, high]``。
       · output_limits: 底盘物理输出限位 ``[low, high]``。
-    输出:
-      · 返回含 action_idx、base_command_input_limits、base_command_output_limits 的契约。
-    失败行为:
-      · 输入形状不合法时由 NumPy 抛出异常。
+    输出: 返回含 action_idx、base_command_input_limits、base_command_output_limits 的契约。
+    失败行为: 输入形状不合法时由 NumPy 抛出异常。
     """
     return {
         "action_idx": {name: np.asarray(indices, dtype=int)
@@ -59,12 +57,8 @@ def _controller_contract(action_index, input_limits, output_limits):
 def a_group_check_environment():
     """构造 A 组自配置检查环境的控制器契约。
 
-    输入:
-      · 无参数，使用固定的 A 组自配置控制器限位。
-    输出:
-      · 返回契约字典，底盘输出限位 ±[1.5, 1.5, π] m/s、m/s、rad/s。
-    失败行为:
-      · 正常情况下不抛异常。
+    输出: 返回契约字典，底盘输出限位 ±[1.5, 1.5, π] m/s、m/s、rad/s。
+    失败行为: 正常情况下不抛异常。
     """
     index = copy.deepcopy(ACTION_INDEX_LAYOUT)
     input_limits = ([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0])
@@ -81,11 +75,8 @@ def official_check_environment(robot_yaml_path=None, image_resolution=128):
     输入:
       · robot_yaml_path: 官方 r1pro.yaml 路径；为 None 时从已安装 omnigibson 包定位。
       · image_resolution: 只用于覆盖视觉传感器分辨率，默认 128。
-    输出:
-      · 返回 ``(contract, robot_spec)``：契约底盘输出限位 ±[0.75, 0.75, 1.0]，以及
-        已深拷贝、仅修改传感器分辨率的官方机器人规格。
-    失败行为:
-      · yaml 缺字段、文件不存在或 action_dim / action_normalize 契约不符时抛异常。
+    输出: 返回 ``(contract, robot_spec)``：契约底盘输出限位 ±[0.75, 0.75, 1.0]，以及 已深拷贝、仅修改传感器分辨率的官方机器人规格。
+    失败行为: yaml 缺字段、文件不存在或 action_dim / action_normalize 契约不符时抛异常。
     """
     import yaml
 
@@ -113,12 +104,9 @@ def official_check_environment(robot_yaml_path=None, image_resolution=128):
 def controller_scale(contract):
     """读取一套契约底盘三轴从物理值到归一化值的缩放系数。
 
-    输入:
-      · contract: ``a_group_check_environment`` 或 ``official_check_environment`` 的契约。
-    输出:
-      · 返回 ``(scale_x, scale_y, scale_yaw)`` 三轴 float64 缩放值。
-    失败行为:
-      · 契约限位退化导致除零时由 NumPy 抛出异常。
+    输入: contract: ``a_group_check_environment`` 或 ``official_check_environment`` 的契约。
+    输出: 返回 ``(scale_x, scale_y, scale_yaw)`` 三轴 float64 缩放值。
+    失败行为: 契约限位退化导致除零时由 NumPy 抛出异常。
     """
     input_low, input_high = contract["base_command_input_limits"]
     output_low, output_high = contract["base_command_output_limits"]

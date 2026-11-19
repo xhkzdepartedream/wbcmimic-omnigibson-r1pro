@@ -33,12 +33,9 @@ class FakeLayout:
 
     def describe_array_fields(self, run_kind):
         """声明 base(N+1)、q(N+1)、actions(N)、u(N) 四个字段。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         return (
             ArrayFieldSpec("base", "float64", (4, 4), "state", ("generation",)),
@@ -49,24 +46,18 @@ class FakeLayout:
 
     def encode_task_sample(self, task_sample, run_kind):
         """任务样本里带 ``q`` 字段，直接透传。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         return {"q": np.asarray(task_sample["q"])}
 
 
 def robot_state(index):
     """构造一帧 RobotState，state 相关字段随 index 变化。
-    输入:
-    · 见测试上下文中的输入。
-    输出:
-    · 断言成立即通过或有返回值。
-    失败行为:
-    · 断言不成立或输入非法时抛异常。
+    输入: 见测试上下文中的输入。
+    输出: 断言成立即通过或有返回值。
+    失败行为: 断言不成立或输入非法时抛异常。
     """
     return RobotState(
         base_pose_world=np.eye(4) * (index + 1),
@@ -79,12 +70,9 @@ def robot_state(index):
 
 def run_context():
     """构造测试用 RunContext。
-    输入:
-    · 见测试上下文中的输入。
-    输出:
-    · 断言成立即通过或有返回值。
-    失败行为:
-    · 断言不成立或输入非法时抛异常。
+    输入: 见测试上下文中的输入。
+    输出: 断言成立即通过或有返回值。
+    失败行为: 断言不成立或输入非法时抛异常。
     """
     return RunContext(
         run_kind="generation", seed_id="ep543", task_id="t",
@@ -96,12 +84,9 @@ def run_context():
 
 def write_legacy_npz(directory, n):
     """按旧 flush 字段顺序写一个仅含通用字段的 trajectory.npz。
-    输入:
-    · 见测试上下文中的输入。
-    输出:
-    · 断言成立即通过或有返回值。
-    失败行为:
-    · 断言不成立或输入非法时抛异常。
+    输入: 见测试上下文中的输入。
+    输出: 断言成立即通过或有返回值。
+    失败行为: 断言不成立或输入非法时抛异常。
     """
     base = np.tile(np.eye(4), (n + 1, 1, 1))
     q = np.zeros((n + 1, 18))
@@ -119,12 +104,9 @@ class TrajectoryArraysTests(unittest.TestCase):
 
     def test_load_with_fake_layout(self):
         """假 layout 两字段加载，N/N+1 长度与数组顺序正确。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         with tempfile.TemporaryDirectory() as directory:
             expected = write_legacy_npz(directory, 3)
@@ -140,12 +122,9 @@ class TrajectoryArraysTests(unittest.TestCase):
 
     def test_load_two_arg_signature(self):
         """两参数调用从 run_context.json 解析 run_kind。
-        输入:
-          · 见测试上下文中的输入。
-        输出:
-          · 断言成立即通过或有返回值。
-        失败行为:
-          · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         from wbog.storage.json_files import write_json
 
@@ -162,12 +141,9 @@ class TrajectoryArraysTests(unittest.TestCase):
 
     def test_load_rejects_missing_field(self):
         """布局声明的字段缺失时抛 TrajectoryFormatError。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         with tempfile.TemporaryDirectory() as directory:
             np.savez_compressed(
@@ -180,12 +156,9 @@ class TrajectoryArraysTests(unittest.TestCase):
 
     def test_load_rejects_wrong_length(self):
         """state/action 长度不符时抛 TrajectoryFormatError。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         with tempfile.TemporaryDirectory() as directory:
             np.savez_compressed(
@@ -198,12 +171,9 @@ class TrajectoryArraysTests(unittest.TestCase):
 
     def test_recorder_writes_n_nplus1_and_order(self):
         """Recorder 写入 N 动作/N+1 状态，dtype 与数组顺序与旧 flush 一致。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         layout = FakeLayout()
         recorder = make_trajectory_recorder(layout, "generation")
@@ -231,12 +201,9 @@ class TrajectoryArraysTests(unittest.TestCase):
 
     def test_recorder_rejects_bad_order(self):
         """无初始状态就执行一步、或初始后重复初始化抛 TrajectoryFormatError。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         recorder = LayoutDrivenTrajectoryRecorder(FakeLayout(), "generation")
         with self.assertRaises(TrajectoryFormatError):
@@ -249,12 +216,9 @@ class TrajectoryArraysTests(unittest.TestCase):
 
     def test_runtime_checkable_recorder(self):
         """记录器满足 TrajectoryRecorder 结构检查。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         from wbog.contracts.trajectory_records import TrajectoryRecorder
 
@@ -265,12 +229,9 @@ class TrajectoryArraysTests(unittest.TestCase):
 
     def test_recorder_writes_equal_length_snapshots(self):
         """3 动作/4 状态/4 等长快照写盘，sim_states.npz 有 4 项且逐帧一致。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         layout = FakeLayout()
         recorder = make_trajectory_recorder(layout, "generation")
@@ -296,12 +257,9 @@ class TrajectoryArraysTests(unittest.TestCase):
 
     def test_recorder_writes_variable_length_snapshots(self):
         """变长快照同样可读，读回计数与逐帧内容一致。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         layout = FakeLayout()
         recorder = make_trajectory_recorder(layout, "generation")
@@ -329,12 +287,9 @@ class TrajectoryArraysTests(unittest.TestCase):
 
     def test_partial_failure_still_writes_recorded_snapshots(self):
         """记录 3 帧快照后异常，save_partial_run_artifacts 仍写出 3 帧。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         layout = FakeLayout()
         recorder = make_trajectory_recorder(layout, "generation")
@@ -364,12 +319,9 @@ class TrajectoryArraysTests(unittest.TestCase):
 
     def test_none_snapshots_are_skipped_and_count_matches(self):
         """snapshot=None 时不写入该帧，快照数量与实际写入一致。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         layout = FakeLayout()
         recorder = make_trajectory_recorder(layout, "generation")
@@ -406,10 +358,8 @@ class TrajectoryArraysTests(unittest.TestCase):
         输入:
           · frames: 状态帧总数，含初始帧。
           · snapshots: 长度为 frames 的序列，元素为一维快照数组或 None。
-        输出:
-          · 返回已记录初始帧与各执行步的记录器。
-        失败行为:
-          · frames 小于 1 或 snapshots 长度不符时由索引访问抛出异常。
+        输出: 返回已记录初始帧与各执行步的记录器。
+        失败行为: frames 小于 1 或 snapshots 长度不符时由索引访问抛出异常。
         """
         recorder = make_trajectory_recorder(FakeLayout(), "generation")
         recorder.append_initial_state(robot_state(0), {"q": np.arange(18, dtype=float)}, snapshots[0])
@@ -426,12 +376,9 @@ class TrajectoryArraysTests(unittest.TestCase):
     def test_resave_after_append_updates_equal_length_archive(self):
         """等长快照保存 2 帧后追加至 3 帧，再保存归档更新为最后 3 帧。
 
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         with tempfile.TemporaryDirectory() as directory:
             recorder = self._record_snapshots(3, [
@@ -462,12 +409,9 @@ class TrajectoryArraysTests(unittest.TestCase):
     def test_resave_after_append_updates_variable_length_archive(self):
         """变长快照保存 2 帧后追加至 3 帧，再保存归档更新为 3 帧。
 
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         with tempfile.TemporaryDirectory() as directory:
             recorder = self._record_snapshots(2, [
@@ -494,12 +438,9 @@ class TrajectoryArraysTests(unittest.TestCase):
     def test_sparse_snapshots_keep_original_frame_index(self):
         """5 状态帧仅第 0、2、4 帧有快照，归档 frame 为 [0, 2, 4]。
 
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         snapshots = [
             np.arange(5, dtype=float) + i if i in (0, 2, 4) else None
@@ -520,12 +461,9 @@ class TrajectoryArraysTests(unittest.TestCase):
     def test_recorder_rejects_second_directory(self):
         """同一记录器换目录保存时抛 TrajectoryFormatError。
 
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         recorder = self._record_snapshots(2, [
             np.arange(5, dtype=float), np.arange(5, dtype=float) + 1,
@@ -538,12 +476,9 @@ class TrajectoryArraysTests(unittest.TestCase):
     def test_generation_phase_writes_all_snapshots_with_complete_frames(self):
         """生成阶段 N+1 帧全有快照，归档 frame 为 0..N 按序完整。
 
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         recorder = self._record_snapshots(4, [
             np.arange(5, dtype=float) + i for i in range(4)

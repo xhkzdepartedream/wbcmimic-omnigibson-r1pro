@@ -23,12 +23,9 @@ OUTPUTS = BASE + "/outputs.json"
 
 def to_array(x):
     """把基线 JSON 中的数值/形状-数据编码还原成 NumPy 数组。
-    输入:
-      · x: 数值列表，或含 shape/data 的字典，或标量字符串。
-    输出:
-      · 返回 float64 数组或标量 float。
-    失败行为:
-      · 字典缺 shape/data 或元素不可转 float 时抛 KeyError 或 ValueError。
+    输入: x: 数值列表，或含 shape/data 的字典，或标量字符串。
+    输出: 返回 float64 数组或标量 float。
+    失败行为: 字典缺 shape/data 或元素不可转 float 时抛 KeyError 或 ValueError。
     """
     if isinstance(x, dict) and "shape" in x and "data" in x:
         return np.asarray([float(v) for v in x["data"]], dtype=np.float64).reshape(x["shape"])
@@ -39,12 +36,8 @@ def to_array(x):
 
 def load_baseline():
     """加载 7 组用例与基线输出。
-    输入:
-      · 无外部输入，读取固定路径 JSON。
-    输出:
-      · 返回二元组 (cases 列表, outputs 列表)。
-    失败行为:
-      · 文件不存在时抛 OSError。
+    输出: 返回二元组 (cases 列表, outputs 列表)。
+    失败行为: 文件不存在时抛 OSError。
     """
     return json.load(open(CASES)), json.load(open(OUTPUTS))
 
@@ -54,12 +47,9 @@ class SelfCheckTests(unittest.TestCase):
 
     def test_new_defs_have_three_section_docstrings(self):
         """四个新包的每个 def 都必须有含 输入/输出/失败行为 的中文 docstring。
-        输入:
-          · 遍历 geometry/robots/control/augmentation 下所有 .py 源文件。
-        输出:
-          · 断言每个函数/类/属性定义都有三节 docstring。
-        失败行为:
-          · 任一 def 缺任一节时断言失败并列出位置。
+        输入: 遍历 geometry/robots/control/augmentation 下所有 .py 源文件。
+        输出: 断言每个函数/类/属性定义都有三节 docstring。
+        失败行为: 任一 def 缺任一节时断言失败并列出位置。
         """
         import pathlib
         root = pathlib.Path("/home/binjie/yyl/wbcmimic_og/wbog")
@@ -77,12 +67,9 @@ class SelfCheckTests(unittest.TestCase):
 
     def test_dependency_direction(self):
         """新包不得 import 仿真/任务/脚本，geometry 与 robots 不得 import omnigibson/torch/osqp。
-        输入:
-          · 遍历四个新包源文件，抽取 import 的根模块名。
-        输出:
-          · 断言依赖方向符合任务书边界。
-        失败行为:
-          · 引入禁止依赖时断言失败。
+        输入: 遍历四个新包源文件，抽取 import 的根模块名。
+        输出: 断言依赖方向符合任务书边界。
+        失败行为: 引入禁止依赖时断言失败。
         """
         import pathlib
         root = pathlib.Path("/home/binjie/yyl/wbcmimic_og/wbog")

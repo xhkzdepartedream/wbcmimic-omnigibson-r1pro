@@ -41,10 +41,8 @@ class SceneCollisionGeometryAdapter:
         输入:
           · objects: 对象名到对象的注册表。
           · aabb_probe: ``(link) -> (lo, hi)`` 的世界 AABB 探针。
-        输出:
-          · 返回已配置好的适配器。
-        失败行为:
-          · objects 不是映射或 aabb_probe 不可调用时抛 ``TypeError``。
+        输出: 返回已配置好的适配器。
+        失败行为: objects 不是映射或 aabb_probe 不可调用时抛 ``TypeError``。
         """
         if not isinstance(objects, Mapping):
             raise TypeError("objects must be a mapping")
@@ -63,10 +61,8 @@ class SceneCollisionGeometryAdapter:
         输入:
           · group_entities: 角色名 -> 该随组实体的对象名元组。
           · root_poses: 对象名 -> (4, 4) 源世界位姿。
-        输出:
-          · 返回组局部盒与静态世界盒；随组实体不重复计入静态场景。
-        失败行为:
-          · 任一实体名不在注册表或缺根位姿时抛 ``CollisionGeometryReadError``。
+        输出: 返回组局部盒与静态世界盒；随组实体不重复计入静态场景。
+        失败行为: 任一实体名不在注册表或缺根位姿时抛 ``CollisionGeometryReadError``。
         """
         group_names: set[str] = set()
         for names in group_entities.values():

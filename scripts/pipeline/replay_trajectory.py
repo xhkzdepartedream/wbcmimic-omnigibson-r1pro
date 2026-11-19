@@ -21,11 +21,8 @@ from wbog.storage.json_files import read_json
 def main():
     """解析参数、装配请求并执行一次独立动作回放。
 
-    输入:
-      · 命令行参数：``--input``、``--out``、``--task-config``、``--frame-stride``、
-        ``--video-width``、``--video-height``。
-    输出:
-      · 返回进程退出码：``COMPLETED`` 为 0，其余为 1。
+    输入: 命令行参数：``--input``、``--out``、``--task-config``、``--frame-stride``、 ``--video-width``、``--video-height``。
+    输出: 返回进程退出码：``COMPLETED`` 为 0，其余为 1。
     失败行为:
       · 参数非法时由 argparse 退出；执行异常由流程记录到摘要并返回 1。
     """

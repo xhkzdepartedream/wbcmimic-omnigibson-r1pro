@@ -20,12 +20,9 @@ from wbog.tasks.close_drawer.scene_binding import CloseDrawerArtifactLayout
 def sample_with(**predicates) -> TaskSample:
     """构造只带谓词的合成任务样本。
 
-    输入:
-      · predicates: 谓词名到布尔值。
-    输出:
-      · 返回 ``TaskSample``，数组为空映射。
-    失败行为:
-      · 本函数不做 I/O。
+    输入: predicates: 谓词名到布尔值。
+    输出: 返回 ``TaskSample``，数组为空映射。
+    失败行为: 本函数不做 I/O。
     """
     return TaskSample(arrays={}, predicates=dict(predicates), contact_events=())
 
@@ -36,12 +33,7 @@ class ExecutionSummaryTests(unittest.TestCase):
     def test_open_true_means_not_closed(self):
         """抽屉仍开着时摘要字段为 false。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         fields = CloseDrawerArtifactLayout().encode_execution_summary(sample_with(Open=True))
         self.assertEqual(fields, {"closed_predicate": False})
@@ -49,12 +41,7 @@ class ExecutionSummaryTests(unittest.TestCase):
     def test_open_false_means_closed(self):
         """抽屉已关时摘要字段为 true。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         fields = CloseDrawerArtifactLayout().encode_execution_summary(sample_with(Open=False))
         self.assertEqual(fields, {"closed_predicate": True})
@@ -62,12 +49,7 @@ class ExecutionSummaryTests(unittest.TestCase):
     def test_missing_predicate_raises(self):
         """没有 Open 读数时必须报错，不能默认成未闭合。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         with self.assertRaises(TrajectoryFormatError):
             CloseDrawerArtifactLayout().encode_execution_summary(sample_with())
@@ -75,12 +57,7 @@ class ExecutionSummaryTests(unittest.TestCase):
     def test_merge_refuses_common_fields(self):
         """任务字段命中通用保留名时拒绝合并。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         summary: dict[str, object] = {"status": "COMPLETED", "executed_actions": 3}
         with self.assertRaises(ValueError):
@@ -90,12 +67,7 @@ class ExecutionSummaryTests(unittest.TestCase):
     def test_merge_writes_task_fields(self):
         """普通任务字段被写入摘要。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         summary: dict[str, object] = {"status": "COMPLETED"}
         merge_execution_summary(summary, {"closed_predicate": True})
@@ -104,12 +76,7 @@ class ExecutionSummaryTests(unittest.TestCase):
     def test_common_fields_cover_execution_identity(self):
         """保留名至少覆盖执行状态、动作数与输入身份。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         for name in ("status", "executed_actions", "source", "source_episode", "segment"):
             self.assertIn(name, COMMON_EXECUTION_FIELDS)
@@ -117,12 +84,7 @@ class ExecutionSummaryTests(unittest.TestCase):
     def test_non_drawer_task_writes_no_cabinet_fields(self):
         """没有抽屉语义的布局不产生 closed_predicate。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
 
         class PlainLayout:
@@ -131,12 +93,9 @@ class ExecutionSummaryTests(unittest.TestCase):
             def encode_execution_summary(self, task_sample):
                 """返回空映射。
 
-                输入:
-                  · task_sample: 忽略。
-                输出:
-                  · 返回空字典。
-                失败行为:
-                  · 本方法不抛异常。
+                输入: task_sample: 忽略。
+                输出: 返回空字典。
+                失败行为: 本方法不抛异常。
                 """
                 return {}
 

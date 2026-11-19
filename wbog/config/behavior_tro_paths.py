@@ -24,12 +24,9 @@ class BehaviorScenarioError(FileNotFoundError):
 def instance_directory(behavior_root: str | Path) -> Path:
     """返回当前场景的实例 json 目录。
 
-    输入:
-      · behavior_root: BEHAVIOR 数据根目录的绝对路径。
-    输出:
-      · 返回 ``<root>/datasets/.../scenes/<SCENE_NAME>/json``。
-    失败行为:
-      · 路径不可拼接时抛 ``TypeError``。
+    输入: behavior_root: BEHAVIOR 数据根目录的绝对路径。
+    输出: 返回 ``<root>/datasets/.../scenes/<SCENE_NAME>/json``。
+    失败行为: 路径不可拼接时抛 ``TypeError``。
     """
     return Path(behavior_root) / INSTANCE_RELATIVE_ROOT / SCENE_NAME / "json"
 
@@ -43,10 +40,8 @@ def resolve_tro_state_path(behavior_root: str | Path, instance_id: int,
       · instance_id: 场景实例编号。
       · scene_name: 场景名，默认当前工程使用值。
       · task_name: 活动名，默认当前工程使用值。
-    输出:
-      · 返回存在的 TRO 状态文件绝对路径。
-    失败行为:
-      · 文件不存在时抛 ``BehaviorScenarioError``，消息含期望路径。
+    输出: 返回存在的 TRO 状态文件绝对路径。
+    失败行为: 文件不存在时抛 ``BehaviorScenarioError``，消息含期望路径。
     """
     path = (
         instance_directory(behavior_root) / f"{scene_name}_task_{task_name}_instances"
@@ -67,10 +62,8 @@ def resolve_instance_template_path(behavior_root: str | Path, instance_id: int,
       · instance_id: 场景实例编号。
       · scene_name: 场景名，默认当前工程使用值。
       · task_name: 活动名，默认当前工程使用值。
-    输出:
-      · 返回存在的实例模板 json 绝对路径。
-    失败行为:
-      · 文件不存在时抛 ``BehaviorScenarioError``，消息含期望路径。
+    输出: 返回存在的实例模板 json 绝对路径。
+    失败行为: 文件不存在时抛 ``BehaviorScenarioError``，消息含期望路径。
     """
     path = (
         instance_directory(behavior_root) / f"{scene_name}_task_{task_name}_instances"

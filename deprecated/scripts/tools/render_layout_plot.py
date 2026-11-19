@@ -48,10 +48,8 @@ def render_layout_plot(
       · layout_context: 批筛落盘的 ``layout_context.json``。
       · plans: 候选 ``initialization.json`` 列表，元素可含 ``valid``、``reason`` 与采样元数据。
       · output_path: PNG 输出路径。
-    输出:
-      · 返回 PNG 路径。
-    失败行为:
-      · 数据缺字段或无法写图时抛异常，不生成半张图。
+    输出: 返回 PNG 路径。
+    失败行为: 数据缺字段或无法写图时抛异常，不生成半张图。
     """
     import matplotlib
     matplotlib.use("Agg")

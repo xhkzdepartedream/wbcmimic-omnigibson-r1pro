@@ -45,12 +45,9 @@ STRATEGY_EXPLICIT_POSE = "explicit_task_poses"
 def _reject_constant(name: str):
     """拒绝 JSON 里的 NaN／Infinity 常量。
 
-    输入:
-      · name: 解析器遇到的常量名。
-    输出:
-      · 本函数不返回，总是抛错。
-    失败行为:
-      · 总是抛 ``UnsupportedInitializationStrategy``。
+    输入: name: 解析器遇到的常量名。
+    输出: 本函数不返回，总是抛错。
+    失败行为: 总是抛 ``UnsupportedInitializationStrategy``。
     """
     raise UnsupportedInitializationStrategy(f"请求含非有限常量: {name}")
 
@@ -61,10 +58,8 @@ def _require_mapping(value: Any, name: str) -> dict:
     输入:
       · value: 待检查取值。
       · name: 出错信息里的字段名。
-    输出:
-      · 返回该映射的浅拷贝。
-    失败行为:
-      · 取值不是映射时抛 ``UnsupportedInitializationStrategy``。
+    输出: 返回该映射的浅拷贝。
+    失败行为: 取值不是映射时抛 ``UnsupportedInitializationStrategy``。
     """
     if not isinstance(value, Mapping):
         raise UnsupportedInitializationStrategy(f"{name} 必须是对象")
@@ -78,10 +73,8 @@ def _finite_vector(value: Any, name: str, size: int) -> list[float]:
       · value: 待校验取值。
       · name: 字段名。
       · size: 期望长度。
-    输出:
-      · 返回长度为 ``size`` 的 float 列表。
-    失败行为:
-      · 长度不符或含非有限值时抛 ``UnsupportedInitializationStrategy``。
+    输出: 返回长度为 ``size`` 的 float 列表。
+    失败行为: 长度不符或含非有限值时抛 ``UnsupportedInitializationStrategy``。
     """
     array = np.asarray(value, dtype=np.float64).reshape(-1)
     if array.size != size:
@@ -97,10 +90,8 @@ def _finite_bounds(value: Any, name: str) -> list[list[float]]:
     输入:
       · value: 待校验取值，形如 ``[[lo, hi], [lo, hi]]`` 或 ``[lo, hi]``。
       · name: 字段名。
-    输出:
-      · 返回二维列表，每项为 ``[lo, hi]``。
-    失败行为:
-      · 结构不符、非有限或出现反向区间时抛 ``UnsupportedInitializationStrategy``。
+    输出: 返回二维列表，每项为 ``[lo, hi]``。
+    失败行为: 结构不符、非有限或出现反向区间时抛 ``UnsupportedInitializationStrategy``。
     """
     array = np.asarray(value, dtype=np.float64)
     if array.ndim == 1:
@@ -120,10 +111,8 @@ def _validate_planar_translation(value: Any, name: str) -> list[float]:
     输入:
       · value: 待校验取值。
       · name: 字段名。
-    输出:
-      · 返回长度为 3 的 float 列表。
-    失败行为:
-      · 长度不符、非有限或 z 非零时抛 ``UnsupportedInitializationStrategy``。
+    输出: 返回长度为 3 的 float 列表。
+    失败行为: 长度不符、非有限或 z 非零时抛 ``UnsupportedInitializationStrategy``。
     """
     vector = _finite_vector(value, name, 3)
     if vector[2] != 0.0:
@@ -137,10 +126,8 @@ def _validate_seed(value: Any, strategy_id: str) -> int | None:
     输入:
       · value: 请求中的 ``random_seed``。
       · strategy_id: 策略标识。
-    输出:
-      · 随机策略返回非负整数；其他策略在未给出时返回 None。
-    失败行为:
-      · 随机策略缺种子、种子为布尔／负数／非整数时抛 ``UnsupportedInitializationStrategy``。
+    输出: 随机策略返回非负整数；其他策略在未给出时返回 None。
+    失败行为: 随机策略缺种子、种子为布尔／负数／非整数时抛 ``UnsupportedInitializationStrategy``。
     """
     if value is None:
         if strategy_id == STRATEGY_RANDOM:
@@ -159,10 +146,8 @@ def _non_negative_scalar(value: Any, name: str) -> float:
     输入:
       · value: 待校验取值。
       · name: 字段名。
-    输出:
-      · 返回 float。
-    失败行为:
-      · 非数值、非有限或为负时抛 ``UnsupportedInitializationStrategy``。
+    输出: 返回 float。
+    失败行为: 非数值、非有限或为负时抛 ``UnsupportedInitializationStrategy``。
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise UnsupportedInitializationStrategy(f"{name} 必须是数值")
@@ -175,13 +160,9 @@ def _non_negative_scalar(value: Any, name: str) -> float:
 def build_initialization_request(payload: Mapping[str, Any]) -> InitializationRequest:
     """把已解析的 JSON 字典变成校验过的请求。
 
-    输入:
-      · payload: 含 ``strategy_id``、可选 ``random_seed`` 与 ``parameters`` 的映射。
-    输出:
-      · 返回 ``InitializationRequest``；参数值为普通 Python 数值，可直接序列化。
-    失败行为:
-      · 策略未知、必填参数缺失、区间反向、数值非有限或种子非法时抛
-        ``UnsupportedInitializationStrategy``。
+    输入: payload: 含 ``strategy_id``、可选 ``random_seed`` 与 ``parameters`` 的映射。
+    输出: 返回 ``InitializationRequest``；参数值为普通 Python 数值，可直接序列化。
+    失败行为: 策略未知、必填参数缺失、区间反向、数值非有限或种子非法时抛 ``UnsupportedInitializationStrategy``。
     """
     data = _require_mapping(payload, "初始化请求")
     strategy_id = data.get("strategy_id")
@@ -224,10 +205,8 @@ def build_initialization_request(payload: Mapping[str, Any]) -> InitializationRe
 def load_initialization_request(path: str | Path) -> InitializationRequest:
     """从 JSON 文件加载初始化请求。
 
-    输入:
-      · path: JSON 文件路径。
-    输出:
-      · 返回校验过的 ``InitializationRequest``。
+    输入: path: JSON 文件路径。
+    输出: 返回校验过的 ``InitializationRequest``。
     失败行为:
       · 文件缺失或不是合法 JSON 时抛 ``OSError``／``json.JSONDecodeError``；内容非法时抛
         ``UnsupportedInitializationStrategy``。

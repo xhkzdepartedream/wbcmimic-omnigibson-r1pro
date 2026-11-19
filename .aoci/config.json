@@ -1,0 +1,104 @@
+{
+  "version": 2,
+  "locale": "en-US",
+  "index_path": "aoci.txt",
+  "exclude_dirs": [
+    "node_modules",
+    "vendor",
+    "dist",
+    "build",
+    "target",
+    ".next",
+    "coverage",
+    "tmp",
+    "uploads",
+    "backup",
+    "backups",
+    "artifacts",
+    ".output",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
+    ".nox",
+    "htmlcov"
+  ],
+  "exclude_files": [
+    "*.backup.*",
+    "*.bak",
+    ".coverage"
+  ],
+  "exclude_exts": [],
+  "curation_exclude": [],
+  "hook_strict": false,
+  "ledger_enabled": true,
+  "line_ending_tolerance": true,
+  "cognition_refresh_threshold": 30,
+  "overview_delivery": {
+    "chunk_tokens": 7000
+  },
+  "managed_scope": {
+    "version": "managed-scope-policy/v2",
+    "profile": "production",
+    "observe_change_policy": "review_required",
+    "approval_mode": "auto",
+    "approval_thresholds": {
+      "entry_removal_count": 25,
+      "entry_removal_percent": 25
+    },
+    "rules": [
+      {
+        "rule_id": "only-scripts-and-wbog",
+        "action": "exclude",
+        "pattern": "**",
+        "pattern_kind": "glob",
+        "reason": "AOCI index limited to scripts/ and wbog/ only",
+        "source": "user",
+        "created_by": "pi",
+        "order": 10,
+        "enabled": true
+      },
+      {
+        "rule_id": "index-scripts",
+        "action": "index",
+        "pattern": "scripts/**",
+        "pattern_kind": "glob",
+        "reason": "AOCI index includes scripts directory",
+        "source": "user",
+        "created_by": "pi",
+        "order": 11,
+        "enabled": true
+      },
+      {
+        "rule_id": "index-wbog",
+        "action": "index",
+        "pattern": "wbog/**",
+        "pattern_kind": "glob",
+        "reason": "AOCI index includes wbog directory",
+        "source": "user",
+        "created_by": "pi",
+        "order": 12,
+        "enabled": true
+      }
+    ]
+  },
+  "installed_agents": [],
+  "automation": {
+    "mode": "auto"
+  },
+  "ai": {
+    "enabled": false,
+    "provider": "openai-compatible",
+    "base_url": "",
+    "model": "",
+    "api_key_env": "",
+    "timeout_seconds": 0,
+    "max_concurrency": 0,
+    "max_input_tokens": 0,
+    "token_accounting": "auto",
+    "prompt_snapshot": "redacted"
+  }
+}

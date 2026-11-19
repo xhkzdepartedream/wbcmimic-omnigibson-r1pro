@@ -24,12 +24,9 @@ from wbog.geometry.candidate_ranking import rank_fixed_candidates
 def load_json(path: Path) -> Any:
     """读取 JSON 文件。
 
-    输入:
-      · path: JSON 文件路径。
-    输出:
-      · 返回解析后的对象。
-    失败行为:
-      · 文件缺失或内容非法时由 ``json.load`` 抛出 OSError／JSONDecodeError。
+    输入: path: JSON 文件路径。
+    输出: 返回解析后的对象。
+    失败行为: 文件缺失或内容非法时由 ``json.load`` 抛出 OSError／JSONDecodeError。
     """
     with path.open(encoding="utf-8") as handle:
         return json.load(handle)
@@ -41,10 +38,8 @@ def _first_present(source: dict[str, Any], names: tuple[str, ...]):
     输入:
       · source: 字段名到值的映射。
       · names: 候选字段名，按优先级排列。
-    输出:
-      · 第一个命中的值，均不命中时返回 None。
-    失败行为:
-      · 无。
+    输出: 第一个命中的值，均不命中时返回 None。
+    失败行为: 无。
     """
     for name in names:
         if name in source:
@@ -55,17 +50,9 @@ def _first_present(source: dict[str, Any], names: tuple[str, ...]):
 def build_candidate_entries(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """把候选池条目规范化成排序器输入。
 
-    输入:
-      · candidates: 候选列表，每项含 candidate_id、random_seed 与位姿。位姿既接受
-        ``object_xy_world_m`` / ``object_yaw_world_rad`` / ``robot_xy_world_m`` /
-        ``robot_yaw_world_rad``，也接受筛查报告里的 ``object_xy_world`` /
-        ``object_yaw_rad`` / ``robot_xy_world`` / ``robot_yaw_rad``；
-        筛查报告的 ``sampled_offsets.room_sampling`` 嵌套字段同样可读。
-        机器人位姿可缺省，缺省时沿用源位姿。
-    输出:
-      · 含 group_xy_world 与 group_yaw_world 的候选列表。
-    失败行为:
-      · 候选缺物体 xy 时抛 ``ValueError``。
+    输入: candidates: 候选列表，每项含 candidate_id、random_seed 与位姿。位姿既接受 ``object_xy_world_m`` / ``object_yaw_world_rad`` / ``robot_xy_world_m`` / ``robot_yaw_world_rad``，也接受筛查报告里的 ``object_xy_world`` / ``object_yaw_rad`` / ``robot_xy_world`` / ``robot_yaw_rad``； 筛查报告的 ``sampled_offsets.room_sampling`` 嵌套字段同样可读。 机器人位姿可缺省，缺省时沿用源位姿。
+    输出: 含 group_xy_world 与 group_yaw_world 的候选列表。
+    失败行为: 候选缺物体 xy 时抛 ``ValueError``。
     """
     entries: list[dict[str, Any]] = []
     for index, candidate in enumerate(candidates):
@@ -99,10 +86,7 @@ def fill_default_robot_poses(
     输入:
       · entries: 候选条目列表，原地修改。
       · source_poses: 两组源世界位姿。
-    输出:
-      · 无；原地填充 group_xy_world 的机器人项。
-    失败行为:
-      · 源位姿缺第二组时抛 ``ValueError``。
+    失败行为: 源位姿缺第二组时抛 ``ValueError``。
     """
     if len(source_poses) < 2:
         raise ValueError("缺少机器人源位姿")
@@ -126,10 +110,8 @@ def make_request(
       · candidate: 排序后的候选条目。
       · rank: 尝试序号。
       · order_label: 顺序标签（sampled 或 ranked）。
-    输出:
-      · 可作为 --initialization-request 的请求字典。
-    失败行为:
-      · 机器人位姿缺失时抛 ``ValueError``。
+    输出: 可作为 --initialization-request 的请求字典。
+    失败行为: 机器人位姿缺失时抛 ``ValueError``。
     """
     robot_xy = candidate["group_xy_world"][1]
     if robot_xy is None:
@@ -154,12 +136,9 @@ def make_request(
 def candidate_pool_digest(raw_candidates: list[dict[str, Any]]) -> str:
     """计算候选池内容的稳定哈希，供两臂核对是否同一池。
 
-    输入:
-      · raw_candidates: 原始候选池列表。
-    输出:
-      · sha256 十六进制摘要。
-    失败行为:
-      · 无。
+    输入: raw_candidates: 原始候选池列表。
+    输出: sha256 十六进制摘要。
+    失败行为: 无。
     """
     # 按每条候选的规范化 JSON 排序，候选顺序不同但内容相同时摘要仍一致。
     normalized = sorted(
@@ -172,14 +151,9 @@ def candidate_pool_digest(raw_candidates: list[dict[str, Any]]) -> str:
 def main() -> None:
     """命令行入口：读快照与候选池，写排序报告与两套请求文件。
 
-    输入:
-      · 由 argparse 提供；关键参数为 --geometry-snapshot、--candidates、--out-dir、
-        --clearance、--tie-break-seed。
-    输出:
-      · 写 ranked_report.json、requests/sampled/<id>.json、requests/ranked/<id>.json
-        与 summary.json；stdout 打印排序顺序与产物路径。
-    失败行为:
-      · 输入缺失、格式非法或排序失败时抛异常并以非零码退出。
+    输入: 由 argparse 提供；关键参数为 --geometry-snapshot、--candidates、--out-dir、 --clearance、--tie-break-seed。
+    输出: 写 ranked_report.json、requests/sampled/<id>.json、requests/ranked/<id>.json 与 summary.json；stdout 打印排序顺序与产物路径。
+    失败行为: 输入缺失、格式非法或排序失败时抛异常并以非零码退出。
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--geometry-snapshot", type=Path, required=True,

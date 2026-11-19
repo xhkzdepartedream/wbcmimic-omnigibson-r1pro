@@ -19,12 +19,8 @@ A3 = "/home/binjie/yyl/wbcmimic_og/outputs/retained/checks/robot_model/A3_fk.jso
 
 def load_state():
     """从保留的 A3 检查文件读取真实 base 与 q21 状态。
-    输入:
-      · 无外部输入，读取固定路径的 JSON。
-    输出:
-      · 返回二元组 (base 4x4, q21 21 维数组)。
-    失败行为:
-      · 文件不存在或字段缺失时抛 OSError 或 KeyError。
+    输出: 返回二元组 (base 4x4, q21 21 维数组)。
+    失败行为: 文件不存在或字段缺失时抛 OSError 或 KeyError。
     """
     data = json.load(open(A3))["data"]["configs"][2]["actual"]
     q = np.asarray(data["q21"], dtype=np.float64)

@@ -96,12 +96,9 @@ class SeedManifestError(ValueError):
 def _load_yaml(path: Path) -> dict[str, Any]:
     """读取并轻量校验一个 YAML 映射文件。
 
-    输入:
-      · path: YAML 文件绝对路径。
-    输出:
-      · 返回顶层为字典的 YAML 内容。
-    失败行为:
-      · 文件不存在、YAML 解析失败或顶层不是映射时抛 ``SeedManifestError``。
+    输入: path: YAML 文件绝对路径。
+    输出: 返回顶层为字典的 YAML 内容。
+    失败行为: 文件不存在、YAML 解析失败或顶层不是映射时抛 ``SeedManifestError``。
     """
     if not path.is_file():
         raise SeedManifestError(f"Seed manifest not found: {path}")
@@ -121,10 +118,8 @@ def _resolve_data_path(value: object, project_root: Path, field_name: str) -> Pa
       · value: YAML 中的路径字符串。
       · project_root: 工程根，用于解析相对路径。
       · field_name: 字段名，用于错误信息。
-    输出:
-      · 返回绝对路径；相对路径按工程根解析。
-    失败行为:
-      · value 不是非空字符串时抛 ``SeedManifestError``。
+    输出: 返回绝对路径；相对路径按工程根解析。
+    失败行为: value 不是非空字符串时抛 ``SeedManifestError``。
     """
     if not isinstance(value, str) or not value.strip():
         raise SeedManifestError(f"{field_name} must be a nonempty path string")
@@ -144,11 +139,8 @@ def load_seed_manifest(
       · path_or_id: episode 编号（对应 ``configs/seeds/ep<id>.yaml``）、相对工程根的
         yaml 路径或绝对路径；默认 ep543。
       · project_root: 工程根；None 时使用本包推导的 ``PROJECT``。
-    输出:
-      · 返回已校验的 ``SeedManifest``；episode 取自清单的 ``episode_index``。
-    失败行为:
-      · 未找到对应 seed 的 yaml（报“未找到 seed 配置”）、清单缺字段或字段类型错误时
-        抛 ``SeedManifestError``。
+    输出: 返回已校验的 ``SeedManifest``；episode 取自清单的 ``episode_index``。
+    失败行为: 未找到对应 seed 的 yaml（报“未找到 seed 配置”）、清单缺字段或字段类型错误时 抛 ``SeedManifestError``。
     """
     root = Path(project_root).expanduser().resolve() if project_root is not None else PROJECT
     if isinstance(path_or_id, (str, Path)):
@@ -209,12 +201,9 @@ def load_seed_manifest(
 def load_platform_paths(project_root: str | Path | None = None) -> dict[str, Path]:
     """从平台路径 yaml 读取 OmniGibson/BEHAVIOR 的基础路径。
 
-    输入:
-      · project_root: 工程根；None 时使用本包推导的 ``PROJECT``。
-    输出:
-      · 返回键到绝对路径的映射，至少含 ``behavior_root``。
-    失败行为:
-      · 文件缺失、顶层不是映射或路径字段非法时抛 ``SeedManifestError``。
+    输入: project_root: 工程根；None 时使用本包推导的 ``PROJECT``。
+    输出: 返回键到绝对路径的映射，至少含 ``behavior_root``。
+    失败行为: 文件缺失、顶层不是映射或路径字段非法时抛 ``SeedManifestError``。
     """
     root = Path(project_root).expanduser().resolve() if project_root is not None else PROJECT
     data = _load_yaml(root / PLATFORM_PATHS_RELATIVE)
@@ -244,11 +233,8 @@ def build_behavior_environment_config(
       · project_root: 工程根；None 时使用本包推导的 ``PROJECT``。
       · platform_paths: 已解析的平台路径；None 时从 yaml 读取。
       · manifest: 种子清单；给定时从清单读取场景/活动/实例、底盘质量、相机等配置。
-    输出:
-      · 返回与旧 ``seed_scene.configuration`` 逐字段一致的配置字典。
-    失败行为:
-      · ``resolution`` 非正、平台 yaml 缺失、r1pro.yaml 不可解析或清单 environment
-        字段非法时抛 ``SeedManifestError``。
+    输出: 返回与旧 ``seed_scene.configuration`` 逐字段一致的配置字典。
+    失败行为: ``resolution`` 非正、平台 yaml 缺失、r1pro.yaml 不可解析或清单 environment 字段非法时抛 ``SeedManifestError``。
     """
     if resolution <= 0:
         raise SeedManifestError("resolution must be positive")
