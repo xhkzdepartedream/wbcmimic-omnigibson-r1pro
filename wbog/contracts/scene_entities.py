@@ -131,6 +131,25 @@ class FloorPlacementCandidates:
 
 
 @dataclass(frozen=True)
+class RoomLayoutContext:
+    """单批次复用的二维房间布局数据。
+
+    属性:
+      · object_support_xy_m / robot_support_xy_m: 已经按角色余量筛出的世界系支撑点。
+      · obstacles: 世界系障碍有向矩形元数据，元素含 center_world_m、half_extents_m、yaw_rad。
+      · object_footprint_half_m / robot_footprint_half_m: 角色局部足迹半长，单位 m。
+      · source_description: 地图、足迹和障碍来源，可 JSON 序列化。
+    """
+
+    object_support_xy_m: np.ndarray
+    robot_support_xy_m: np.ndarray
+    obstacles: tuple[Mapping[str, object], ...]
+    object_footprint_half_m: np.ndarray
+    robot_footprint_half_m: np.ndarray
+    source_description: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class SceneEnumerationScope:
     """场景实体枚举范围。
 

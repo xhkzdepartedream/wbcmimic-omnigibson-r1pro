@@ -42,6 +42,7 @@ INITIALIZATION_STRATEGIES = (
     "random_task_poses",
     "random_room_task_poses",
     "ranked_room_task_poses",
+    "constrained_room_task_poses",
 )
 
 #: 轨迹种类，决定任务样本的字段集合与长度归属。
@@ -152,6 +153,7 @@ class InitializationBaseline:
     entities: Mapping[str, EntityRef] = field(default_factory=dict)
     entity_baselines: Mapping[EntityRef, Mapping[str, object]] = field(default_factory=dict)
     sampling_domains: Mapping[str, FloorPlacementCandidates] = field(default_factory=dict)
+    layout_context: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)

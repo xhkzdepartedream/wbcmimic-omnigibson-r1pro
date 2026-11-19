@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import asdict
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
@@ -394,6 +395,7 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
         "formal_adjudicated": 0,
         "geometry_rejected": 0,
         "geometry_prefilter_enabled": False,
+        "layout_prepared": False,
         "passed": 0,
         "rejected": 0,
         "errored": 0,
@@ -443,6 +445,20 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
         snapshot = snapshot_reader(request.source_run_directory, start_frame)
         phase["initial_source_restore_s"] = time.monotonic() - t0
         summary["source_restore_count"] = 1
+        save_summary()
+
+        layout_prepared = False
+        if getattr(getattr(request.task, "initialization", None), "strategy_id", None) == "constrained_room_task_poses":
+            stage = "layout_preparation"
+            prepare_layout = getattr(initializer, "prepare_layout_context", None)
+            if prepare_layout is None:
+                raise RuntimeError("当前初始化器没有二维布局准备能力")
+            t0 = time.monotonic()
+            layout_context = prepare_layout(runtime.scene, bindings)
+            phase["layout_preparation_s"] = time.monotonic() - t0
+            write_json(out_dir / "layout_context.json", asdict(layout_context))
+            layout_prepared = True
+        summary["layout_prepared"] = layout_prepared
         save_summary()
 
         prefilter = None
@@ -535,14 +551,16 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
                     raise RuntimeError("Source restoration drift against batch baseline")
 
                 stage = "initialization"
-                t0 = time.monotonic()
+                init_start = time.monotonic()
                 grippers = gripper_reader(actions, start_frame, runtime.robot, arms)
                 baseline = initializer.capture_initialization_baseline(runtime.scene, bindings)
                 seed = candidate.request.random_seed
                 generator = np.random.default_rng(0 if seed is None else seed)
+                t0 = time.monotonic()
                 plan = initializer.plan_initial_state_updates(
                     baseline, candidate.request, generator
                 )
+                phase.setdefault("sampling_s", []).append(time.monotonic() - t0)
                 if prefilter is not None:
                     stage = "geometry_prefilter"
                     t0 = time.monotonic()
@@ -577,7 +595,7 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
                     "candidate_id": candidate.candidate_id,
                     "candidate_index": index,
                     "restoration_check": record["restoration_check"],
-                    "initialization_wall_s": time.monotonic() - t0,
+                    "initialization_wall_s": time.monotonic() - init_start,
                 }
                 write_json(candidate_dir / "initialization.json", artifact)
                 record["status"] = "adjudicated"

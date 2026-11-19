@@ -87,8 +87,8 @@ def main(argv=None):
     parser.add_argument("--source", type=Path, default=RUN_SOURCE_REPLAY)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--task-config", type=Path, default=None)
-    parser.add_argument("--start-frame", type=int, default=4451)
-    parser.add_argument("--end-frame", type=int, default=4919)
+    parser.add_argument("--start-frame", type=int, required=True)
+    parser.add_argument("--end-frame", type=int, required=True)
     parser.add_argument("--episode", type=int, default=None)
     parser.add_argument("--resolution", type=int, default=128)
     parser.add_argument("--strategy", type=str, default=None,

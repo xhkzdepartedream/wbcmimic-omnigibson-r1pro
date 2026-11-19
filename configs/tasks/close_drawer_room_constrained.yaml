@@ -1,0 +1,62 @@
+# close_drawer_room_constrained 任务清单：在房间自由地面二维足迹约束内采样资产与机器人。
+# 与 close_drawer_room_placement 共用任务语义、验收与容差，只把初态策略切到二维约束采样。
+task_id: close_drawer_room_constrained
+task_type: close_drawer_contact_following
+roles:
+  operated_object:
+    source: behavior_scope
+    scope_key: cabinet.n.01_1
+  controlled_robot:
+    source: scene_object
+    selector: robot_r1
+frames:
+  augmentation_anchor: {role: operated_object, frame: root}
+  contact_target: {role: operated_object, frame: link, link_name: left_drawer}
+  source_contact_target: {role: operated_object, frame: root}
+task_parameters:
+  active_end_effector: left
+  subtask: close_drawer
+  progress_joint: {role: operated_object, index: 0, unit: m, success_direction: decreasing}
+initialization:
+  strategy_id: constrained_room_task_poses
+  parameters:
+    room_instance: living_room_0
+    object_room_clearance_m: 0.25
+    robot_room_clearance_m: 0.25
+    min_source_distance_m: 1.0
+    min_pair_distance_m: 1.2
+    constrained_object_attempts: 512
+    constrained_robot_attempts_per_object: 128
+    constrained_support_tolerance_m: 0.10
+    constrained_obstacle_margin_m: 0.0
+    constrained_pair_margin_m: 0.0
+    settle_steps: 6
+    max_root_settle_error_m: 0.002
+    max_articulated_joint_change: 0.002
+    max_orientation_settle_error_rad: 0.008726646259971648
+    max_robot_root_settle_error_m: 0.002
+    max_robot_orientation_settle_error_rad: 0.008726646259971648
+    max_apply_position_error_m: 0.002
+    max_apply_orientation_error_rad: 0.008726646259971648
+    max_member_relative_position_error_m: 0.002
+    max_member_relative_orientation_error_rad: 0.002
+    max_member_settle_change_m: 0.01
+    max_member_settle_orientation_change_rad: 0.02
+    contained_object_policy: preserve_current_membership
+    contained_object_candidates: whole_scene
+acceptance_config:
+  criterion_id: r05_contact_following_v1
+  min_contact_duration_s: 1.0
+  min_base_displacement_m: 0.05
+  min_drawer_progress_m: 0.05
+  max_hand_drawer_drift_m: 0.02
+  min_base_drawer_simultaneous_s: 0.5
+  motion_window_s: 0.1
+  min_window_base_displacement_m: 0.001
+  min_window_drawer_progress_m: 0.001
+  closed_drawer_max_q_m: 0.01
+replay_config:
+  max_base_position_error_m: 0.02
+  max_base_orientation_error_rad: 0.05235987755982989
+  max_progress_joint_error: 0.01
+artifact_layout_id: close_drawer_legacy_v1

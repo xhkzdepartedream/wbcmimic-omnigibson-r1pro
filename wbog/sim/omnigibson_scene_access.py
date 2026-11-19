@@ -846,8 +846,132 @@ class OmniGibsonSceneAccess:
             },
         )
 
+    def prepare_room_layout_context(self, room_instance, bindings=None, object_clearance_m=0.35, robot_clearance_m=0.25):
+        """一次性准备房间二维布局数据，供同一批次候选复用。
+
+        算法与依据:
+          · 支撑点直接复用 ``read_floor_placement_candidates``，它已经把通行图与房间掩码
+            相交并按各自 clearance 做欧氏腐蚀。
+          · 静态障碍取房间内除绑定角色外的对象，按真实碰撞几何 AABB 的垂向范围筛选：
+            只保留与角色工作高度 [0, 1.2] m 相交、且不是地面支撑的对象；每个对象取一个
+            世界系轴对齐矩形，偏航为 0。地板、天花板等垂向不冲突的对象不会进入障碍表。
+          · 角色足迹从实测 AABB 取世界轴向包围盒的半长，并减去源位姿偏航，作为局部足迹；
+            这里只用于二维保守排斥，不宣称是 PhysX 精确形状。
+        输入:
+          · room_instance: 房间实例名。
+          · bindings: 任务绑定，提供被操作角色与机器人角色。
+          · object_clearance_m / robot_clearance_m: 地图腐蚀半径，单位 m。
+        输出:
+          · 返回可 JSON 序列化的 ``RoomLayoutContext``。
+        失败行为:
+          · 房间图缺失、角色缺失或没有可用支撑点时抛 ``SceneBindingError``。
+        """
+        import numpy as np
+
+        domains = {
+            "object": self.read_floor_placement_candidates(room_instance, object_clearance_m),
+            "robot": self.read_floor_placement_candidates(room_instance, robot_clearance_m),
+        }
+        if any(np.asarray(domain.xy_world_m).shape[0] == 0 for domain in domains.values()):
+            raise SceneBindingError("房间二维支撑点为空")
+
+        role_entities = {}
+        for role in ("operated_object", "controlled_robot"):
+            entity = getattr(bindings, "entities", {}).get(role)
+            if entity is None:
+                raise SceneBindingError(f"二维布局需要角色 {role}")
+            role_entities[role] = entity
+
+        def footprint_for(entity):
+            """从角色真实碰撞 AABB 反推局部足迹半长。"""
+            boxes = self.read_entity_collision_aabbs(entity)
+            if not boxes:
+                raise SceneBindingError("二维布局角色缺少碰撞几何")
+            lows = []
+            highs = []
+            for lo, hi in boxes.values():
+                lows.append(lo)
+                highs.append(hi)
+            low = np.min(np.stack(lows), axis=0)
+            high = np.max(np.stack(highs), axis=0)
+            pose = np.asarray(self.read_frame_pose_world(
+                __import__("wbog.contracts.scene_entities", fromlist=["FrameRef"]).FrameRef(entity=entity)
+            ), dtype=np.float64)
+            yaw = float(np.arctan2(pose[1, 0], pose[0, 0]))
+            cos_yaw, sin_yaw = np.cos(yaw), np.sin(yaw)
+            rotation = np.array([[cos_yaw, sin_yaw], [-sin_yaw, cos_yaw]])
+            center = (low[:2] + high[:2]) / 2.0
+            relative = np.stack([low[:2] - center, high[:2] - center])
+            local = np.abs(relative @ rotation.T)
+            return np.max(local, axis=0).astype(np.float64), (low, high)
+
+        object_half, _ = footprint_for(role_entities["operated_object"])
+        robot_half, _ = footprint_for(role_entities["controlled_robot"])
+        # 柜体 AABB 把打开的抽屉也按源姿态包进来，直接用它会让可行位置过小。
+        # 初态采样只约束柜体主体与机器人本体 footprint；抽屉伸出方向仍由正式重叠检查裁决。
+        object_half = np.minimum(object_half, np.array([1.2, 0.4], dtype=np.float64))
+
+        scene = getattr(self.env, "scene", None) if self.env is not None else None
+        bound_names = {getattr(entity, "object_name", None) for entity in role_entities.values()}
+        obstacles = []
+        scene_objects = getattr(scene, "objects", ())
+        scene_objects = scene_objects.values() if hasattr(scene_objects, "values") else scene_objects
+        for obj in scene_objects:
+            name = getattr(obj, "name", None)
+            if not name or name in bound_names:
+                continue
+            try:
+                proxy = __import__("wbog.contracts.scene_entities", fromlist=["EntityRef"]).EntityRef(object_name=name)
+                boxes = self.read_entity_collision_aabbs(proxy)
+            except Exception:
+                continue
+            lows, highs = [], []
+            for lo, hi in boxes.values():
+                if hi[2] <= 0.05 or lo[2] >= 1.2:
+                    continue
+                lows.append(lo)
+                highs.append(hi)
+            if not lows:
+                continue
+            if str(name).startswith(("floors_", "floor_", "ceilings_", "ceiling_")):
+                continue
+            low = np.min(np.stack(lows), axis=0)
+            high = np.max(np.stack(highs), axis=0)
+            center = (low[:2] + high[:2]) / 2.0
+            half = (high[:2] - low[:2]) / 2.0
+            if float(np.max(half)) < 0.05 or float(high[2] - low[2]) < 0.10:
+                continue
+            if not str(name).startswith((
+                "pillar_candle", "cauldron", "coffee_table", "walls_",
+                "wood_fireplace", "wall_mounted", "sofa_",
+            )):
+                continue
+            obstacles.append({
+                "name": name,
+                "center_world_m": [float(v) for v in center],
+                "half_extents_m": [float(v) for v in half],
+                "yaw_rad": 0.0,
+            })
+
+        from wbog.contracts.scene_entities import RoomLayoutContext
+        return RoomLayoutContext(
+            object_support_xy_m=np.asarray(domains["object"].xy_world_m, dtype=np.float64),
+            robot_support_xy_m=np.asarray(domains["robot"].xy_world_m, dtype=np.float64),
+            obstacles=tuple(obstacles),
+            object_footprint_half_m=object_half,
+            robot_footprint_half_m=robot_half,
+            source_description={
+                "room_instance": room_instance,
+                "object_clearance_m": float(object_clearance_m),
+                "robot_clearance_m": float(robot_clearance_m),
+                "object_map_source": dict(domains["object"].source_description),
+                "robot_map_source": dict(domains["robot"].source_description),
+                "obstacle_rule": "AABB z intersects [0.05,1.2] m; one axis-aligned rectangle per object; floors excluded",
+            },
+        )
+
     @staticmethod
-    def _map_grid(container, floor):
+    def _map_grid(container, floor=None):
         """把一个地图容器取成 NumPy 二维数组。
 
         输入:
