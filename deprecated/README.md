@@ -7,6 +7,10 @@
 归档是**历史快照**：目录内容不再注册为生产策略、不进入默认测试收集、正式代码也不反向导入。
 其中多数模块相互引用，**不能直接运行**；需要恢复时按下方「恢复方式」整批复原。
 
+本目录除房间级实验外，还收了两类东西：其一是「从混合文件里删掉的分支」的恢复补丁（见
+[`patches/`](patches/README.md)），其二是清理 `wbog/` 根目录时移除的散落历史模块（见下一节）。
+后者不是房间实验的一部分，而是与现行实现重复或早已断链的死代码。
+
 ## 归档清单（保留原相对目录）
 
 | 归档路径 | 原路径 | 作用 |
@@ -35,8 +39,36 @@
 | `tests/unit/test_geometry_snapshot_export.py` | 同 | 几何快照导出测试 |
 | `tests/unit/test_ranked_room_initialization.py` | 同 | 固定候选初态策略测试 |
 | `tests/unit/room_sampling_tests_extracted.py` | 摘自 `tests/unit/test_random_initial_states.py` | 房间采样／地图适配／房间初始化器三组测试的摘录 |
+| `wbog/augmentation.py` | 同 | 旧顶层增广实现，已被 `wbog/augmentation/` 包取代且被同名包遮蔽 |
+| `wbog/behavior_sim.py` | 同 | 旧 A 组仿真适配，依赖已删除的 `wbog.seed_scene`，无消费者 |
+| `wbog/initial_geometry.py` | 同 | 旧柜体搬移几何，依赖已删除的 `wbog.seed_scene`，无消费者 |
+| `wbog/project_paths.py` | 同 | 旧路径常量，已被 `wbog/config/project_paths.py` 取代，无消费者 |
+| `wbog/scene_restore.py` | 同 | 旧源帧解码，已被 `wbog/sim/behavior_scene_restore.py` 取代，无消费者 |
+| `wbog/simulation_base.py` | 同 | 旧 R1Pro 仿真基类，`wbog/official_sim.py` 已改用 `wbog.sim.r1pro_check_runtime`，无消费者 |
 
 摘录文件与其它归档一样不可直接运行：它依赖被归档的采样模块和有效测试文件里的替身定义。
+
+## 顺带归档的散落历史模块（`wbog/` 根目录整理）
+
+用户要求把 `wbog/` 下散落的文件整理到合适位置。先按「是否有活消费者」逐个核对，再决定去留：
+
+| 模块 | 判定依据 | 处置 |
+|---|---|---|
+| `wbog/augmentation.py` | 同名包 `wbog/augmentation/` 已存在并优先被导入，本文件被遮蔽；包内 `__init__` 明确写着不 import 旧文件 | 归档 |
+| `wbog/behavior_sim.py` | 无任何消费者；自身 `from .seed_scene import ...` 指向已删除模块，导入即失败 | 归档 |
+| `wbog/initial_geometry.py` | 无任何消费者；同样依赖已删除的 `wbog.seed_scene` | 归档 |
+| `wbog/project_paths.py` | 无任何消费者；现行路径常量在 `wbog/config/project_paths.py`，全仓只引用后者 | 归档 |
+| `wbog/scene_restore.py` | 无任何消费者；源帧恢复现由 `wbog/sim/behavior_scene_restore.py` 承担 | 归档 |
+| `wbog/simulation_base.py` | 无任何消费者；`wbog/official_sim.py` 已改为继承 `wbog.sim.r1pro_check_runtime.CheckSim` | 归档 |
+
+整理后 `wbog/` 根目录只保留以下文件，每一项都有活消费者或明确契约：
+
+| 保留文件 | 保留理由 |
+|---|---|
+| `wbog/__init__.py` | 包说明，已同步为当前分层 |
+| `wbog/official_sim.py` | `scripts/checks/verify_wholebody_control.py` 的官方 R1Pro 台架适配器 |
+| `wbog/robot_model.py`、`wbog/util.py`、`wbog/wbc_qp.py` | 保留区历史证据脚本（如 `outputs/retained/checks/wholebody_control/run_bc_source.py`）仍按旧路径导入，属受认可的薄转发 |
+| `wbog/state_archive.py` | 读取已保存 `states` 数组的稳定入口，仓库 README 明确指向它 |
 
 ## 归档后仍然有效的替代清单
 
@@ -55,7 +87,9 @@ $P -m scripts.tools.launch_generation --name <新目录> --replay-input outputs/
 
 ## 已从正式代码移除的分支
 
-这些实现在有效文件里是**分支**，已从主干删除并按需存入可追溯归档：
+这些实现在有效文件里是**分支**，已从主干删除。恢复它们不需要父提交：完整补丁见
+[`patches/`](patches/README.md)（`restore_removed_experimental_branches.patch`，基线 `0e63b3a`、
+目标内容 `1b96c8e`，`git apply --check` 已验证通过）。下列清单只是索引：
 
 - `wbog/tasks/close_drawer/initialization.py`：`random_room_task_poses`、`ranked_room_task_poses`、
   `constrained_room_task_poses` 三个策略，布局上下文缓存与 `prepare_layout_context`，
@@ -87,9 +121,18 @@ $P -m scripts.tools.launch_generation --name <新目录> --replay-input outputs/
 
 ## 恢复方式
 
-1. 按上表把归档文件移回原相对路径（`git mv`）。
-2. 从本次整理提交之前的提交（`1b96c8e`）取回被删分支：`git show 1b96c8e -- <文件>` 对照差异后逐段恢复，
-   或直接检出该提交里的整份文件再按需裁剪。
-3. 恢复后必须重跑 `python -m unittest discover -s tests`；归档测试需要被移回 `tests/unit/` 才会进入收集。
+分两步，先整文件、后分支补丁：
+
+1. 按上表把整份归档的文件移回原相对路径（`git mv`）。这些文件内容 100% 未改，不需要改动。
+2. 应用分支补丁，把混合文件里的实验分支补回来：
+
+   ```bash
+   git apply --check deprecated/patches/restore_removed_experimental_branches.patch
+   git apply deprecated/patches/restore_removed_experimental_branches.patch
+   ```
+
+   补丁的基线、目标、覆盖范围、应用顺序与冲突处理见 [`patches/README.md`](patches/README.md)。
+3. 恢复后必须重跑 `python -m unittest discover -s tests`；归档测试需要被移回 `tests/unit/` 才会进入收集，
+   房间策略也会重新注册为可选策略。
 
 恢复边界：本次整理提交只做代码归档与依赖整理，没有改动 `outputs/` 下任何数据、轨迹或运行产物。
