@@ -148,7 +148,7 @@ class _Harness:
                 ScreeningCandidate(
                     candidate_id=str(seed),
                     request=InitializationRequest(
-                        strategy_id="random_room_task_poses",
+                        strategy_id="random_task_poses",
                         parameters={}, random_seed=seed,
                     ),
                 )
@@ -337,20 +337,27 @@ class TestScreeningLifecycle(unittest.TestCase):
             _candidates_from_seeds,
         )
 
-        seeded = _candidates_from_seeds([61000, 61027], "random_room_task_poses")
+        seeded = _candidates_from_seeds([61000, 61027], "random_task_poses")
         self.assertEqual([item.candidate_id for item in seeded], ["61000", "61027"])
         self.assertEqual([item.request.random_seed for item in seeded], [61000, 61027])
         with tempfile.TemporaryDirectory() as tmpdir:
             for seed in (61000, 61027):
                 Path(tmpdir, f"{seed}.json").write_text(json.dumps({
-                    "strategy_id": "random_room_task_poses", "random_seed": seed
+                    "strategy_id": "explicit_task_poses",
+                    "parameters": {
+                        "object_translation_world_m": [0.0, 0.0, 0.0],
+                        "object_yaw_offset_rad": 0.0,
+                        "robot_translation_world_m": [0.0, 0.0, 0.0],
+                        "robot_yaw_offset_rad": 0.0,
+                    },
+                    "random_seed": seed,
                 }))
             loaded = _candidates_from_directory(Path(tmpdir), None)
             self.assertEqual([item.candidate_id for item in loaded], ["61000", "61027"])
             self.assertEqual([item.request.random_seed for item in loaded], [61000, 61027])
-            overridden = _candidates_from_directory(Path(tmpdir), "ranked_room_task_poses")
+            overridden = _candidates_from_directory(Path(tmpdir), "explicit_task_poses")
             self.assertTrue(all(
-                item.request.strategy_id == "ranked_room_task_poses" for item in overridden
+                item.request.strategy_id == "explicit_task_poses" for item in overridden
             ))
 
     def test_generation_archive_contract_unchanged(self):
@@ -368,7 +375,7 @@ class TestScreeningLifecycle(unittest.TestCase):
             zero_velocity_entities=(), robot_root_pose_world=None,
         )
         baseline = SimpleNamespace(entity_baselines={})
-        request = InitializationRequest("random_room_task_poses", {}, 61000)
+        request = InitializationRequest("random_task_poses", {}, 61000)
         artifact = _initialization_archive(report, plan, baseline, request)
         self.assertEqual(artifact["reason"], "NEW_EXTERNAL_OVERLAP")
         self.assertEqual(artifact["random_seed"], 61000)

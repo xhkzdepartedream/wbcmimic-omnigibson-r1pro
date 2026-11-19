@@ -1,4 +1,4 @@
-"""房间级候选单会话批筛：一次建会话、一次源恢复，逐候选回载快照并走正式初态检查。
+"""候选单会话批筛：一次建会话、一次源恢复，逐候选回载快照并走正式初态检查。
 
 本模块只编排顺序与证据落盘：批次外层创建一次生产运行时并恢复一次源场景，每个候选
 回载同一份源片段首帧快照、走一步源刷新、复核恢复质量，再调用任务初始化器与正式
@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import time
-from dataclasses import asdict
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
@@ -322,7 +321,7 @@ def _state_signature(state, anchor):
 
 
 def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
-    """在同一会话中逐候选筛查房间级初态，写出逐候选报告与批次汇总。
+    """在同一会话中逐候选筛查初态，写出逐候选报告与批次汇总。
 
     算法与依据:
       · 只在批次外层创建一次会话并做一次完整源恢复；每个候选回载同一份源片段
@@ -393,9 +392,6 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
         "candidate_count": len(request.candidates),
         "adjudicated": 0,
         "formal_adjudicated": 0,
-        "geometry_rejected": 0,
-        "geometry_prefilter_enabled": False,
-        "layout_prepared": False,
         "passed": 0,
         "rejected": 0,
         "errored": 0,
@@ -446,50 +442,6 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
         phase["initial_source_restore_s"] = time.monotonic() - t0
         summary["source_restore_count"] = 1
         save_summary()
-
-        layout_prepared = False
-        if getattr(getattr(request.task, "initialization", None), "strategy_id", None) == "constrained_room_task_poses":
-            # 二维足迹必须按候选真正使用的位形读取：先把场景恢复到片段起始快照并刷新一步，
-            # 再读角色 AABB。否则机器人仍停在源演示第 0 帧的关节位形，手臂足迹会明显偏小。
-            stage = "layout_state_restore"
-            t0 = time.monotonic()
-            restore_snapshot(runtime.session, snapshot, serialized=True)
-            phase["layout_state_restore_s"] = time.monotonic() - t0
-            t0 = time.monotonic()
-            step_action(runtime.session, np.asarray(actions[max(0, start_frame - 1)]), 1)
-            phase["layout_refresh_step_s"] = time.monotonic() - t0
-            stage = "layout_preparation"
-            prepare_layout = getattr(initializer, "prepare_layout_context", None)
-            if prepare_layout is None:
-                raise RuntimeError("当前初始化器没有二维布局准备能力")
-            t0 = time.monotonic()
-            layout_context = prepare_layout(runtime.scene, bindings)
-            phase["layout_preparation_s"] = time.monotonic() - t0
-            write_json(out_dir / "layout_context.json", asdict(layout_context))
-            layout_prepared = True
-        summary["layout_prepared"] = layout_prepared
-        save_summary()
-
-        prefilter = None
-        if dependencies.get("enable_geometry_prefilter"):
-            stage = "geometry_preparation"
-            factory = getattr(request.components, "collision_prefilter_factory", None)
-            if factory is None:
-                raise RuntimeError("任务组件没有碰撞预筛工厂，不能启用几何预筛")
-            t0 = time.monotonic()
-            source_baseline = initializer.capture_initialization_baseline(runtime.scene, bindings)
-            prefilter, geometry_metadata = factory(
-                request.task, runtime.scene, source_baseline,
-                dependencies.get("geometry_exclude_paths", ()),
-            )
-            phase["geometry_preparation_s"] = time.monotonic() - t0
-            geometry_metadata = dict(geometry_metadata)
-            snapshot_payload = geometry_metadata.pop("snapshot", None)
-            if snapshot_payload is not None:
-                write_json(out_dir / "geometry_snapshot.json", snapshot_payload)
-            write_json(out_dir / "geometry_prefilter.json", geometry_metadata)
-            summary["geometry_prefilter_enabled"] = True
-            save_summary()
 
         used_ids: set[str] = set()
         for index, candidate in enumerate(request.candidates):
@@ -570,28 +522,6 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
                     baseline, candidate.request, generator
                 )
                 phase.setdefault("sampling_s", []).append(time.monotonic() - t0)
-                if prefilter is not None:
-                    stage = "geometry_prefilter"
-                    t0 = time.monotonic()
-                    verdict = prefilter(plan)
-                    phase.setdefault("geometry_prefilter_s", []).append(time.monotonic() - t0)
-                    record["geometry_prefilter"] = verdict.to_dict()
-                    if verdict.reject:
-                        artifact = {
-                            "geometry_prefilter": verdict.to_dict(),
-                            "formal_adjudicated": False,
-                            "candidate_id": candidate.candidate_id,
-                            "valid": False,
-                            "reason": "NEW_EXTERNAL_OVERLAP",
-                            "note": "几何确定新增重叠；未落位、未稳定、未执行正式初态检查",
-                        }
-                        write_json(candidate_dir / "initialization.json", artifact)
-                        record["status"] = "geometry_rejected"
-                        record["reason"] = "NEW_EXTERNAL_OVERLAP"
-                        summary["geometry_rejected"] += 1
-                        continue
-                    stage = "initialization"
-
                 report = execute_plan(
                     runtime.scene, runtime.robot, candidate.request, plan, initializer,
                     bindings, baseline, grippers,
@@ -630,7 +560,7 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
                 record["wall_seconds"] = time.monotonic() - candidate_start
                 save_summary()
 
-        done = ("adjudicated", "geometry_rejected")
+        done = ("adjudicated",)
         if all(entry["status"] in done for entry in results) and results:
             status = "COMPLETED"
         remaining = len(request.candidates) - len(results)

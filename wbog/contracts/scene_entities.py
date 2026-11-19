@@ -110,55 +110,6 @@ class PredicateSpec:
 
 
 @dataclass(frozen=True)
-class FloorPlacementCandidates:
-    """一次房间地面粗筛的结果。
-
-    属性:
-      · room_instance: 房间实例名，例如 ``living_room_0``。
-      · xy_world_m: 形状 (N, 2) 的世界系地面候选点，单位 m。
-      · grid_resolution_m: 生成这些点的地图分辨率，单位 m。
-      · clearance_m: 对房间掩码与通行图交集做二维收缩的半径，单位 m。
-      · source_description: 地图来源、坐标换算规则与掩码规则，可 JSON 序列化。
-
-    这只是二维粗筛，不是三维合法摆放证明；三维碰撞仍由原始刚体路径对检查负责。
-    """
-
-    room_instance: str
-    xy_world_m: np.ndarray
-    grid_resolution_m: float
-    clearance_m: float
-    source_description: Mapping[str, object] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class RoomLayoutContext:
-    """单批次复用的二维房间布局数据。
-
-    属性:
-      · object_support_xy_m / robot_support_xy_m: 已经按角色余量筛出的世界系支撑点。
-      · obstacles: 世界系障碍矩形元数据，每个参与对象的每个碰撞几何一条，元素含
-        ``name``、``link``、``center_world_m``、``half_extents_m``、``yaw_rad``、``z_range_m``。
-      · object_footprints / robot_footprints: 角色根局部系足迹矩形元数据，每个 link 一条，元素含
-        ``link``、``center_local_m``、``half_extents_m``、``z_range_m``（世界高度区间）。
-      · object_ground_footprints / robot_ground_footprints: 上述足迹中实际接触地面的子集，
-        只用于支撑覆盖判断；悬空 link 不要求落在支撑区内。
-      · source_description: 地图、足迹和障碍来源，可 JSON 序列化。
-
-    足迹是世界系轴对齐包围盒换到根局部系后的保守矩形，比真实碰撞几何大，不宣称精确形状；
-    最终合法性仍由 PhysX 实际路径对与任务初态检查裁决。
-    """
-
-    object_support_xy_m: np.ndarray
-    robot_support_xy_m: np.ndarray
-    obstacles: tuple[Mapping[str, object], ...]
-    object_footprints: tuple[Mapping[str, object], ...]
-    robot_footprints: tuple[Mapping[str, object], ...]
-    object_ground_footprints: tuple[Mapping[str, object], ...] = ()
-    robot_ground_footprints: tuple[Mapping[str, object], ...] = ()
-    source_description: Mapping[str, object] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
 class SceneEnumerationScope:
     """场景实体枚举范围。
 
@@ -281,22 +232,6 @@ class SceneAccess(Protocol):
           · 返回布尔值。
         失败行为:
           · 谓词未支持、参与帧无法解析时抛 ``SceneBindingError``；不按字符串执行代码。
-        """
-        ...
-
-    def read_floor_placement_candidates(
-        self, room_instance: str, clearance_m: float
-    ) -> FloorPlacementCandidates:
-        """读取指定房间的空闲地面候选点。
-
-        输入:
-          · room_instance: 房间实例名。
-          · clearance_m: 二维收缩半径，单位 m。
-        输出:
-          · 返回世界系候选点；房间存在但没有可用格点时返回空数组。
-        失败行为:
-          · 后端没有房间图能力、房间实例不存在或参数非有限时抛 ``SceneBindingError``。
-            不得用全局随机状态取点，也不得返回伪造点。
         """
         ...
 

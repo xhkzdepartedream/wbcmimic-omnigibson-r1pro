@@ -14,7 +14,6 @@ import numpy as np
 from wbog.contracts.scene_entities import (
     EntityPoseUpdate,
     EntityRef,
-    FloorPlacementCandidates,
     RigidBodyPathPair,
     SceneAccess,
     TaskBindings,
@@ -40,9 +39,6 @@ INITIALIZATION_STRATEGIES = (
     "explicit_object_translation",
     "explicit_task_poses",
     "random_task_poses",
-    "random_room_task_poses",
-    "ranked_room_task_poses",
-    "constrained_room_task_poses",
 )
 
 #: 轨迹种类，决定任务样本的字段集合与长度归属。
@@ -139,7 +135,6 @@ class InitializationBaseline:
       · external_overlaps: 角色名到外部重叠的**刚体路径对**集合。
       · entity_baselines: 实体引用到数值型基线（``pose_world`` 刚体变换等）；随搬运的成员位姿
         存在这里，不能只留在初始化器的实例缓存里。
-      · sampling_domains: 角色名到房间地面候选域；只有房间级随机策略会填，其余为空映射。
 
     重叠保留 ``RigidBodyPathPair`` 原始粒度，不合并成对象。同一面墙上新增另一个 link 的碰撞因此表现为新的路径对，未注册成任务角色的墙面或地面也能进入比较。
 
@@ -152,8 +147,6 @@ class InitializationBaseline:
     external_overlaps: Mapping[str, frozenset[RigidBodyPathPair]]
     entities: Mapping[str, EntityRef] = field(default_factory=dict)
     entity_baselines: Mapping[EntityRef, Mapping[str, object]] = field(default_factory=dict)
-    sampling_domains: Mapping[str, FloorPlacementCandidates] = field(default_factory=dict)
-    layout_context: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)

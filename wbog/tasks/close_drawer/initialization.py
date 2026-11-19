@@ -4,6 +4,8 @@
 拒绝，Inside 关系丢失、根漂移与机构关节变化在稳定后拒绝。在旧 ``identity`` 与
 ``explicit_object_translation`` 之外，它实现把柜体、柜内成员与机器人一起换初态的两种策略：
 ``explicit_task_poses`` 读取显式平面偏移，``random_task_poses`` 按显式种子从区间独立采样。
+房间级米级随机搬运（`random_room_task_poses`／`ranked_room_task_poses`／
+`constrained_room_task_poses`）已退役，实现归档在 `deprecated/`，本模块不再提供这些策略。
 成员位姿用同一个刚体变换 ``D = O' @ inv(O)`` 搬移，成员相对柜体保持原状。
 
 它只产生计划与检查结果，不写场景、不推进仿真；执行顺序由通用层
@@ -34,15 +36,6 @@ from wbog.contracts.task_hooks import (
     UnsupportedInitializationStrategy,
 )
 from wbog.contracts.task_configuration import TaskManifestView
-from wbog.geometry.floor_candidate_sampling import (
-    FloorSamplingError,
-    sample_room_task_poses,
-)
-from wbog.geometry.room_layout_sampling import (
-    FootprintRect2D,
-    Rect2D,
-    sample_constrained_room_layout,
-)
 from wbog.geometry.entity_group_transforms import (
     planar_pose,
     pose_difference,
@@ -62,17 +55,11 @@ STRATEGY_IDENTITY = "identity"
 STRATEGY_TRANSLATION = "explicit_object_translation"
 STRATEGY_EXPLICIT_TASK_POSES = "explicit_task_poses"
 STRATEGY_RANDOM_TASK_POSES = "random_task_poses"
-STRATEGY_ROOM_TASK_POSES = "random_room_task_poses"
-STRATEGY_RANKED_ROOM_TASK_POSES = "ranked_room_task_poses"
-STRATEGY_CONSTRAINED_ROOM_TASK_POSES = "constrained_room_task_poses"
 
 #: 需要同时给出机器人与柜体位姿的策略。
 STRATEGIES_WITH_GROUP = (
     STRATEGY_EXPLICIT_TASK_POSES,
     STRATEGY_RANDOM_TASK_POSES,
-    STRATEGY_ROOM_TASK_POSES,
-    STRATEGY_RANKED_ROOM_TASK_POSES,
-    STRATEGY_CONSTRAINED_ROOM_TASK_POSES,
 )
 
 #: 参数键。
@@ -99,25 +86,6 @@ _KEY_MEMBER_SETTLE_POS = "max_member_settle_change_m"
 _KEY_MEMBER_SETTLE_ROT = "max_member_settle_orientation_change_rad"
 _KEY_APPLY_POS = "max_apply_position_error_m"
 _KEY_APPLY_ORIENTATION = "max_apply_orientation_error_rad"
-_KEY_ROOM_INSTANCE = "room_instance"
-_KEY_OBJECT_ROOM_CLEARANCE = "object_room_clearance_m"
-_KEY_ROBOT_ROOM_CLEARANCE = "robot_room_clearance_m"
-_KEY_MIN_SOURCE_DISTANCE = "min_source_distance_m"
-_KEY_MIN_PAIR_DISTANCE = "min_pair_distance_m"
-_KEY_LAYOUT_OBJECT_ATTEMPTS = "constrained_object_attempts"
-_KEY_LAYOUT_ROBOT_ATTEMPTS = "constrained_robot_attempts_per_object"
-_KEY_LAYOUT_SUPPORT_TOLERANCE = "constrained_support_tolerance_m"
-_KEY_LAYOUT_OBSTACLE_MARGIN = "constrained_obstacle_margin_m"
-_KEY_LAYOUT_PAIR_MARGIN = "constrained_pair_margin_m"
-# 排名策略的固定候选字段：世界 xy/yaw 与可追溯元数据。
-_KEY_CANDIDATE_OBJECT_XY = "candidate_object_xy_world_m"
-_KEY_CANDIDATE_OBJECT_YAW = "candidate_object_yaw_world_rad"
-_KEY_CANDIDATE_ROBOT_XY = "candidate_robot_xy_world_m"
-_KEY_CANDIDATE_ROBOT_YAW = "candidate_robot_yaw_world_rad"
-_KEY_CANDIDATE_ID = "candidate_id"
-_KEY_CANDIDATE_SCORE = "candidate_score"
-_KEY_CANDIDATE_RANK = "candidate_rank"
-_KEY_CANDIDATE_ORDER = "candidate_order"
 
 #: 新策略的默认容差；任务清单应当显式给出，缺省值只用于兼容不带这些键的旧清单。
 _DEFAULT_TOLERANCES = {
@@ -203,7 +171,6 @@ class CloseDrawerInitializer:
           · 参数字段缺失时本构造函数不预判，留到对应策略被请求时抛错。
         """
         self._manifest = task_manifest
-        self._layout_context: Mapping[str, object] | None = None
 
     # ------------------------------------------------------------------ 候选与基线
     def _contained_candidates(
@@ -321,45 +288,6 @@ class CloseDrawerInitializer:
                 pairs.add(pair)
         return frozenset(pairs)
 
-    def prepare_layout_context(self, scene: SceneAccess, bindings: TaskBindings):
-        """在批次开始时缓存一次二维布局数据。
-
-        输入:
-          · scene: 场景访问实现。
-          · bindings: 本次运行的绑定结果。
-        输出:
-          · 返回缓存的布局上下文映射。
-        失败行为:
-          · 当前策略不是二维约束策略或场景缺少能力时抛错。
-        """
-        if self._manifest.initialization.strategy_id != STRATEGY_CONSTRAINED_ROOM_TASK_POSES:
-            raise UnsupportedInitializationStrategy(
-                "只有 constrained_room_task_poses 需要二维布局上下文"
-            )
-        parameters = self._manifest.initialization.parameters
-        for key in (_KEY_ROOM_INSTANCE, _KEY_OBJECT_ROOM_CLEARANCE, _KEY_ROBOT_ROOM_CLEARANCE):
-            if key not in parameters:
-                raise UnsupportedInitializationStrategy(f"缺少房间采样参数: {key}")
-        prepare = getattr(scene, "prepare_room_layout_context", None)
-        if prepare is None:
-            raise UnsupportedInitializationStrategy("当前场景访问没有二维布局数据准备能力")
-        # 随组搬移的柜内成员不是障碍：它们跟着柜体一起搬，若当障碍会把整个可行域判死。
-        entity = _require_role(bindings, OPERATED_ROLE)
-        candidates = self._contained_candidates(scene, bindings, parameters)
-        members = self._collect_members(scene, entity, candidates)
-        excluded = tuple(
-            str(name) for name in (getattr(member, "object_name", None) for member in members)
-            if name
-        )
-        self._layout_context = prepare(
-            str(parameters[_KEY_ROOM_INSTANCE]),
-            bindings,
-            object_clearance_m=float(parameters[_KEY_OBJECT_ROOM_CLEARANCE]),
-            robot_clearance_m=float(parameters[_KEY_ROBOT_ROOM_CLEARANCE]),
-            excluded_object_names=excluded,
-        )
-        return self._layout_context
-
     def capture_initialization_baseline(
         self, scene: SceneAccess, bindings: TaskBindings
     ) -> InitializationBaseline:
@@ -426,34 +354,6 @@ class CloseDrawerInitializer:
             group_pairs |= set(scene.query_external_overlaps(robot))
         external[GROUP_KEY] = frozenset(group_pairs)
 
-        sampling_domains = {}
-        layout_context = None
-        strategy_id = self._manifest.initialization.strategy_id
-        if strategy_id in (STRATEGY_ROOM_TASK_POSES, STRATEGY_RANKED_ROOM_TASK_POSES):
-            if robot is None:
-                raise SceneBindingError(
-                    f"策略 {STRATEGY_ROOM_TASK_POSES} 需要角色 {CONTROLLED_ROLE}"
-                )
-            for key in (_KEY_ROOM_INSTANCE, _KEY_OBJECT_ROOM_CLEARANCE,
-                        _KEY_ROBOT_ROOM_CLEARANCE):
-                if key not in parameters:
-                    raise UnsupportedInitializationStrategy(f"缺少房间采样参数: {key}")
-            room = str(parameters[_KEY_ROOM_INSTANCE])
-            sampling_domains[OPERATED_ROLE] = scene.read_floor_placement_candidates(
-                room, float(parameters[_KEY_OBJECT_ROOM_CLEARANCE]))
-            sampling_domains[CONTROLLED_ROLE] = scene.read_floor_placement_candidates(
-                room, float(parameters[_KEY_ROBOT_ROOM_CLEARANCE]))
-        elif strategy_id == STRATEGY_CONSTRAINED_ROOM_TASK_POSES:
-            if robot is None:
-                raise SceneBindingError(
-                    f"策略 {STRATEGY_CONSTRAINED_ROOM_TASK_POSES} 需要角色 {CONTROLLED_ROLE}"
-                )
-            if self._layout_context is None:
-                # 单请求生成入口没有批筛的显式准备阶段；按同一配置懒加载一次，
-                # 显式种子和同一场景仍得到相同布局。批筛路径不会走这里。
-                self.prepare_layout_context(scene, bindings)
-            layout_context = self._layout_context
-
         return InitializationBaseline(
             root_poses_world=root_poses,
             joint_positions=joint_positions,
@@ -461,8 +361,6 @@ class CloseDrawerInitializer:
             external_overlaps=external,
             entities=entities,
             entity_baselines=baseline_values,
-            sampling_domains=sampling_domains,
-            layout_context=layout_context,
         )
 
     # ------------------------------------------------------------------ 计划
@@ -555,257 +453,6 @@ class CloseDrawerInitializer:
             "robot_yaw_offset_rad": float(robot_yaw),
         }
 
-    def _plan_room_task_poses(
-        self,
-        baseline: InitializationBaseline,
-        parameters: Mapping[str, object],
-        request: InitializationRequest,
-        rng: np.random.Generator,
-    ) -> InitializationPlan:
-        """从房间地面候选域各采一个地点与整圈偏航，再按成组搬移落到计划里。
-
-        算法与依据:
-          · 采样在纯数值层完成；这里只把选中世界 xy 换成现有成组计划需要的世界平移，
-            偏航换成相对本次实测源朝向的偏移。
-          · 不使用全局随机状态，缺种子时在写场景前失败。
-        输入:
-          · baseline: 已含两个角色候选域的基线。
-          · parameters: 合并后的初始化参数。
-          · request: 原始请求，提供随机种子与可选的采样域覆盖。
-          · rng: 显式随机数生成器。
-        输出:
-          · 返回整组搬移计划，``sampled_offsets`` 含房间采样记录。
-        失败行为:
-          · 缺种子、缺候选域、候选为空或参数非法时抛
-            ``UnsupportedInitializationStrategy``。
-        """
-        if request.random_seed is None:
-            raise UnsupportedInitializationStrategy(
-                "房间级随机策略必须提供非负整数 random_seed；0 是合法种子"
-            )
-        domains = baseline.sampling_domains
-        if OPERATED_ROLE not in domains or CONTROLLED_ROLE not in domains:
-            raise UnsupportedInitializationStrategy(
-                "房间级随机策略缺少候选域；基线未按该策略采集"
-            )
-        for key in (_KEY_SETTLE, _KEY_MIN_SOURCE_DISTANCE, _KEY_MIN_PAIR_DISTANCE):
-            if key not in parameters:
-                raise UnsupportedInitializationStrategy(f"策略 {STRATEGY_ROOM_TASK_POSES} 缺少参数 {key}")
-        cabinet_source = np.asarray(baseline.root_poses_world[OPERATED_ROLE], dtype=np.float64)
-        robot_source = np.asarray(baseline.root_poses_world[CONTROLLED_ROLE], dtype=np.float64)
-        try:
-            sample = sample_room_task_poses(
-                domains[OPERATED_ROLE].xy_world_m,
-                domains[CONTROLLED_ROLE].xy_world_m,
-                cabinet_source[:2, 3],
-                robot_source[:2, 3],
-                float(parameters[_KEY_MIN_SOURCE_DISTANCE]),
-                float(parameters[_KEY_MIN_SOURCE_DISTANCE]),
-                float(parameters[_KEY_MIN_PAIR_DISTANCE]),
-                rng,
-            )
-        except FloorSamplingError as exc:
-            raise UnsupportedInitializationStrategy(f"房间候选不足: {exc}") from exc
-        object_delta = sample.object_xy_world - cabinet_source[:2, 3]
-        robot_delta = sample.robot_xy_world - robot_source[:2, 3]
-        offsets = {
-            "object_translation_world_m": [float(object_delta[0]), float(object_delta[1]), 0.0],
-            "object_yaw_offset_rad": _wrap_pi(sample.object_yaw_rad - _pose_yaw(cabinet_source)),
-            "robot_translation_world_m": [float(robot_delta[0]), float(robot_delta[1]), 0.0],
-            "robot_yaw_offset_rad": _wrap_pi(sample.robot_yaw_rad - _pose_yaw(robot_source)),
-        }
-        room_sampling = {
-            "room_instance": str(parameters[_KEY_ROOM_INSTANCE]),
-            "object_room_clearance_m": float(parameters[_KEY_OBJECT_ROOM_CLEARANCE]),
-            "robot_room_clearance_m": float(parameters[_KEY_ROBOT_ROOM_CLEARANCE]),
-            "object_grid_resolution_m": float(domains[OPERATED_ROLE].grid_resolution_m),
-            "robot_grid_resolution_m": float(domains[CONTROLLED_ROLE].grid_resolution_m),
-            "object_map_source": dict(domains[OPERATED_ROLE].source_description),
-            "robot_map_source": dict(domains[CONTROLLED_ROLE].source_description),
-            "object_candidates_before": sample.object_candidates_before,
-            "object_candidates_after": sample.object_candidates_after,
-            "robot_candidates_before": sample.robot_candidates_before,
-            "robot_candidates_after": sample.robot_candidates_after,
-            "object_index": sample.object_index,
-            "robot_index": sample.robot_index,
-            "object_xy_world": [float(value) for value in sample.object_xy_world],
-            "robot_xy_world": [float(value) for value in sample.robot_xy_world],
-            "object_yaw_rad": sample.object_yaw_rad,
-            "robot_yaw_rad": sample.robot_yaw_rad,
-            "object_source_distance_m": sample.object_source_distance_m,
-            "robot_source_distance_m": sample.robot_source_distance_m,
-            "pair_distance_m": sample.pair_distance_m,
-            "detail": dict(sample.detail),
-        }
-        return self._plan_group_poses(
-            baseline, offsets, parameters, STRATEGY_ROOM_TASK_POSES,
-            extra_sampling={"room_sampling": room_sampling},
-        )
-
-    def _plan_constrained_room_task_poses(
-        self,
-        baseline: InitializationBaseline,
-        parameters: Mapping[str, object],
-        request: InitializationRequest,
-        rng: np.random.Generator,
-    ) -> InitializationPlan:
-        """按二维支撑点与足迹排斥联合采样柜体和机器人位姿。
-
-        算法与依据:
-          · 使用基线里一次性缓存的房间支撑点、静态障碍矩形和角色足迹，在通用二维几何层做
-            有界回溯采样；候选仍要走正式初态检查，二维规则只改变提议分布。
-          · 世界 xy/yaw 减去实测源根位姿得到相对偏移，沿用房间级策略的刚体搬移公式。
-        输入:
-          · baseline: 已带 ``layout_context`` 的实测基线。
-          · parameters: 合并后的初始化参数，可覆盖采样尝试与余量。
-          · request: 提供显式随机种子。
-          · rng: 显式随机数生成器。
-        输出:
-          · 返回整组搬移计划，``sampled_offsets`` 含二维采样统计。
-        失败行为:
-          · 缺布局上下文、缺种子或二维预算耗尽时抛 ``UnsupportedInitializationStrategy``。
-        """
-        if request.random_seed is None:
-            raise UnsupportedInitializationStrategy(
-                "二维约束房间策略必须提供非负整数 random_seed"
-            )
-        from dataclasses import asdict
-        context = asdict(baseline.layout_context) if baseline.layout_context is not None else {}
-        if context is None:
-            raise UnsupportedInitializationStrategy("二维约束房间策略缺少布局上下文")
-        cabinet_source = np.asarray(baseline.root_poses_world[OPERATED_ROLE], dtype=np.float64)
-        robot_source = np.asarray(baseline.root_poses_world[CONTROLLED_ROLE], dtype=np.float64)
-        obstacles = tuple(
-            Rect2D(
-                np.asarray(item["center_world_m"], dtype=np.float64),
-                np.asarray(item["half_extents_m"], dtype=np.float64),
-                float(item.get("yaw_rad", 0.0)),
-                _layout_z_range(item.get("z_range_m")),
-            )
-            for item in context["obstacles"]
-        )
-        object_footprints = _layout_footprint_rects(context["object_footprints"])
-        robot_footprints = _layout_footprint_rects(context["robot_footprints"])
-        sample = sample_constrained_room_layout(
-            np.asarray(context["object_support_xy_m"], dtype=np.float64),
-            np.asarray(context["robot_support_xy_m"], dtype=np.float64),
-            obstacles,
-            object_footprints,
-            robot_footprints,
-            cabinet_source[:2, 3],
-            robot_source[:2, 3],
-            float(parameters[_KEY_MIN_SOURCE_DISTANCE]),
-            float(parameters[_KEY_MIN_PAIR_DISTANCE]),
-            rng,
-            object_attempts=int(parameters.get(_KEY_LAYOUT_OBJECT_ATTEMPTS, 256)),
-            robot_attempts_per_object=int(parameters.get(_KEY_LAYOUT_ROBOT_ATTEMPTS, 32)),
-            support_tolerance_m=float(parameters.get(_KEY_LAYOUT_SUPPORT_TOLERANCE, 0.15)),
-            obstacle_margin_m=float(parameters.get(_KEY_LAYOUT_OBSTACLE_MARGIN, 0.05)),
-            pair_margin_m=float(parameters.get(_KEY_LAYOUT_PAIR_MARGIN, 0.05)),
-            object_ground_footprints=_layout_footprint_rects(context["object_ground_footprints"]),
-            robot_ground_footprints=_layout_footprint_rects(context["robot_ground_footprints"]),
-        )
-        object_delta = sample.object_xy_world_m - cabinet_source[:2, 3]
-        robot_delta = sample.robot_xy_world_m - robot_source[:2, 3]
-        offsets = {
-            "object_translation_world_m": [float(object_delta[0]), float(object_delta[1]), 0.0],
-            "object_yaw_offset_rad": _wrap_pi(sample.object_yaw_rad - _pose_yaw(cabinet_source)),
-            "robot_translation_world_m": [float(robot_delta[0]), float(robot_delta[1]), 0.0],
-            "robot_yaw_offset_rad": _wrap_pi(sample.robot_yaw_rad - _pose_yaw(robot_source)),
-        }
-        constrained = {
-            "strategy": STRATEGY_CONSTRAINED_ROOM_TASK_POSES,
-            "object_xy_world_m": [float(v) for v in sample.object_xy_world_m],
-            "object_yaw_world_rad": sample.object_yaw_rad,
-            "robot_xy_world_m": [float(v) for v in sample.robot_xy_world_m],
-            "robot_yaw_world_rad": sample.robot_yaw_rad,
-            "object_source_distance_m": float(np.linalg.norm(object_delta)),
-            "robot_source_distance_m": float(np.linalg.norm(robot_delta)),
-            "pair_distance_m": float(np.linalg.norm(sample.robot_xy_world_m - sample.object_xy_world_m)),
-            "object_footprint_count": len(object_footprints),
-            "robot_footprint_count": len(robot_footprints),
-            "obstacle_rectangle_count": len(obstacles),
-            "sampling_stats": dict(sample.stats),
-            "source_description": dict(context.get("source_description", {})),
-        }
-        return self._plan_group_poses(
-            baseline, offsets, parameters, STRATEGY_CONSTRAINED_ROOM_TASK_POSES,
-            extra_sampling={"constrained_room_sampling": constrained},
-        )
-
-    def _plan_ranked_room_task_poses(
-        self,
-        baseline: InitializationBaseline,
-        parameters: Mapping[str, object],
-        request: InitializationRequest,
-    ) -> InitializationPlan:
-        """按请求里已固定的候选世界位姿生成整组搬移计划。
-
-        算法与依据:
-          · 候选位姿由排序 CLI 预先固定并写入请求，本方法不重新采样、不改变尝试顺序。
-          · 世界 xy/yaw 减去本次实测源根位姿得到相对偏移，沿用 ``_plan_group_poses``
-            的刚体变换公式，因此与手工显式位姿入口完全同构。
-          · 候选 ID、分数、名次与顺序作为元数据写入 ``sampled_offsets``，供报告追溯；
-            它们不参与几何计算，只用于对照统计。
-        输入:
-          · baseline: 已含两组源位姿的实测基线。
-          · parameters: 合并后的初始化参数，必须含 settle_steps。
-          · request: 提供固定候选字段的初始化请求。
-        输出:
-          · 返回整组搬移计划，``sampled_offsets`` 含候选元数据。
-        失败行为:
-          · 候选字段缺失、非有限、组角色缺失或 settle 参数非法时抛
-            ``UnsupportedInitializationStrategy`` 或 ``SceneBindingError``。
-        """
-        for key in (_KEY_CANDIDATE_OBJECT_XY, _KEY_CANDIDATE_OBJECT_YAW,
-                    _KEY_CANDIDATE_ROBOT_XY, _KEY_CANDIDATE_ROBOT_YAW):
-            if key not in parameters:
-                raise UnsupportedInitializationStrategy(
-                    f"策略 {STRATEGY_RANKED_ROOM_TASK_POSES} 缺少参数 {key}"
-                )
-        cabinet_source = np.asarray(baseline.root_poses_world[OPERATED_ROLE], dtype=np.float64)
-        robot_source = np.asarray(baseline.root_poses_world[CONTROLLED_ROLE], dtype=np.float64)
-        object_xy = np.asarray(parameters[_KEY_CANDIDATE_OBJECT_XY], dtype=np.float64).reshape(-1)
-        robot_xy = np.asarray(parameters[_KEY_CANDIDATE_ROBOT_XY], dtype=np.float64).reshape(-1)
-        if object_xy.size != 2 or robot_xy.size != 2:
-            raise UnsupportedInitializationStrategy("候选世界 xy 必须是长度 2 的向量")
-        if not np.isfinite(object_xy).all() or not np.isfinite(robot_xy).all():
-            raise UnsupportedInitializationStrategy("候选世界 xy 必须是有限值")
-        object_yaw = float(parameters[_KEY_CANDIDATE_OBJECT_YAW])
-        robot_yaw = float(parameters[_KEY_CANDIDATE_ROBOT_YAW])
-        if not np.isfinite(object_yaw) or not np.isfinite(robot_yaw):
-            raise UnsupportedInitializationStrategy("候选世界偏航必须是有限值")
-        offsets = {
-            "object_translation_world_m": [
-                float(object_xy[0] - cabinet_source[0, 3]),
-                float(object_xy[1] - cabinet_source[1, 3]),
-                0.0,
-            ],
-            "object_yaw_offset_rad": _wrap_pi(object_yaw - _pose_yaw(cabinet_source)),
-            "robot_translation_world_m": [
-                float(robot_xy[0] - robot_source[0, 3]),
-                float(robot_xy[1] - robot_source[1, 3]),
-                0.0,
-            ],
-            "robot_yaw_offset_rad": _wrap_pi(robot_yaw - _pose_yaw(robot_source)),
-        }
-        metadata = {
-            "strategy": STRATEGY_RANKED_ROOM_TASK_POSES,
-            "candidate_id": str(parameters.get(_KEY_CANDIDATE_ID, "")),
-            "candidate_seed": request.random_seed,
-            "candidate_score": float(parameters.get(_KEY_CANDIDATE_SCORE, 0.0)),
-            "candidate_rank": int(parameters.get(_KEY_CANDIDATE_RANK, -1)),
-            "candidate_order": str(parameters.get(_KEY_CANDIDATE_ORDER, "")),
-            "candidate_object_xy_world_m": [float(v) for v in object_xy],
-            "candidate_object_yaw_world_rad": object_yaw,
-            "candidate_robot_xy_world_m": [float(v) for v in robot_xy],
-            "candidate_robot_yaw_world_rad": robot_yaw,
-        }
-        return self._plan_group_poses(
-            baseline, offsets, parameters, STRATEGY_RANKED_ROOM_TASK_POSES,
-            extra_sampling={"ranked_candidate": metadata},
-        )
-
     def _plan_group_poses(
         self,
         baseline: InitializationBaseline,
@@ -878,26 +525,8 @@ class CloseDrawerInitializer:
                 },
             ),
             zero_velocity_entities=(cabinet, *members, robot),
-            replay_physics_after_pose_write=strategy in (
-            STRATEGY_ROOM_TASK_POSES, STRATEGY_RANKED_ROOM_TASK_POSES,
-            STRATEGY_CONSTRAINED_ROOM_TASK_POSES,
-        ),
             sampled_offsets={**dict(offsets), **dict(extra_sampling or {})},
         )
-
-    def placement_groups_from_baseline(self, baseline):
-        """从实测基线给出摆放分组，供几何快照导出使用。
-
-        输入:
-          · baseline: 已捕获的实测基线。
-        输出:
-          · 角色键到实体引用、对象名与源根位姿的映射；组内成员共用一个源根位姿。
-        失败行为:
-          · 被操作角色缺实体或缺根位姿时抛 ``KeyError``。
-        """
-        from wbog.tasks.close_drawer.placement_groups import placement_groups_from_baseline
-
-        return placement_groups_from_baseline(baseline)
 
     def plan_initial_state_updates(
         self,
@@ -931,12 +560,6 @@ class CloseDrawerInitializer:
                 settle_steps=int(parameters.get(_KEY_SETTLE, 0)),
                 required_relations=(),
             )
-        if strategy == STRATEGY_ROOM_TASK_POSES:
-            return self._plan_room_task_poses(baseline, parameters, request, rng)
-        if strategy == STRATEGY_CONSTRAINED_ROOM_TASK_POSES:
-            return self._plan_constrained_room_task_poses(baseline, parameters, request, rng)
-        if strategy == STRATEGY_RANKED_ROOM_TASK_POSES:
-            return self._plan_ranked_room_task_poses(baseline, parameters, request)
         if strategy in STRATEGIES_WITH_GROUP:
             if _KEY_SETTLE not in parameters:
                 raise UnsupportedInitializationStrategy(f"策略 {strategy} 缺少参数 {_KEY_SETTLE}")
@@ -1351,53 +974,6 @@ class CloseDrawerInitializer:
                 valid=False, reason=REASON_RELATION_CHANGED, details=details
             )
         return InitializationCheck(valid=True, reason=REASON_OK, details=details)
-
-
-def _layout_z_range(value: object) -> tuple[float, float] | None:
-    """把布局上下文里的高度区间转成元组。
-
-    输入:
-      · value: ``[lo, hi]`` 形式的取值，或缺失。
-    输出:
-      · 有值时返回 ``(lo, hi)`` 浮点元组，缺失或空值时返回 None。
-    失败行为:
-      · 结构不符或非有限值时抛 ``UnsupportedInitializationStrategy``。
-    """
-    if value is None:
-        return None
-    array = np.asarray(value, dtype=np.float64).reshape(-1)
-    if array.size != 2 or not np.isfinite(array).all():
-        raise UnsupportedInitializationStrategy("布局高度区间必须是两个有限值")
-    if array[0] >= array[1]:
-        raise UnsupportedInitializationStrategy("布局高度区间上界必须大于下界")
-    return (float(array[0]), float(array[1]))
-
-
-def _layout_footprint_rects(items: object) -> tuple[FootprintRect2D, ...]:
-    """把布局上下文里的足迹元数据转成角色局部足迹矩形。
-
-    输入:
-      · items: 足迹元数据序列，元素含 center_local_m、half_extents_m 与可选 z_range_m。
-    输出:
-      · 返回 ``FootprintRect2D`` 元组，顺序与输入一致。
-    失败行为:
-      · 元素缺字段或数值非法时抛 ``UnsupportedInitializationStrategy``。
-    """
-    rects = []
-    for item in tuple(items or ()):
-        try:
-            center = np.asarray(item["center_local_m"], dtype=np.float64).reshape(-1)
-            half = np.asarray(item["half_extents_m"], dtype=np.float64).reshape(-1)
-        except KeyError as exc:
-            raise UnsupportedInitializationStrategy(f"布局足迹缺少字段: {exc}") from exc
-        if center.size != 2 or half.size != 2:
-            raise UnsupportedInitializationStrategy("布局足迹中心与半长必须各是两个分量")
-        if not np.isfinite(center).all() or not np.isfinite(half).all():
-            raise UnsupportedInitializationStrategy("布局足迹数值必须有限")
-        if (half <= 0).any():
-            raise UnsupportedInitializationStrategy("布局足迹半长必须为正")
-        rects.append(FootprintRect2D(center, half, _layout_z_range(item.get("z_range_m"))))
-    return tuple(rects)
 
 
 def _bounds(value: object, name: str) -> list[list[float]]:

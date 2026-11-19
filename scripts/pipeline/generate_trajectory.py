@@ -51,10 +51,6 @@ def main():
                         help="源 episode 编号；缺省时从源摘要读取")
     parser.add_argument("--resolution", type=int, default=256)
     parser.add_argument("--no-frames", action="store_true", help="不写进度图")
-    parser.add_argument("--geometry-snapshot-out", type=Path, default=None,
-                        help="在任务基线处导出 rank CLI 可直接消费的几何快照 JSON")
-    parser.add_argument("--geometry-exclude-paths", type=Path, default=None,
-                        help="刚体路径列表 JSON，导出快照时排除（如场景支撑面）")
     args = parser.parse_args()
 
     if not np.isfinite(args.waypoint_position_tolerance) or args.waypoint_position_tolerance <= 0:
@@ -85,14 +81,6 @@ def main():
             parameters=parameters,
             random_seed=None,
         )
-    excluded = ()
-    if args.geometry_exclude_paths is not None:
-        excluded_payload = json.loads(args.geometry_exclude_paths.read_text(encoding="utf-8"))
-        if not isinstance(excluded_payload, list) or not all(
-            isinstance(item, str) for item in excluded_payload
-        ):
-            parser.error("--geometry-exclude-paths 必须是字符串列表 JSON")
-        excluded = tuple(excluded_payload)
     request = GenerationRequest(
         seed=seed,
         task=task,
@@ -107,9 +95,6 @@ def main():
             "waypoint_position_tolerance": float(args.waypoint_position_tolerance),
         },
         save_frames=not args.no_frames,
-        geometry_snapshot_out=(str(args.geometry_snapshot_out)
-                               if args.geometry_snapshot_out is not None else None),
-        geometry_exclude_paths=excluded,
     )
     result = generate_augmented_trajectory(request, create_production_runtime)
     summary = json.loads((args.out / "summary.json").read_text())

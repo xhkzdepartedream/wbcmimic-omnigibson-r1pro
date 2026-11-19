@@ -1020,7 +1020,7 @@ class InitializationEventOrderTest(unittest.TestCase):
             entities={"operated_object": EntityRef("cabinet")},
         )
         return (Scene(), Runtime(), Initializer(), None, baseline, events), InitializationRequest(
-            strategy_id="random_room_task_poses"), plan
+            strategy_id="explicit_task_poses"), plan
 
     def test_all_poses_and_velocity_clear_precede_before_check(self):
         """全部位姿与速度清零先完成，之后才是稳定前检查与显式 hold。
@@ -1309,7 +1309,7 @@ class ReplayTeleportTest(unittest.TestCase):
         runtime = _ReplayRuntime(events)
         initializer = _OrderedInitializer(events)
         report = execute_initial_state_plan(
-            scene, runtime, InitializationRequest(strategy_id="random_room_task_poses"),
+            scene, runtime, InitializationRequest(strategy_id="explicit_task_poses"),
             plan, initializer, None, _empty_baseline(), {"left": 1.0, "right": 1.0})
         order = [name for name, _ in events]
         self.assertEqual(order[:3], ["teleport", "clear", "before"])
@@ -1392,7 +1392,7 @@ class ReplayTeleportTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             execute_initial_state_plan(
                 scene, _ReplayRuntime(events),
-                InitializationRequest(strategy_id="random_room_task_poses"), plan,
+                InitializationRequest(strategy_id="explicit_task_poses"), plan,
                 _OrderedInitializer(events), None, _empty_baseline(),
                 {"left": 1.0, "right": 1.0})
 

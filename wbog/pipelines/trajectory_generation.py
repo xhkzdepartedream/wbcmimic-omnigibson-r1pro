@@ -428,20 +428,6 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
         t_restore_done = time.monotonic()
         phase_wall["restore_source_s"] = t_restore_done - start
         baseline = initializer.capture_initialization_baseline(runtime.scene, bindings)
-        if request.geometry_snapshot_out:
-            from wbog.sim.geometry_snapshot_export import export_geometry_snapshot
-
-            group_builder = getattr(initializer, "placement_groups_from_baseline", None)
-            if not callable(group_builder):
-                raise RuntimeError(
-                    "当前任务初始化器不提供 placement_groups_from_baseline，无法导出几何快照"
-                )
-            groups = group_builder(baseline)
-            snapshot = export_geometry_snapshot(
-                runtime.scene, groups, request.geometry_exclude_paths
-            )
-            write_json(request.geometry_snapshot_out, snapshot)
-            order.append("geometry_snapshot_export")
         # 零是合法种子；随机策略缺种子时由初始化器在写入场景前抛出，这里不静默补 0。
         seed = request.initialization_request.random_seed
         generator = np.random.default_rng(0 if seed is None else seed)

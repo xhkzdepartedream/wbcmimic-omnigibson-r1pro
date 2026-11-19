@@ -23,6 +23,7 @@ wbcmimic_og/
 │   ├── batch/                   位置扫描入口
 │   ├── tools/                   启动器、运行目录预留、视频导出
 │   └── checks/                  模型与全身控制台架自检
+├── deprecated/                  已退役的房间级搬运实验（历史归档，不参与运行与默认测试）
 ├── configs/                     platform／seeds／tasks／sweeps／checks
 ├── tests/                       unit/（纯逻辑、注入假运行时）、pipeline/（起子进程）、fixtures/
 ├── docs/                        QP 映射、模型与相机结论
@@ -40,12 +41,21 @@ wbcmimic_og/
 ```bash
 P=/home/binjie/anaconda3/envs/behavior/bin/python
 
-# 生成：同一种子换初态。--translation 是平移策略入口；房间级随机初态改用
-# --task-config configs/tasks/close_drawer_room_placement.yaml --initialization-request <请求.json>
+# 生成：同一种子换初态。--translation 是平移策略入口；整组换初态改用
+# --task-config configs/tasks/close_drawer_random_placement.yaml --initialization-request <请求.json>
 $P -m scripts.tools.launch_generation --name 20261114_ep543_drawer_generate_xminus5cm_pass2 \
    --slack-weight-cap 1000 --translation -0.05 0 0
 
-# 独立回放已保存的动作（新进程，不重求 QP），并导出视频
+# 批量初态筛查：一次会话、一次源恢复，逐候选回载源首帧快照并走正式初态检查；输出目录必须不存在。
+# 请求文件形如 {"strategy_id":"explicit_task_poses","parameters":{...}}，按文件名排序依次筛查。
+$P -m scripts.pipeline.screen_room_candidates \
+   --task-config configs/tasks/close_drawer_random_placement.yaml \
+   --start-frame 4451 --end-frame 4919 \
+   --out outputs/runs/screen_batch_new \
+   --initialization-requests configs/sweeps/ep543_random_initial_states
+
+# 独立回放已保存的动作（新进程，不重求 QP），并导出视频；回放保留的房间级轨迹时
+# 加 --task-config configs/tasks/close_drawer_room_replay.yaml（清单身份对齐，不执行初始化）
 $P -m scripts.tools.launch_generation --name 20261114_ep543_drawer_replay_check_01 \
    --replay-input outputs/retained/ep543/xminus5cm/generation \
    --frame-stride 1 --video-width 1024 --video-height 768 --export-video
@@ -105,7 +115,7 @@ $P -m unittest discover -s tests
 |---|---|---|
 | 配置 | `wbog/config/` | 种子与任务清单解析、初态请求解析、平台路径、TRO 路径解析 |
 | 契约 | `wbog/contracts/` | `RobotState`、`TaskSample`、`SceneAccess`、`TaskRuntime`、`TaskArtifactLayout` 等纯类型，只依赖标准库与 NumPy |
-| 几何 | `wbog/geometry/` | 刚体变换、房间地面候选采样 |
+| 几何 | `wbog/geometry/` | 刚体变换、整组搬移的相对位姿与刚体增量 |
 | 机器人 | `wbog/robots/` | R1Pro 关节索引与状态适配、动作映射、URDF 正运动学 |
 | 控制 | `wbog/control/` | 全身速度 QP，不读任务对象 |
 | 仿真 | `wbog/sim/` | 会话生命周期、场景访问、源场景恢复、初态写入与 PhysX 几何重建、机器人运行时 |
@@ -118,8 +128,10 @@ $P -m unittest discover -s tests
 依赖方向单向：`contracts → config/storage/robots → sim/control → tasks → pipelines → scripts`。
 
 任务与初态初始化是配置驱动的：任务清单绑定资产角色与帧（`configs/tasks/`），
-初态策略族为 `identity`、`explicit_object_translation`、`explicit_task_poses`、`random_task_poses`、`random_room_task_poses`；
+初态策略族为 `identity`、`explicit_object_translation`、`explicit_task_poses`、`random_task_poses`；
 未实现的策略在改动场景之前抛 `UnsupportedInitializationStrategy`，不静默回退。
+房间级米级搬运（`random_room_task_poses`、`ranked_room_task_poses`、`constrained_room_task_poses`）
+已退役，实现归档在 [`deprecated/`](deprecated/README.md)，不再注册为可选策略。
 
 ## 必须记住的语义约束
 
@@ -135,4 +147,5 @@ $P -m unittest discover -s tests
 
 - 目录与产物规则：本地 `~/vault/embodied-ai/rules/远程服务器代码与产物落盘.md`
 - 成果布局与整理映射：`outputs/retained/organization.json`
+- 已退役的房间级搬运实验与其恢复方式：`deprecated/README.md`
 - 模型与相机结论：`docs/r1pro_model_check.md`；QP 变量与约束：`docs/wholebody_qp_mapping.md`
