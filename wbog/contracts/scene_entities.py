@@ -136,16 +136,25 @@ class RoomLayoutContext:
 
     属性:
       · object_support_xy_m / robot_support_xy_m: 已经按角色余量筛出的世界系支撑点。
-      · obstacles: 世界系障碍有向矩形元数据，元素含 center_world_m、half_extents_m、yaw_rad。
-      · object_footprint_half_m / robot_footprint_half_m: 角色局部足迹半长，单位 m。
+      · obstacles: 世界系障碍矩形元数据，每个参与对象的每个碰撞几何一条，元素含
+        ``name``、``link``、``center_world_m``、``half_extents_m``、``yaw_rad``、``z_range_m``。
+      · object_footprints / robot_footprints: 角色根局部系足迹矩形元数据，每个 link 一条，元素含
+        ``link``、``center_local_m``、``half_extents_m``、``z_range_m``（世界高度区间）。
+      · object_ground_footprints / robot_ground_footprints: 上述足迹中实际接触地面的子集，
+        只用于支撑覆盖判断；悬空 link 不要求落在支撑区内。
       · source_description: 地图、足迹和障碍来源，可 JSON 序列化。
+
+    足迹是世界系轴对齐包围盒换到根局部系后的保守矩形，比真实碰撞几何大，不宣称精确形状；
+    最终合法性仍由 PhysX 实际路径对与任务初态检查裁决。
     """
 
     object_support_xy_m: np.ndarray
     robot_support_xy_m: np.ndarray
     obstacles: tuple[Mapping[str, object], ...]
-    object_footprint_half_m: np.ndarray
-    robot_footprint_half_m: np.ndarray
+    object_footprints: tuple[Mapping[str, object], ...]
+    robot_footprints: tuple[Mapping[str, object], ...]
+    object_ground_footprints: tuple[Mapping[str, object], ...] = ()
+    robot_ground_footprints: tuple[Mapping[str, object], ...] = ()
     source_description: Mapping[str, object] = field(default_factory=dict)
 
 

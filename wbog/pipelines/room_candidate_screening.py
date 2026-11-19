@@ -449,6 +449,15 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
 
         layout_prepared = False
         if getattr(getattr(request.task, "initialization", None), "strategy_id", None) == "constrained_room_task_poses":
+            # 二维足迹必须按候选真正使用的位形读取：先把场景恢复到片段起始快照并刷新一步，
+            # 再读角色 AABB。否则机器人仍停在源演示第 0 帧的关节位形，手臂足迹会明显偏小。
+            stage = "layout_state_restore"
+            t0 = time.monotonic()
+            restore_snapshot(runtime.session, snapshot, serialized=True)
+            phase["layout_state_restore_s"] = time.monotonic() - t0
+            t0 = time.monotonic()
+            step_action(runtime.session, np.asarray(actions[max(0, start_frame - 1)]), 1)
+            phase["layout_refresh_step_s"] = time.monotonic() - t0
             stage = "layout_preparation"
             prepare_layout = getattr(initializer, "prepare_layout_context", None)
             if prepare_layout is None:

@@ -846,27 +846,73 @@ class OmniGibsonSceneAccess:
             },
         )
 
-    def prepare_room_layout_context(self, room_instance, bindings=None, object_clearance_m=0.35, robot_clearance_m=0.25):
+    #: 二维布局里判定 link 接触地面的世界高度阈值，单位 m。
+    #: 实测柜体底座下界约 -0.0004 m、轮毂下界约 0.005 m，闭合抽屉下界约 0.037 m；
+    #: 0.025 m 能区分"贴地"与"悬空"，不把抽屉当成支撑足迹。
+    GROUND_CONTACT_HEIGHT_M = 0.025
+
+    #: 二维布局里参与障碍判定的最高世界高度，单位 m；更高的 link 不再参与平面排斥。
+    LAYOUT_MAX_OBSTACLE_HEIGHT_M = 1.6
+
+    def _room_object_names(self, room_instance):
+        """把场景对象按房间归属分成"本房间／未标注／其它房间"三组。
+
+        算法与依据:
+          · 直接用 OmniGibson 对象的 ``in_rooms`` 标注：BEHAVIOR 场景给每个对象登记所属房间实例名。
+          · 标注为空字符串（``['']``）或为空列表的对象是跨房间结构件，例如墙、屋顶，墙体本身是
+            房间边界，必须保留为障碍，因此与"未标注"一起归入保留组。
+          · 标注了别的房间且不含目标房间的对象，其几何与本次候选不可能相交，提前排除。
+        输入:
+          · room_instance: 房间实例名，例如 ``living_room_0``。
+        输出:
+          · 返回 ``(kept_names, other_room_names)`` 两个集合；两个集合互不重叠。
+        失败行为:
+          · 对象注册表不可读时由 ``_objects`` 抛 ``SceneBindingError``。
+        """
+        kept, other = set(), set()
+        for name, obj in self._objects().items():
+            assignments = getattr(obj, "in_rooms", None) or ()
+            labeled = {str(item) for item in assignments if item}
+            if labeled and room_instance not in labeled:
+                other.add(str(name))
+            else:
+                kept.add(str(name))
+        return kept, other
+
+    def prepare_room_layout_context(
+        self,
+        room_instance,
+        bindings=None,
+        object_clearance_m=0.35,
+        robot_clearance_m=0.25,
+        excluded_object_names=(),
+    ):
         """一次性准备房间二维布局数据，供同一批次候选复用。
 
         算法与依据:
           · 支撑点直接复用 ``read_floor_placement_candidates``，它已经把通行图与房间掩码
             相交并按各自 clearance 做欧氏腐蚀。
-          · 静态障碍取房间内除绑定角色外的对象，按真实碰撞几何 AABB 的垂向范围筛选：
-            只保留与角色工作高度 [0, 1.2] m 相交、且不是地面支撑的对象；每个对象取一个
-            世界系轴对齐矩形，偏航为 0。地板、天花板等垂向不冲突的对象不会进入障碍表。
-          · 角色足迹从实测 AABB 取世界轴向包围盒的半长，并减去源位姿偏航，作为局部足迹；
-            这里只用于二维保守排斥，不宣称是 PhysX 精确形状。
+          · 角色足迹按 link 逐条构造：取该 link 世界轴对齐包围盒的八个角点，用角色源根位姿
+            的旋转逆变换回根局部系，再取局部轴对齐包围矩形；高度区间保留世界 z 上下界。
+            单个 link 的包围盒在任意候选偏航下仍包含真实碰撞几何，因此这是保守足迹。
+          · 接地足迹取高度下界不超过 ``GROUND_CONTACT_HEIGHT_M`` 的 link；抽屉、手臂等悬空
+            足迹只参与碰撞与房间边界排斥，不要求落在支撑区内。
+          · 障碍按场景对象逐条碰撞几何构造世界轴对齐矩形（偏航 0），保留与角色足迹世界高度
+            区间相交、且不是薄地板块的几何；薄地板块（最大高度不超过 0.02 m）与地板、天花板、
+            房间壳按规则跳过，因为角色本来就站在它们上面。
         输入:
           · room_instance: 房间实例名。
           · bindings: 任务绑定，提供被操作角色与机器人角色。
           · object_clearance_m / robot_clearance_m: 地图腐蚀半径，单位 m。
+          · excluded_object_names: 随组搬移的成员对象名，它们不是障碍。
         输出:
           · 返回可 JSON 序列化的 ``RoomLayoutContext``。
         失败行为:
-          · 房间图缺失、角色缺失或没有可用支撑点时抛 ``SceneBindingError``。
+          · 房间图缺失、角色缺失、角色没有碰撞几何或没有可用支撑点时抛 ``SceneBindingError``。
         """
         import numpy as np
+
+        from wbog.contracts.scene_entities import EntityRef, FrameRef, RoomLayoutContext
 
         domains = {
             "object": self.read_floor_placement_candidates(room_instance, object_clearance_m),
@@ -882,93 +928,163 @@ class OmniGibsonSceneAccess:
                 raise SceneBindingError(f"二维布局需要角色 {role}")
             role_entities[role] = entity
 
-        def footprint_for(entity):
-            """从角色真实碰撞 AABB 反推局部足迹半长。"""
-            boxes = self.read_entity_collision_aabbs(entity)
-            if not boxes:
-                raise SceneBindingError("二维布局角色缺少碰撞几何")
-            lows = []
-            highs = []
-            for lo, hi in boxes.values():
-                lows.append(lo)
-                highs.append(hi)
-            low = np.min(np.stack(lows), axis=0)
-            high = np.max(np.stack(highs), axis=0)
-            pose = np.asarray(self.read_frame_pose_world(
-                __import__("wbog.contracts.scene_entities", fromlist=["FrameRef"]).FrameRef(entity=entity)
-            ), dtype=np.float64)
-            yaw = float(np.arctan2(pose[1, 0], pose[0, 0]))
-            cos_yaw, sin_yaw = np.cos(yaw), np.sin(yaw)
-            rotation = np.array([[cos_yaw, sin_yaw], [-sin_yaw, cos_yaw]])
-            center = (low[:2] + high[:2]) / 2.0
-            relative = np.stack([low[:2] - center, high[:2] - center])
-            local = np.abs(relative @ rotation.T)
-            return np.max(local, axis=0).astype(np.float64), (low, high)
+        object_footprints = self._entity_layout_footprints(role_entities["operated_object"])
+        robot_footprints = self._entity_layout_footprints(role_entities["controlled_robot"])
+        object_ground = tuple(
+            item for item in object_footprints
+            if item["z_range_m"][0] <= self.GROUND_CONTACT_HEIGHT_M
+        )
+        robot_ground = tuple(
+            item for item in robot_footprints
+            if item["z_range_m"][0] <= self.GROUND_CONTACT_HEIGHT_M
+        )
+        if not object_ground or not robot_ground:
+            raise SceneBindingError("二维布局缺少接地足迹，无法判断支撑覆盖")
 
-        object_half, _ = footprint_for(role_entities["operated_object"])
-        robot_half, _ = footprint_for(role_entities["controlled_robot"])
-        # 柜体 AABB 把打开的抽屉也按源姿态包进来，直接用它会让可行位置过小。
-        # 初态采样只约束柜体主体与机器人本体 footprint；抽屉伸出方向仍由正式重叠检查裁决。
-        object_half = np.minimum(object_half, np.array([1.2, 0.4], dtype=np.float64))
+        role_boxes = object_footprints + robot_footprints
+        height_low = min(item["z_range_m"][0] for item in role_boxes)
+        height_high = min(
+            max(item["z_range_m"][1] for item in role_boxes),
+            self.LAYOUT_MAX_OBSTACLE_HEIGHT_M,
+        )
 
-        scene = getattr(self.env, "scene", None) if self.env is not None else None
-        bound_names = {getattr(entity, "object_name", None) for entity in role_entities.values()}
+        skip_names = {getattr(entity, "object_name", None) for entity in role_entities.values()}
+        skip_names |= {str(name) for name in excluded_object_names}
+        kept_names, other_room_names = self._room_object_names(room_instance)
         obstacles = []
-        scene_objects = getattr(scene, "objects", ())
-        scene_objects = scene_objects.values() if hasattr(scene_objects, "values") else scene_objects
-        for obj in scene_objects:
-            name = getattr(obj, "name", None)
-            if not name or name in bound_names:
+        skipped_flat = 0
+        skipped_height = 0
+        skipped_other_room = 0
+        # 对象注册表统一走 ``_objects()``：显式注入与真实 ``env.scene.objects`` 同一入口，
+        # 机器人注册在 ``scene.robots`` 的差异已在那里处理。
+        for name in self._objects():
+            if not name or name in skip_names:
+                continue
+            if name in other_room_names:
+                skipped_other_room += 1
+                continue
+            if str(name).startswith(("floors_", "floor_", "ceilings_", "ceiling_", "rooms_", "ground_")):
                 continue
             try:
-                proxy = __import__("wbog.contracts.scene_entities", fromlist=["EntityRef"]).EntityRef(object_name=name)
-                boxes = self.read_entity_collision_aabbs(proxy)
+                boxes = self.read_entity_collision_aabbs(EntityRef(object_name=name))
             except Exception:
                 continue
-            lows, highs = [], []
-            for lo, hi in boxes.values():
-                if hi[2] <= 0.05 or lo[2] >= 1.2:
-                    continue
-                lows.append(lo)
-                highs.append(hi)
+            lows = [np.asarray(lo, dtype=np.float64) for lo, _ in boxes.values()]
+            highs = [np.asarray(hi, dtype=np.float64) for _, hi in boxes.values()]
             if not lows:
                 continue
-            if str(name).startswith(("floors_", "floor_", "ceilings_", "ceiling_")):
+            object_low = float(np.min([low[2] for low in lows]))
+            object_high = float(np.max([high[2] for high in highs]))
+            if object_high <= 0.02:
+                skipped_flat += 1
                 continue
-            low = np.min(np.stack(lows), axis=0)
-            high = np.max(np.stack(highs), axis=0)
-            center = (low[:2] + high[:2]) / 2.0
-            half = (high[:2] - low[:2]) / 2.0
-            if float(np.max(half)) < 0.05 or float(high[2] - low[2]) < 0.10:
+            if object_high <= height_low or object_low >= height_high:
+                skipped_height += 1
                 continue
-            if not str(name).startswith((
-                "pillar_candle", "cauldron", "coffee_table", "walls_",
-                "wood_fireplace", "wall_mounted", "sofa_",
-            )):
-                continue
-            obstacles.append({
-                "name": name,
-                "center_world_m": [float(v) for v in center],
-                "half_extents_m": [float(v) for v in half],
-                "yaw_rad": 0.0,
-            })
+            for path, (lo, hi) in sorted(boxes.items()):
+                low = np.asarray(lo, dtype=np.float64)
+                high = np.asarray(hi, dtype=np.float64)
+                half = (high[:2] - low[:2]) / 2.0
+                low = np.asarray(lo, dtype=np.float64)
+                high = np.asarray(hi, dtype=np.float64)
+                half = (high[:2] - low[:2]) / 2.0
+                if float(np.max(half)) < 0.02:
+                    continue
+                z_low = max(float(low[2]), height_low)
+                z_high = min(float(high[2]), height_high)
+                if z_high <= z_low:
+                    continue
+                obstacles.append({
+                    "name": str(name),
+                    "link": str(path).rsplit("/", 1)[-1],
+                    "center_world_m": [float(v) for v in (low[:2] + high[:2]) / 2.0],
+                    "half_extents_m": [float(v) for v in half],
+                    "yaw_rad": 0.0,
+                    "z_range_m": [z_low, z_high],
+                })
 
-        from wbog.contracts.scene_entities import RoomLayoutContext
         return RoomLayoutContext(
             object_support_xy_m=np.asarray(domains["object"].xy_world_m, dtype=np.float64),
             robot_support_xy_m=np.asarray(domains["robot"].xy_world_m, dtype=np.float64),
             obstacles=tuple(obstacles),
-            object_footprint_half_m=object_half,
-            robot_footprint_half_m=robot_half,
+            object_footprints=object_footprints,
+            robot_footprints=robot_footprints,
+            object_ground_footprints=object_ground,
+            robot_ground_footprints=robot_ground,
             source_description={
                 "room_instance": room_instance,
                 "object_clearance_m": float(object_clearance_m),
                 "robot_clearance_m": float(robot_clearance_m),
                 "object_map_source": dict(domains["object"].source_description),
                 "robot_map_source": dict(domains["robot"].source_description),
-                "obstacle_rule": "AABB z intersects [0.05,1.2] m; one axis-aligned rectangle per object; floors excluded",
+                "footprint_rule": (
+                    "per link: world AABB corners rotated into root frame, local axis-aligned "
+                    "bounding rectangle, world z range kept"
+                ),
+                "ground_rule": f"link z low <= {self.GROUND_CONTACT_HEIGHT_M} m",
+                "obstacle_rule": (
+                    "per collision geometry inside the target room mask: world axis-aligned rectangle "
+                    f"from AABB; skipped flat slabs (max height <= 0.02 m, {skipped_flat} objects), "
+                    f"height-disjoint objects ({skipped_height} objects), objects assigned only to other "
+                    f"rooms ({skipped_other_room} objects), floors, ceilings, room shells, bound roles and "
+                    f"excluded group members; height clipped to [{height_low:.3f}, {height_high:.3f}] m"
+                ),
+                "obstacle_count": len(obstacles),
             },
         )
+
+    def _entity_layout_footprints(self, entity):
+        """把单个角色的全部碰撞几何按 link 换成根局部系保守足迹。
+
+        算法与依据:
+          · 每个 link 取世界轴对齐包围盒的八个角点，左乘源根位姿旋转的转置得到局部坐标，
+            再取局部轴对齐包围矩形；因包围盒包含真实几何、矩形包含包围盒，足迹对任意候选
+            偏航都是保守的。
+        输入:
+          · entity: 角色实体引用。
+        输出:
+          · 返回足迹元组，元素含 ``link``、``center_local_m``、``half_extents_m``、``z_range_m``。
+        失败行为:
+          · 角色没有碰撞几何或位姿非有限时抛 ``SceneBindingError``。
+        """
+        import numpy as np
+
+        from wbog.contracts.scene_entities import FrameRef
+
+        boxes = self.read_entity_collision_aabbs(entity)
+        if not boxes:
+            raise SceneBindingError("二维布局角色缺少碰撞几何")
+        pose = np.asarray(
+            self.read_frame_pose_world(FrameRef(entity=entity)), dtype=np.float64
+        )
+        if pose.shape != (4, 4) or not np.isfinite(pose).all():
+            raise SceneBindingError("二维布局角色根位姿非法")
+        rotation = pose[:3, :3]
+        origin = pose[:3, 3]
+        footprints = []
+        for path, (lo, hi) in sorted(boxes.items()):
+            low = np.asarray(lo, dtype=np.float64)
+            high = np.asarray(hi, dtype=np.float64)
+            corners = np.array([
+                [x, y, z]
+                for x in (low[0], high[0])
+                for y in (low[1], high[1])
+                for z in (low[2], high[2])
+            ])
+            local = (corners - origin) @ rotation
+            center = (local.max(axis=0) + local.min(axis=0)) / 2.0
+            half = (local.max(axis=0) - local.min(axis=0)) / 2.0
+            if float(np.max(half[:2])) < 0.01:
+                continue
+            footprints.append({
+                "link": str(path).rsplit("/", 1)[-1],
+                "center_local_m": [float(v) for v in center[:2]],
+                "half_extents_m": [float(v) for v in half[:2]],
+                "z_range_m": [float(low[2]), float(high[2])],
+            })
+        if not footprints:
+            raise SceneBindingError("二维布局角色足迹为空")
+        return tuple(footprints)
 
     @staticmethod
     def _map_grid(container, floor=None):

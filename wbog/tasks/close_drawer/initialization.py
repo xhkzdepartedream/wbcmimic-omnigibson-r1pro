@@ -39,6 +39,7 @@ from wbog.geometry.floor_candidate_sampling import (
     sample_room_task_poses,
 )
 from wbog.geometry.room_layout_sampling import (
+    FootprintRect2D,
     Rect2D,
     sample_constrained_room_layout,
 )
@@ -342,11 +343,20 @@ class CloseDrawerInitializer:
         prepare = getattr(scene, "prepare_room_layout_context", None)
         if prepare is None:
             raise UnsupportedInitializationStrategy("当前场景访问没有二维布局数据准备能力")
+        # 随组搬移的柜内成员不是障碍：它们跟着柜体一起搬，若当障碍会把整个可行域判死。
+        entity = _require_role(bindings, OPERATED_ROLE)
+        candidates = self._contained_candidates(scene, bindings, parameters)
+        members = self._collect_members(scene, entity, candidates)
+        excluded = tuple(
+            str(name) for name in (getattr(member, "object_name", None) for member in members)
+            if name
+        )
         self._layout_context = prepare(
             str(parameters[_KEY_ROOM_INSTANCE]),
             bindings,
             object_clearance_m=float(parameters[_KEY_OBJECT_ROOM_CLEARANCE]),
             robot_clearance_m=float(parameters[_KEY_ROBOT_ROOM_CLEARANCE]),
+            excluded_object_names=excluded,
         )
         return self._layout_context
 
@@ -670,15 +680,18 @@ class CloseDrawerInitializer:
                 np.asarray(item["center_world_m"], dtype=np.float64),
                 np.asarray(item["half_extents_m"], dtype=np.float64),
                 float(item.get("yaw_rad", 0.0)),
+                _layout_z_range(item.get("z_range_m")),
             )
             for item in context["obstacles"]
         )
+        object_footprints = _layout_footprint_rects(context["object_footprints"])
+        robot_footprints = _layout_footprint_rects(context["robot_footprints"])
         sample = sample_constrained_room_layout(
             np.asarray(context["object_support_xy_m"], dtype=np.float64),
             np.asarray(context["robot_support_xy_m"], dtype=np.float64),
             obstacles,
-            np.asarray(context["object_footprint_half_m"], dtype=np.float64),
-            np.asarray(context["robot_footprint_half_m"], dtype=np.float64),
+            object_footprints,
+            robot_footprints,
             cabinet_source[:2, 3],
             robot_source[:2, 3],
             float(parameters[_KEY_MIN_SOURCE_DISTANCE]),
@@ -689,6 +702,8 @@ class CloseDrawerInitializer:
             support_tolerance_m=float(parameters.get(_KEY_LAYOUT_SUPPORT_TOLERANCE, 0.15)),
             obstacle_margin_m=float(parameters.get(_KEY_LAYOUT_OBSTACLE_MARGIN, 0.05)),
             pair_margin_m=float(parameters.get(_KEY_LAYOUT_PAIR_MARGIN, 0.05)),
+            object_ground_footprints=_layout_footprint_rects(context["object_ground_footprints"]),
+            robot_ground_footprints=_layout_footprint_rects(context["robot_ground_footprints"]),
         )
         object_delta = sample.object_xy_world_m - cabinet_source[:2, 3]
         robot_delta = sample.robot_xy_world_m - robot_source[:2, 3]
@@ -707,6 +722,9 @@ class CloseDrawerInitializer:
             "object_source_distance_m": float(np.linalg.norm(object_delta)),
             "robot_source_distance_m": float(np.linalg.norm(robot_delta)),
             "pair_distance_m": float(np.linalg.norm(sample.robot_xy_world_m - sample.object_xy_world_m)),
+            "object_footprint_count": len(object_footprints),
+            "robot_footprint_count": len(robot_footprints),
+            "obstacle_rectangle_count": len(obstacles),
             "sampling_stats": dict(sample.stats),
             "source_description": dict(context.get("source_description", {})),
         }
@@ -1333,6 +1351,53 @@ class CloseDrawerInitializer:
                 valid=False, reason=REASON_RELATION_CHANGED, details=details
             )
         return InitializationCheck(valid=True, reason=REASON_OK, details=details)
+
+
+def _layout_z_range(value: object) -> tuple[float, float] | None:
+    """把布局上下文里的高度区间转成元组。
+
+    输入:
+      · value: ``[lo, hi]`` 形式的取值，或缺失。
+    输出:
+      · 有值时返回 ``(lo, hi)`` 浮点元组，缺失或空值时返回 None。
+    失败行为:
+      · 结构不符或非有限值时抛 ``UnsupportedInitializationStrategy``。
+    """
+    if value is None:
+        return None
+    array = np.asarray(value, dtype=np.float64).reshape(-1)
+    if array.size != 2 or not np.isfinite(array).all():
+        raise UnsupportedInitializationStrategy("布局高度区间必须是两个有限值")
+    if array[0] >= array[1]:
+        raise UnsupportedInitializationStrategy("布局高度区间上界必须大于下界")
+    return (float(array[0]), float(array[1]))
+
+
+def _layout_footprint_rects(items: object) -> tuple[FootprintRect2D, ...]:
+    """把布局上下文里的足迹元数据转成角色局部足迹矩形。
+
+    输入:
+      · items: 足迹元数据序列，元素含 center_local_m、half_extents_m 与可选 z_range_m。
+    输出:
+      · 返回 ``FootprintRect2D`` 元组，顺序与输入一致。
+    失败行为:
+      · 元素缺字段或数值非法时抛 ``UnsupportedInitializationStrategy``。
+    """
+    rects = []
+    for item in tuple(items or ()):
+        try:
+            center = np.asarray(item["center_local_m"], dtype=np.float64).reshape(-1)
+            half = np.asarray(item["half_extents_m"], dtype=np.float64).reshape(-1)
+        except KeyError as exc:
+            raise UnsupportedInitializationStrategy(f"布局足迹缺少字段: {exc}") from exc
+        if center.size != 2 or half.size != 2:
+            raise UnsupportedInitializationStrategy("布局足迹中心与半长必须各是两个分量")
+        if not np.isfinite(center).all() or not np.isfinite(half).all():
+            raise UnsupportedInitializationStrategy("布局足迹数值必须有限")
+        if (half <= 0).any():
+            raise UnsupportedInitializationStrategy("布局足迹半长必须为正")
+        rects.append(FootprintRect2D(center, half, _layout_z_range(item.get("z_range_m"))))
+    return tuple(rects)
 
 
 def _bounds(value: object, name: str) -> list[list[float]]:

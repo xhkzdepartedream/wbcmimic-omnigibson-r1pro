@@ -9,7 +9,26 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
-from wbog.geometry.room_layout_sampling import Rect2D
+from wbog.geometry.room_layout_sampling import FootprintRect2D, Rect2D
+
+
+def _z_range(value):
+    """把布局里的高度区间还原成元组，缺失时返回 None。"""
+    if value is None:
+        return None
+    return (float(value[0]), float(value[1]))
+
+
+def _footprints(items):
+    """把布局上下文里的足迹元数据还原成局部足迹矩形。"""
+    return tuple(
+        FootprintRect2D(
+            np.asarray(item["center_local_m"], dtype=np.float64),
+            np.asarray(item["half_extents_m"], dtype=np.float64),
+            _z_range(item.get("z_range_m")),
+        )
+        for item in items
+    )
 
 
 def _draw_rect(axis, rect: Rect2D, **kwargs):
@@ -46,11 +65,12 @@ def render_layout_plot(
             np.asarray(item["center_world_m"], dtype=np.float64),
             np.asarray(item["half_extents_m"], dtype=np.float64),
             float(item.get("yaw_rad", 0.0)),
+            _z_range(item.get("z_range_m")),
         )
         for item in context["obstacles"]
     )
-    object_half = np.asarray(context["object_footprint_half_m"], dtype=np.float64)
-    robot_half = np.asarray(context["robot_footprint_half_m"], dtype=np.float64)
+    object_footprints = _footprints(context["object_footprints"])
+    robot_footprints = _footprints(context["robot_footprints"])
 
     figure, axis = plt.subplots(figsize=(10, 10))
     axis.scatter(object_support[:, 0], object_support[:, 1], s=2, c="#7aa6c2", label="object support")
@@ -67,12 +87,14 @@ def render_layout_plot(
             continue
         object_xy = np.asarray(sample["object_xy_world_m"], dtype=np.float64)
         robot_xy = np.asarray(sample["robot_xy_world_m"], dtype=np.float64)
-        object_rect = Rect2D(object_xy, object_half, float(sample["object_yaw_world_rad"]))
-        robot_rect = Rect2D(robot_xy, robot_half, float(sample["robot_yaw_world_rad"]))
+        object_yaw = float(sample["object_yaw_world_rad"])
+        robot_yaw = float(sample["robot_yaw_world_rad"])
         valid = bool(plan.get("valid", False))
         color = "#1b8f2a" if valid else "#c43b3b"
-        _draw_rect(axis, object_rect, color=color, linewidth=1.0, alpha=0.7)
-        _draw_rect(axis, robot_rect, color=color, linewidth=1.0, alpha=0.7)
+        for item in object_footprints:
+            _draw_rect(axis, item.to_world(object_xy, object_yaw), color=color, linewidth=0.9, alpha=0.7)
+        for item in robot_footprints:
+            _draw_rect(axis, item.to_world(robot_xy, robot_yaw), color=color, linewidth=0.6, alpha=0.5)
         axis.plot([object_xy[0], robot_xy[0]], [object_xy[1], robot_xy[1]], color=color, linewidth=0.5, alpha=0.5)
         axis.text(object_xy[0], object_xy[1], str(plan.get("candidate_id", index)), fontsize=6, color=color)
 
