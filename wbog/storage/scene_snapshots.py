@@ -1,8 +1,7 @@
 """场景快照存取，兼容等长与变长 NPZ 编码。
 
-本模块承接旧 ``state_archive.py`` 的 ``save_states`` / ``state_count`` / ``state_at``：
-等长状态沿用二维 ``states`` 数组，变长状态存扁平数值数组加 ``state_offsets`` 偏移表，
-不使用 pickle、不做补齐。旧 NPZ 可直接读取。函数名按职责重命名，语义逐项保持。
+等长状态用二维 ``states`` 数组，变长状态用扁平数值数组加 ``state_offsets`` 偏移表，
+不使用 pickle、不做补齐。旧 NPZ 可直接读取。
 本模块不创建仿真环境，状态值由调用方传入。
 """
 from __future__ import annotations

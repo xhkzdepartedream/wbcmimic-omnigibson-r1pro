@@ -9,7 +9,6 @@ import unittest
 
 import numpy as np
 
-from wbog import robot_model as old
 from wbog.robots import urdf_kinematics as new
 from wbog.robots.r1pro_kinematics import Q21_NAMES
 

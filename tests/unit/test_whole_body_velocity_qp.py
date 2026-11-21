@@ -11,10 +11,8 @@ from dataclasses import fields
 
 import numpy as np
 
-from wbog import wbc_qp as old
 from wbog.control import whole_body_velocity_qp as new
 from wbog.robots.r1pro_kinematics import R1ProKinematicModel
-from wbog.robot_model import R1ProModel as OldR1ProModel
 
 BASE = "/home/binjie/yyl/wbcmimic_og/outputs/runs/wbog_package_refactor/baseline"
 CASES = BASE + "/cases.json"

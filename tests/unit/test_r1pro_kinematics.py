@@ -8,7 +8,6 @@ import unittest
 
 import numpy as np
 
-from wbog import robot_model as old
 from wbog.robots import r1pro_kinematics as new
 from wbog.geometry.rigid_transforms import pose_to_matrix_xyzw as pose_to_mat_xyzw
 

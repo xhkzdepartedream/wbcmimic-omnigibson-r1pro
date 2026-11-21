@@ -7,7 +7,7 @@ A4 用中心差分逐列校验解析雅可比；A5 实测官方动作入口（�
 整个脚本要启动 OmniGibson + Isaac Sim 仿真，最终在 --outdir 下产出检查报告：
 每阶段一个 JSON（A2_action_map.json、A3_fk.json、A4_jacobian.json、A5_action_entry.json），
 外加汇总 A_summary.json；进程退出码由所有阶段是否 PASS 决定。
-A5 的激励幅度与阈值从 configs/robot_model_check.json 读取。
+A5 的激励幅度与阈值从 configs/checks/robot_model_check.json 读取。
 
 A1（裸相机探测）已废弃：它唯一的结论——相机必须在初始化阶段创建才能渲染几何——
 已记录在 A 组交接与文档中。
@@ -27,8 +27,8 @@ import traceback
 import numpy as np
 
 from wbog.config.project_paths import CHECKS, CONFIGS
-from scripts.checks._support import CheckSim as Sim
-from scripts.checks._support import to_jsonable, to_np
+from wbog.sim.r1pro_check_runtime import CheckSim as Sim
+from wbog.sim.r1pro_check_runtime import to_jsonable, to_np
 from wbog.geometry.rigid_transforms import (
     matrix_to_pose as mat_to_pose,
     matrix_to_quaternion_wxyz as mat_to_quat_wxyz,
@@ -573,7 +573,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--outdir", required=True)
     ap.add_argument("--phases", default="a2,a3,a4,a5")
-    ap.add_argument("--a5-cfg", default=str(CONFIGS / "robot_model_check.json"),
+    ap.add_argument("--a5-cfg", default=str(CONFIGS / "checks/robot_model_check.json"),
                     help="JSON file with A5 thresholds")
     args = ap.parse_args()
     os.makedirs(os.path.join(args.outdir, "evidence"), exist_ok=True)

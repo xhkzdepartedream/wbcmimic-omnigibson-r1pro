@@ -18,7 +18,7 @@ from wbog.contracts.task_hooks import InitializationReport
 from wbog.contracts.trajectory_records import RunContext, merge_execution_summary
 from wbog.control.whole_body_velocity_qp import solve_whole_body_velocity
 from wbog.pipelines.requests import GenerationRequest
-from wbog.pipelines.run_result import RunResult
+from wbog.pipelines.requests import RunResult
 from wbog.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
 from wbog.robots.r1pro_state import (
     END_EFFECTOR_ARMS,
