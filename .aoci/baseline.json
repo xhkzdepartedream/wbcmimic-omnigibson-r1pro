@@ -1,13 +1,13 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-11-21T11:08:04Z",
+  "updated_at": "2026-11-21T11:37:55Z",
   "files": {
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "ffaf56392206910f4668a21189d5238e22de53437e07739819cf9b10ab6b48b9",
-      "size": 17674,
-      "normalized_sha256": "ffaf56392206910f4668a21189d5238e22de53437e07739819cf9b10ab6b48b9"
+      "sha256": "81261aea940736d7992dbd989f43727c302bd7d659312cd1b32b049c221e3ea2",
+      "size": 16166,
+      "normalized_sha256": "81261aea940736d7992dbd989f43727c302bd7d659312cd1b32b049c221e3ea2"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -155,9 +155,9 @@
     },
     "wbog/__init__.py": {
       "role": "index",
-      "sha256": "4431912cdcbbc657cf44d39f9614ebbaaf491784a30eeb29b56dc0d9e7d95178",
-      "size": 953,
-      "normalized_sha256": "4431912cdcbbc657cf44d39f9614ebbaaf491784a30eeb29b56dc0d9e7d95178"
+      "sha256": "31d01f38138905460f9589bb9103c7ba39684fe95b676db998779e4957e53b94",
+      "size": 895,
+      "normalized_sha256": "31d01f38138905460f9589bb9103c7ba39684fe95b676db998779e4957e53b94"
     },
     "wbog/augmentation/__init__.py": {
       "role": "index",
@@ -485,9 +485,9 @@
     },
     "wbog/sim/r1pro_robot_runtime.py": {
       "role": "index",
-      "sha256": "9c9681bb033dc0f4c7fb98cc75db0454468304841303259206508de04fad96ee",
-      "size": 26283,
-      "normalized_sha256": "9c9681bb033dc0f4c7fb98cc75db0454468304841303259206508de04fad96ee"
+      "sha256": "84d30e6f99c81b3c1b312c083dd5fde75de59e7097be06e9c2a539cdc5582e1a",
+      "size": 24833,
+      "normalized_sha256": "84d30e6f99c81b3c1b312c083dd5fde75de59e7097be06e9c2a539cdc5582e1a"
     },
     "wbog/state_archive.py": {
       "role": "index",

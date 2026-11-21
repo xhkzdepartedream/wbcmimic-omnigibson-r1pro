@@ -9,11 +9,6 @@ __init__.py[SZ3T]: F:Declares the scripts package layout and module invocation r
 __init__.py[SZ3T]: F:Declares the batch entry layer and points its state machine to wbog.batch.position_sweep | R:- | A:batch | S:-
 sweep_positions.py[EW5S]: F:Runs a saved position sweep or rebuilds its recorded results | R:code:wbog/batch/position_sweep.py | A:main | S:Rebuild requires --retained-seed; a retained-seed without --rebuild is rejected before any write
 
-===/<repository>/scripts/checks/===
-__init__.py[SZ3T]: F:Declares the stage self-check entry layer and points its threshold source to configs/checks/robot_model_check.json | R:- | A:checks | S:-
-verify_robot_model.py[EQ7L]: F:Checks R1Pro model FK, Jacobian, and action mapping in simulation | R:code:wbog/robots/r1pro_kinematics.py,code:wbog/robots/r1pro_action_mapping.py,code:wbog/sim/r1pro_check_runtime.py | A:phase_a2,phase_a3,phase_a4,phase_a5,main | S:Process exit reflects the aggregate PASS of all stages, not any single stage; A5 thresholds load from configs/checks/robot_model_check.json
-verify_wholebody_control.py[EQ6M]: F:Checks WBC QP numerics and official controller tracking | R:code:wbog/control/whole_body_velocity_qp.py,code:wbog/official_sim.py | A:numerical_tests,track,verify_feedback,main | S:B group reuses an existing A3_fk.json state and never starts simulation
-
 ===/<repository>/scripts/eval/===
 __init__.py[SZ3T]: F:Declares the offline evaluation layer and its read-only rule | R:- | A:eval | S:-
 assess_contact.py[EQ5T]: F:Computes contact following for a saved close-drawer trajectory | R:code:wbog/evaluation/acceptance.py | A:main | S:Reads trajectory and summary; writes only contact_assessment.json
@@ -36,8 +31,7 @@ launch_generation.py[EO5T]: F:Launches a bounded generation attempt and records 
 launch_source_replay.py[EO5T]: F:Launches a bounded source replay and records PID, log and exit code | R:code:scripts/tools/_common.py | A:checked_source_rc,main | S:-
 
 ===/<repository>/wbog/===
-__init__.py[SZ3T]: F:Declares the reusable library layout by functional area and its single root-level adapter | R:- | A:wbog | S:-
-official_sim.py[IR4T]: F:Adapts the official r1pro.yaml environment to a 21-DoF velocity action | R:code:wbog/sim/r1pro_robot_runtime.py | A:OfficialSim,action,hold | S:Requires action_dim=23 and action_normalize=False
+__init__.py[SZ3T]: F:Declares the reusable library layout by functional area, with bench adapters and retired experiments archived in deprecated | R:- | A:wbog | S:-
 
 ===/<repository>/wbog/augmentation/===
 __init__.py[SZ3T]: F:Declares the augmentation package and a transition alias | R:- | A:transform_eef_targets | S:Alias exists only for the old scripts import path
@@ -105,8 +99,6 @@ initial_state_updates.py[IR6M]: F:Executes initial-state pose plans and settling
 omnigibson_scene_access.py[IR7L]: F:Implements the SceneAccess protocol on the OmniGibson backend | R:code:wbog/contracts/scene_entities.py | A:OmniGibsonSceneAccess,resolve_scene_entity,read_frame_pose_world,query_hand_contact_pairs | S:Task layer receives contracts only, never backend handles
 omnigibson_session.py[IR5S]: F:Manages OmniGibson session creation, stepping and snapshots | R:- | A:create_omnigibson_session,step_environment_action,capture_simulation_snapshot | S:Backend imports are function-local so --help stays light
 physx_geometry_restart.py[IR5S]: F:Rebuilds stopped-state collision geometry in the PhysX backend | R:- | A:play_with_rebuilt_physx_geometry | S:-
-r1pro_check_environments.py[CL5S]: F:Defines the two R1Pro check controller contracts without a GPU | R:- | A:a_group_check_environment,official_check_environment,controller_scale | S:A-group and official base velocity limits differ and are not merged
-r1pro_check_runtime.py[IR6S]: F:Adapts session and robot runtime into the shape self-checks expect | R:code:wbog/sim/omnigibson_session.py | A:CheckSim,read,q21,step_sim,act | S:-
 r1pro_robot_runtime.py[IR7L]: F:Reads measured R1Pro state and executes actions through controllers | R:- | A:R1ProRobotRuntime,build_controller_table,read,act,controller_contract | S:Uses only public robot interfaces and controller tuples
 
 ===/<repository>/wbog/storage/===
