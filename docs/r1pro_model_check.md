@@ -1,5 +1,9 @@
 # R1Pro 模型、动作映射与相机限制（A 组结论）
 
+> 归档说明（2026-11-21）：本文件记录的历史自检入口（`-m scripts.checks.verify_robot_model`、
+> `wbog/official_sim.py` 等）已整体移入 [`deprecated/`](../deprecated/README.md)，
+> 结论仍然有效，但下列复跑命令需先把归档文件整批取回原相对路径后才能执行。
+
 A1–A5 的实测结论归并。历史交接全文（`HANDOFF_A.md`）已删除，事实以本文件与结果目录为准：
 `outputs/checks/20261113_r1pro_model_pass/`（`A1_env.json` … `A5_action_entry.json`、`A_summary.json`）。
 

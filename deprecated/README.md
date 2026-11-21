@@ -11,6 +11,12 @@
 [`patches/`](patches/README.md)），其二是清理 `wbog/` 根目录时移除的散落历史模块（见下一节）。
 后者不是房间实验的一部分，而是与现行实现重复或早已断链的死代码。
 
+第二批归档是 2026-11-21 移入的「早期 A/B/C 组空场景台架自检」生态（`scripts/checks/`、
+`wbog/official_sim.py`、`wbog/sim/r1pro_check_runtime.py`、`wbog/sim/r1pro_check_environments.py`
+与 `configs/checks/robot_model_check.json`）。它只验证机器人自身模型与控制器，不参与主线增广；
+其结论已固化进 `wbog/robots/`、`wbog/control/` 与 `tests/unit/`，归档后不可直接运行。
+恢复时按下方「恢复方式」整批取回原相对路径。
+
 ## 归档清单（保留原相对目录）
 
 | 归档路径 | 原路径 | 作用 |
@@ -45,6 +51,14 @@
 | `wbog/project_paths.py` | 同 | 旧路径常量，已被 `wbog/config/project_paths.py` 取代，无消费者 |
 | `wbog/scene_restore.py` | 同 | 旧源帧解码，已被 `wbog/sim/behavior_scene_restore.py` 取代，无消费者 |
 | `wbog/simulation_base.py` | 同 | 旧 R1Pro 仿真基类，`wbog/official_sim.py` 已改用 `wbog.sim.r1pro_check_runtime`，无消费者 |
+| `scripts/checks/verify_robot_model.py` | 同 | A1–A5 模型与动作映射台架自检入口（启动仿真） |
+| `scripts/checks/verify_wholebody_control.py` | 同 | B/C 组空地追点与官方控制器跟踪自检入口（启动仿真） |
+| `scripts/checks/__init__.py` | 同 | 自检入口包说明，阈值来自 `configs/checks/robot_model_check.json` |
+| `wbog/official_sim.py` | 同 | 官方 `eval/r1pro.yaml` 台架适配器 `OfficialSim`，继承 `CheckSim` |
+| `wbog/sim/r1pro_check_runtime.py` | 同 | `CheckSim`：自检脚本共用的轻量仿真句柄 |
+| `wbog/sim/r1pro_check_environments.py` | 同 | A 组/官方两套控制器契约，生产 0 调用 |
+| `configs/checks/robot_model_check.json` | 同 | A5 自检阈值配置 |
+| `tests/unit/test_r1pro_check_environments.py` | 同 | 上面两套控制器契约的自检单测 |
 
 摘录文件与其它归档一样不可直接运行：它依赖被归档的采样模块和有效测试文件里的替身定义。
 
@@ -61,14 +75,9 @@
 | `wbog/scene_restore.py` | 无任何消费者；源帧恢复现由 `wbog/sim/behavior_scene_restore.py` 承担 | 归档 |
 | `wbog/simulation_base.py` | 无任何消费者；`wbog/official_sim.py` 已改为继承 `wbog.sim.r1pro_check_runtime.CheckSim` | 归档 |
 
-整理后 `wbog/` 根目录只保留以下文件，每一项都有活消费者或明确契约：
-
-| 保留文件 | 保留理由 |
-|---|---|
-| `wbog/__init__.py` | 包说明，已同步为当前分层 |
-| `wbog/official_sim.py` | `scripts/checks/verify_wholebody_control.py` 的官方 R1Pro 台架适配器 |
-| `wbog/robot_model.py`、`wbog/util.py`、`wbog/wbc_qp.py` | 保留区历史证据脚本（如 `outputs/retained/checks/wholebody_control/run_bc_source.py`）仍按旧路径导入，属受认可的薄转发 |
-| `wbog/state_archive.py` | 读取已保存 `states` 数组的稳定入口，仓库 README 明确指向它 |
+2026-11-21 清理后 `wbog/` 根目录只剩 `wbog/__init__.py`：下方四个旧入口已于上一轮
+作为零调用转发壳删除，历史证据脚本 `outputs/retained/checks/wholebody_control/run_bc_source.py`
+按旧路径导入它们，但该文件是 gitignore 的冻结副本，不参与运行与测试。
 
 ## 归档后仍然有效的替代清单
 

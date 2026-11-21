@@ -16,26 +16,6 @@ import numpy as np
 from wbog.robots.r1pro_kinematics import ARM_JOINT_NAMES, BASE_JOINT_NAMES, TRUNK_JOINT_NAMES
 from wbog.geometry.rigid_transforms import matrix_to_quaternion_wxyz
 
-#: A 组自配置检查环境所用控制器表：底盘速度限位 ±1.5 m/s、±π rad/s，其余为关节位置控制。
-A_GROUP_CONTROLLER_CONFIG = {
-    "base": {"name": "HolonomicBaseJointController", "motor_type": "velocity", "vel_kp": 150,
-             "command_input_limits": "default", "command_output_limits": "default",
-             "use_impedances": False},
-    "trunk": {"name": "JointController", "motor_type": "position", "pos_kp": 150,
-              "command_input_limits": "default", "command_output_limits": "default",
-              "use_impedances": False, "use_delta_commands": False},
-    "arm_left": {"name": "JointController", "motor_type": "position", "pos_kp": 150,
-                 "command_input_limits": "default", "command_output_limits": "default",
-                 "use_impedances": False, "use_delta_commands": False},
-    "arm_right": {"name": "JointController", "motor_type": "position", "pos_kp": 150,
-                  "command_input_limits": "default", "command_output_limits": "default",
-                  "use_impedances": False, "use_delta_commands": False},
-    "gripper_left": {"name": "MultiFingerGripperController", "mode": "smooth",
-                     "command_input_limits": "default", "command_output_limits": "default"},
-    "gripper_right": {"name": "MultiFingerGripperController", "mode": "smooth",
-                      "command_input_limits": "default", "command_output_limits": "default"},
-}
-
 
 def to_numpy(value):
     """把张量或数组转成 float64 的 NumPy 数组。

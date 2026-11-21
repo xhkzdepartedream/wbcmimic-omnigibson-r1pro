@@ -26,7 +26,6 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
             import wbog.sim.r1pro_robot_runtime
             import wbog.sim.omnigibson_scene_access
             import wbog.sim.behavior_scene_restore
-            import wbog.sim.r1pro_check_environments
             import wbog.sim.initial_state_updates
             bad = [name for name in sys.modules if name == 'omnigibson' or name.startswith('omnigibson.')
                    or name == 'torch' or name.startswith('torch.')]
