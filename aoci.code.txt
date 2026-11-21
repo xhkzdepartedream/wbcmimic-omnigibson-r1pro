@@ -6,13 +6,12 @@
 __init__.py[SZ3T]: F:Declares the scripts package layout and module invocation rule | R:- | A:scripts | S:-
 
 ===/<repository>/scripts/batch/===
-__init__.py[SZ3T]: F:Declares the batch entry layer and its dependency direction | R:- | A:batch | S:-
+__init__.py[SZ3T]: F:Declares the batch entry layer and points its state machine to wbog.batch.position_sweep | R:- | A:batch | S:-
 sweep_positions.py[EW5S]: F:Runs a saved position sweep or rebuilds its recorded results | R:code:wbog/batch/position_sweep.py | A:main | S:Rebuild requires --retained-seed; a retained-seed without --rebuild is rejected before any write
 
 ===/<repository>/scripts/checks/===
-__init__.py[SZ3T]: F:Declares the stage self-check entry layer and threshold source | R:- | A:checks | S:-
-_support.py[SR4T]: F:Forwards self-check scripts to the shared simulation runtime adapter | R:code:wbog/sim/r1pro_check_runtime.py | A:check_runtime | S:-
-verify_robot_model.py[EQ7L]: F:Checks R1Pro model FK, Jacobian, and action mapping in simulation | R:code:wbog/robots/r1pro_kinematics.py,code:wbog/robots/r1pro_action_mapping.py | A:phase_a2,phase_a3,phase_a4,phase_a5,main | S:Process exit reflects the aggregate PASS of all stages, not any single stage
+__init__.py[SZ3T]: F:Declares the stage self-check entry layer and points its threshold source to configs/checks/robot_model_check.json | R:- | A:checks | S:-
+verify_robot_model.py[EQ7L]: F:Checks R1Pro model FK, Jacobian, and action mapping in simulation | R:code:wbog/robots/r1pro_kinematics.py,code:wbog/robots/r1pro_action_mapping.py,code:wbog/sim/r1pro_check_runtime.py | A:phase_a2,phase_a3,phase_a4,phase_a5,main | S:Process exit reflects the aggregate PASS of all stages, not any single stage; A5 thresholds load from configs/checks/robot_model_check.json
 verify_wholebody_control.py[EQ6M]: F:Checks WBC QP numerics and official controller tracking | R:code:wbog/control/whole_body_velocity_qp.py,code:wbog/official_sim.py | A:numerical_tests,track,verify_feedback,main | S:B group reuses an existing A3_fk.json state and never starts simulation
 
 ===/<repository>/scripts/eval/===
@@ -37,12 +36,8 @@ launch_generation.py[EO5T]: F:Launches a bounded generation attempt and records 
 launch_source_replay.py[EO5T]: F:Launches a bounded source replay and records PID, log and exit code | R:code:scripts/tools/_common.py | A:checked_source_rc,main | S:-
 
 ===/<repository>/wbog/===
-__init__.py[SZ3T]: F:Declares the reusable library layout by functional area | R:- | A:wbog | S:-
+__init__.py[SZ3T]: F:Declares the reusable library layout by functional area and its single root-level adapter | R:- | A:wbog | S:-
 official_sim.py[IR4T]: F:Adapts the official r1pro.yaml environment to a 21-DoF velocity action | R:code:wbog/sim/r1pro_robot_runtime.py | A:OfficialSim,action,hold | S:Requires action_dim=23 and action_normalize=False
-robot_model.py[SZ2T]: F:Forwards legacy robot-model imports to wbog.robots | R:- | A:robot_model | S:-
-state_archive.py[CL4T]: F:Saves serialized states with equal or variable lengths | R:- | A:save_states,state_count,state_at | S:Variable-length archives store a flat array plus offsets, not pickle
-util.py[SZ2T]: F:Forwards legacy wbog.util imports to geometry and media | R:- | A:util | S:-
-wbc_qp.py[SZ2T]: F:Forwards legacy QP imports to wbog.control | R:- | A:wbc_qp | S:-
 
 ===/<repository>/wbog/augmentation/===
 __init__.py[SZ3T]: F:Declares the augmentation package and a transition alias | R:- | A:transform_eef_targets | S:Alias exists only for the old scripts import path
@@ -50,15 +45,14 @@ end_effector_targets.py[KD5T]: F:Transforms world-frame end-effector targets by 
 
 ===/<repository>/wbog/batch/===
 __init__.py[SZ3T]: F:Declares the batch state-machine layer and dependency direction | R:- | A:batch | S:-
-position_sweep.py[AW7L]: F:Advances, resumes, rebuilds and summarizes a multi-position sweep | R:code:wbog/batch/subprocess_execution.py | A:scan_one,run_offline_stages,write_outputs,rebuild_rows | S:Infrastructure failure stops the sweep; scientific rejection of one point continues it
+position_sweep.py[AW7L]: F:Advances, resumes, rebuilds and summarizes a multi-position sweep | R:code:wbog/batch/subprocess_execution.py | A:scan_one,run_offline_stages,write_outputs,rebuild_rows | S:Infrastructure failure stops the sweep; scientific rejection of one point continues it; results record the configs/sweeps/ep543_position_sweep.json path
 subprocess_execution.py[RR5S]: F:Runs stage subprocesses with timeouts and bounded process-tree cleanup | R:- | A:StageTimeout,terminate_tree,run_command | S:Only the spawned process tree is terminated on timeout
 
 ===/<repository>/wbog/config/===
 __init__.py[SZ3T]: F:Declares the configuration assembly package and its import-time limits | R:- | A:config | S:-
-behavior_tro_paths.py[LC5T]: F:Resolves behavior instance paths to TRO state and template files | R:- | A:instance_directory,resolve_tro_state_path,resolve_instance_template_path | S:-
 initialization_request.py[LC6M]: F:Parses and validates initialization request JSON into a checked request | R:code:wbog/contracts/task_hooks.py | A:build_initialization_request,load_initialization_request | S:Invalid requests raise before any scene write; sampling stays with the task initializer
 project_paths.py[CL5S]: F:Provides the single source of generic project infrastructure paths | R:- | A:ProjectPaths,resolve_project_paths,make_run_dir | S:Paths derive from this file location, not the process working directory
-seed_manifest.py[CL6M]: F:Loads seed episode and environment manifests from YAML | R:code:wbog/config/project_paths.py | A:SeedManifest,load_seed_manifest,build_behavior_environment_config | S:-
+seed_manifest.py[CL6M]: F:Loads seed episode and environment manifests from YAML and resolves BEHAVIOR TRO instance paths | R:code:wbog/config/project_paths.py | A:SeedManifest,load_seed_manifest,build_behavior_environment_config,resolve_tro_state_path,resolve_instance_template_path | S:TRO path resolution raises BehaviorScenarioError when the expected instance file is absent
 task_manifest.py[CL6M]: F:Loads and validates the task manifest from YAML into a contract view | R:code:wbog/contracts/task_configuration.py | A:TaskManifest,load_task_manifest | S:-
 
 ===/<repository>/wbog/contracts/===
@@ -74,9 +68,7 @@ whole_body_velocity_qp.py[KA6M]: F:Builds and solves a velocity-level whole-body
 
 ===/<repository>/wbog/evaluation/===
 __init__.py[SZ3T]: F:Declares the offline evaluation layer and its separation from scripts | R:- | A:evaluation | S:-
-acceptance.py[EQ5S]: F:Computes contact metrics and combines offline run acceptance | R:code:wbog/evaluation/run_acceptance.py | A:assess_run,finalize | S:Full BEHAVIOR task success is always reported false here
 run_acceptance.py[EQ6M]: F:Combines execution, integrity, task and replay evidence into acceptance | R:code:wbog/contracts/task_hooks.py | A:combine_run_acceptance,finalize_run_acceptance | S:Generic layer writes no drawer- or R05-specific thresholds
-sweep.py[AW7L]: F:Drives and resumes a serial multi-position evaluation sweep | R:code:wbog/batch/position_sweep.py | A:scan_one,run_offline_stages,write_outputs,rebuild_rows | S:Infrastructure failure stops the sweep; scientific rejection of one point continues
 trajectory_integrity.py[EQ6M]: F:Checks task-independent trajectory structure and action mapping | R:- | A:check_trajectory_integrity,load_trace_arrays,load_seed_targets | S:Does not judge drawer state and writes no files
 
 ===/<repository>/wbog/geometry/===
@@ -88,17 +80,15 @@ rigid_transforms.py[KD6S]: F:Provides quaternion and homogeneous-pose math in wx
 __init__.py[SZ3T]: F:Declares the media layer and its lazy heavy imports | R:- | A:media | S:-
 review_camera.py[KO4T]: F:Computes camera orientation quaternions for two conventions | R:code:wbog/geometry/rigid_transforms.py | A:look_at_quat_wxyz,usd_look_at_quat_wxyz | S:-
 rgb_video_export.py[KO5S]: F:Saves RGB frames and builds ffmpeg export commands | R:- | A:save_rgb_frame,build_rgb_video_export_command | S:PIL is imported inside functions; no command is executed here
-source_video_frames.py[KO4T]: F:Decodes the first frame of a source video at an episode start time | R:- | A:decode_source_video_frame,decode_source_video_frame_for_episode | S:-
 
 ===/<repository>/wbog/pipelines/===
 __init__.py[SZ3T]: F:Declares injectable pipeline implementations without CLI branching | R:- | A:pipelines | S:-
 action_replay.py[EW6M]: F:Replays a saved initial snapshot and saved actions without QP | R:code:wbog/pipelines/requests.py | A:replay_saved_environment_actions,validate_replay_input,oblique_review_camera | S:No reset occurs between steps
-requests.py[CL5S]: F:Defines configuration-only request objects for the three pipelines | R:- | A:SourceReplayRequest,GenerationRequest,ActionReplayRequest | S:components is required and injected by the caller
+requests.py[CL5S]: F:Defines configuration-only request objects and the RunResult execution result for the three pipelines | R:- | A:SourceReplayRequest,GenerationRequest,ActionReplayRequest,RunResult | S:components is required and injected by the caller; RunResult carries no quality verdict
 room_candidate_screening.py[EW7L]: F:Screens many room candidates in one session with snapshot reload | R:code:wbog/contracts/task_hooks.py | A:screen_room_candidates,ScreeningCandidate,RoomScreeningRequest | S:Initial-state rejection continues; snapshot or backend errors stop the batch
-run_result.py[CL3T]: F:Reports how far a run got and what it produced, without quality verdict | R:- | A:RunResult | S:-
 runtime_factory.py[IR5S]: F:Creates the scene, robot and session held by one pipeline run | R:code:wbog/pipelines/requests.py | A:ProductionRuntime,create_production_runtime,merge_external_assets | S:Never returns a success object with a null scene or robot
-source_replay.py[EW6M]: F:Replays source actions and records world targets and measured states | R:code:wbog/pipelines/source_restore.py | A:replay_source_demonstration | S:Partial runs are saved on failure; the flow does not judge augmentation
-source_restore.py[EW4T]: F:Restores source TRO state and robot on an existing session | R:- | A:restore_source_demonstration_initial_state | S:-
+source_replay.py[EW6M]: F:Replays source actions and records world targets and measured states | R:code:wbog/pipelines/source_restore.py,code:wbog/storage/source_video.py | A:replay_source_demonstration | S:Partial runs are saved on failure; the flow does not judge augmentation
+source_restore.py[EW4T]: F:Restores source TRO state and robot on an existing session | R:code:wbog/config/seed_manifest.py | A:restore_source_demonstration_initial_state | S:-
 trajectory_generation.py[EW7L]: F:Generates augmented trajectories with a fixed restore-init-transform-solve order | R:code:wbog/pipelines/requests.py | A:generate_augmented_trajectory,_initial_geometry,_initialization_archive | S:Does not call the quality evaluator
 
 ===/<repository>/wbog/robots/===
