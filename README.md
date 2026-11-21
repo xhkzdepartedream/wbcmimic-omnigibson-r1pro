@@ -90,9 +90,8 @@ $P -m unittest discover -s tests
 
 ## 已通过成果
 
-正式成果按种子存放在 `outputs/retained/ep543/`、`outputs/retained/ep577/`：
-源回放、恒等对照、非零位置增广的生成与独立回放及视频；检查证据在 `outputs/retained/checks/`。
-逐条数字与验收结论见本地 waypoint。
+[演示索引](outputs/retained/README.md)列出房间级米级换位和厘米级平移的代表轨迹及独立回放。
+源回放仍按种子存放，检查证据在 `outputs/retained/checks/`。具体实验与判定口径见本地 waypoint。
 
 ## 数据
 
