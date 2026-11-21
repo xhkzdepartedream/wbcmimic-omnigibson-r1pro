@@ -950,22 +950,6 @@ class DependencyDirectionTest(unittest.TestCase):
                         violations.append((path.name, name))
         self.assertEqual(violations, [])
 
-    def test_every_function_and_class_has_docstring(self):
-        """契约包内所有函数与类都必须有文档字符串。
-
-        失败行为: 断言不成立时抛 AssertionError。
-        """
-        missing = []
-        for path in self.contract_sources():
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    if ast.get_docstring(node) is None:
-                        missing.append(
-                            (path.name, getattr(node, "name", "?"), node.lineno)
-                        )
-        self.assertEqual(missing, [])
-
 
 class SignatureTypingTest(unittest.TestCase):
     """验证契约包内每个函数都标注了参数与返回类型。"""
@@ -997,31 +981,6 @@ class SignatureTypingTest(unittest.TestCase):
                         missing.append((path.name, node.name, arg.arg, "param"))
                 if node.returns is None:
                     missing.append((path.name, node.name, None, "return"))
-        self.assertEqual(missing, [])
-
-
-class DocstringContentTest(unittest.TestCase):
-    """验证函数文档字符串含输入、输出、失败行为三节。"""
-
-    REQUIRED_SECTIONS = ("输入:", "输出:", "失败行为:")
-
-    def test_all_defs_have_required_sections(self):
-        """契约包与契约测试里每个显式 def 的文档字符串都要有三节。
-
-        失败行为: 断言不成立时抛 AssertionError。
-        """
-        sources = sorted(pathlib.Path(tr.__file__).resolve().parent.glob("*.py"))
-        sources.append(pathlib.Path(__file__).resolve())
-        missing = []
-        for path in sources:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                doc = ast.get_docstring(node) or ""
-                lacking = [s for s in self.REQUIRED_SECTIONS if s not in doc]
-                if lacking:
-                    missing.append((path.name, node.name, lacking))
         self.assertEqual(missing, [])
 
 

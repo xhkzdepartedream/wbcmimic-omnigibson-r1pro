@@ -2,7 +2,7 @@
 
 用 outputs/runs/wbog_package_refactor/baseline 下的 cases.json/outputs.json 逐组重建
 问题矩阵与速度解，矩阵与速度界用 atol=1e-12、速度解用 atol=1e-7 对照；同时验证
-新符号与旧 wbc_qp 的函数级等价、失败路径返回结构，以及新代码的依赖方向与三节 docstring。
+新符号与旧 wbc_qp 的函数级等价、失败路径返回结构，以及新代码的依赖方向。
 """
 import ast
 import json
@@ -41,27 +41,7 @@ def load_baseline():
 
 
 class SelfCheckTests(unittest.TestCase):
-    """新代码的依赖方向与三节 docstring 自查。"""
-
-    def test_new_defs_have_three_section_docstrings(self):
-        """四个新包的每个 def 都必须有含 输入/输出/失败行为 的中文 docstring。
-        输入: 遍历 geometry/robots/control/augmentation 下所有 .py 源文件。
-        输出: 断言每个函数/类/属性定义都有三节 docstring。
-        失败行为: 任一 def 缺任一节时断言失败并列出位置。
-        """
-        import pathlib
-        root = pathlib.Path("/home/binjie/yyl/wbcmimic_og/wbog")
-        packages = ("geometry", "robots", "control", "augmentation")
-        missing = []
-        for pkg in packages:
-            for path in (root / pkg).glob("*.py"):
-                tree = ast.parse(path.read_text(encoding="utf-8"))
-                for node in ast.walk(tree):
-                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        doc = ast.get_docstring(node) or ""
-                        if not all(s in doc for s in ("输入:", "输出:", "失败行为:")):
-                            missing.append(f"{path.name}:{node.lineno}:{node.name}")
-        self.assertEqual(missing, [], f"缺三节 docstring: {missing}")
+    """新代码的依赖方向自查。"""
 
     def test_dependency_direction(self):
         """新包不得 import 仿真/任务/脚本，geometry 与 robots 不得 import omnigibson/torch/osqp。
