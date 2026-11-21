@@ -32,12 +32,9 @@ class SceneGeometryAccess(Protocol):
     ) -> Mapping[str, tuple[Sequence[float], Sequence[float]]]:
         """读实体下有碰撞几何的刚体世界 AABB。
 
-        输入:
-          · entity: 已绑定的实体引用。
-        输出:
-          · 刚体路径到 (aabb_lo, aabb_hi) 的映射，均为世界系、单位 m。
-        失败行为:
-          · 实体无法解析或后端读取失败时抛 ``SceneBindingError`` 或实现侧异常。
+        输入: entity: 已绑定的实体引用。
+        输出: 刚体路径到 (aabb_lo, aabb_hi) 的映射，均为世界系、单位 m。
+        失败行为: 实体无法解析或后端读取失败时抛 ``SceneBindingError`` 或实现侧异常。
         """
         ...
 
@@ -45,12 +42,9 @@ class SceneGeometryAccess(Protocol):
 def require_geometry_access(scene: object) -> SceneGeometryAccess:
     """确认场景提供碰撞几何读取能力，否则抛明确诊断。
 
-    输入:
-      · scene: 场景访问对象。
-    输出:
-      · 返回实现了 SceneGeometryAccess 的对象。
-    失败行为:
-      · 缺能力时抛 ``SceneGeometryUnavailable``，消息写明需要的能力名。
+    输入: scene: 场景访问对象。
+    输出: 返回实现了 SceneGeometryAccess 的对象。
+    失败行为: 缺能力时抛 ``SceneGeometryUnavailable``，消息写明需要的能力名。
     """
     if not callable(getattr(scene, "read_entity_collision_aabbs", None)):
         raise SceneGeometryUnavailable(
@@ -65,10 +59,8 @@ def require_nonempty_boxes(boxes: np.ndarray, name: str) -> np.ndarray:
     输入:
       · boxes: 形状 (N, 3, 2) 的盒数组。
       · name: 出错信息中的组名。
-    输出:
-      · 原数组。
-    失败行为:
-      · N 为 0 时抛 ``SceneGeometryUnavailable``，说明是哪一组为空。
+    输出: 原数组。
+    失败行为: N 为 0 时抛 ``SceneGeometryUnavailable``，说明是哪一组为空。
     """
     array = np.asarray(boxes, dtype=np.float64)
     if array.size == 0 or array.shape[0] == 0:

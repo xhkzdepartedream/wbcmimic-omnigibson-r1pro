@@ -23,12 +23,9 @@ from wbog.sim.scene_collision_geometry import local_box_from_world_box
 def _box_array(lo: Sequence[float], hi: Sequence[float]) -> np.ndarray:
     """把世界 AABB 端点转成 (3, 2) 盒。
 
-    输入:
-      · lo、hi: 各轴最小与最大值。
-    输出:
-      · 形状 (3, 2) 的盒。
-    失败行为:
-      · 端点非有限或形状不符时抛 ``ValueError``。
+    输入: lo、hi: 各轴最小与最大值。
+    输出: 形状 (3, 2) 的盒。
+    失败行为: 端点非有限或形状不符时抛 ``ValueError``。
     """
     low = np.asarray(lo, dtype=np.float64)
     high = np.asarray(hi, dtype=np.float64)
@@ -40,12 +37,9 @@ def _box_array(lo: Sequence[float], hi: Sequence[float]) -> np.ndarray:
 def _is_degenerate(box: np.ndarray) -> bool:
     """判断盒是否零体积（无碰撞几何时不作为障碍）。
 
-    输入:
-      · box: 形状 (3, 2) 的盒。
-    输出:
-      · 任一轴长度为 0 时返回 True。
-    失败行为:
-      · 无。
+    输入: box: 形状 (3, 2) 的盒。
+    输出: 任一轴长度为 0 时返回 True。
+    失败行为: 无。
     """
     return bool(np.any((box[:, 1] - box[:, 0]) <= 0.0))
 
@@ -67,10 +61,8 @@ def export_geometry_snapshot(
       · scene: 具备 read_entity_collision_aabbs 与 list_scene_entities 的场景访问对象。
       · groups: 角色键到 ``entity_refs`` / ``entity_names`` / ``root_pose`` 的映射。
       · exclude_paths: 要从快照中排除的刚体路径。
-    输出:
-      · 含 group_boxes / static_boxes / group_source_poses 与路径元数据的 JSON 可序列化字典。
-    失败行为:
-      · 场景缺几何能力、组为空、AABB 非法或全场景枚举失败时抛明确异常。
+    输出: 含 group_boxes / static_boxes / group_source_poses 与路径元数据的 JSON 可序列化字典。
+    失败行为: 场景缺几何能力、组为空、AABB 非法或全场景枚举失败时抛明确异常。
     """
     geometry = require_geometry_access(scene)
     excluded = set(exclude_paths)

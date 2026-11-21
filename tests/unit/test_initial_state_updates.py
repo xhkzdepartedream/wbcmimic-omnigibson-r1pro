@@ -29,15 +29,6 @@ class FakeScene:
     """记录型假场景：保存写入的位姿并对全部实体返回当前位姿。"""
 
     def __init__(self):
-        """初始化记录型假场景：置空位姿字典、写入列表与重叠集合。
-
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；初始化供测试使用的内部字段。
-        失败行为:
-          · 无显式失败行为。
-        """
         self.poses = {}
         self.pose_writes = []
         self.overlaps = set()
@@ -45,36 +36,26 @@ class FakeScene:
     def list_entity_rigid_body_paths(self, entity):
         """返回实体的单条刚体路径。
 
-        输入:
-          · entity: 被查询实体。
-        输出:
-          · 返回含一条路径的元组。
-        失败行为:
-          · 本替身不抛异常。
+        输入: entity: 被查询实体。
+        输出: 返回含一条路径的元组。
+        失败行为: 本替身不抛异常。
         """
         return (f"/World/{entity.object_name}/root",)
 
     def clear_entity_velocities(self, entity):
         """记录被清零速度的实体。
 
-        输入:
-          · entity: 被清零实体。
-        输出:
-          · None。
-        失败行为:
-          · 本替身不抛异常。
+        输入: entity: 被清零实体。
+        输出: None。
+        失败行为: 本替身不抛异常。
         """
         self.velocity_clears = getattr(self, "velocity_clears", []) + [entity.object_name]
 
     def set_entity_pose_world(self, update):
         """写入位姿替身：把更新追加到记录并按实体名保存目标位姿。
 
-        输入:
-          · update: 位姿更新，含实体名与目标 4x4 位姿。
-        输出:
-          · 无返回值；更新写入内部字典与列表供测试断言，不刷新几何。
-        失败行为:
-          · 位姿无法转成 float 数组时由 np.asarray 抛出转换异常。
+        输入: update: 位姿更新，含实体名与目标 4x4 位姿。
+        失败行为: 位姿无法转成 float 数组时由 np.asarray 抛出转换异常。
         """
         self.pose_writes.append(update)
         self.poses[update.entity.object_name] = np.array(update.target_pose_world, dtype=float)
@@ -82,12 +63,9 @@ class FakeScene:
     def read_frame_pose_world(self, frame):
         """读取位姿替身：按实体名返回已记录位姿，未记录则报错。
 
-        输入:
-          · frame: 帧引用，仅取其 entity.object_name 作为查询键。
-        输出:
-          · 返回该实体最近一次写入的位姿数组。
-        失败行为:
-          · 实体名未写入过时抛 KeyError。
+        输入: frame: 帧引用，仅取其 entity.object_name 作为查询键。
+        输出: 返回该实体最近一次写入的位姿数组。
+        失败行为: 实体名未写入过时抛 KeyError。
         """
         name = frame.entity.object_name
         if name not in self.poses:
@@ -97,12 +75,9 @@ class FakeScene:
     def read_articulated_joint_positions(self, entity):
         """读取关节替身：返回固定长度 4 的零关节位置数组。
 
-        输入:
-          · entity: 实体引用，仅占位不使用。
-        输出:
-          · 返回长度 4 的零数组。
-        失败行为:
-          · 无显式失败行为。
+        输入: entity: 实体引用，仅占位不使用。
+        输出: 返回长度 4 的零数组。
+        失败行为: 无显式失败行为。
         """
         return np.zeros(4)
 
@@ -111,15 +86,6 @@ class CountingRuntime:
     """计数型假执行器：read / action / act 都计数，不启动仿真。"""
 
     def __init__(self):
-        """初始化计数型假执行器：置零 read、act、action 计数并置空夹爪记录。
-
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；初始化全部计数与 gripper_calls。
-        失败行为:
-          · 无显式失败行为。
-        """
         self.read_calls = 0
         self.act_calls = 0
         self.actions = []
@@ -136,12 +102,8 @@ class CountingRuntime:
     def read(self):
         """返回一份最小的实测状态字典。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回含底盘位姿、全部关节与末端世界位姿的字典，同时更新 read_calls。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回含底盘位姿、全部关节与末端世界位姿的字典，同时更新 read_calls。
+        失败行为: 无显式失败行为。
         """
         self.read_calls += 1
         q = np.zeros(20)
@@ -151,12 +113,9 @@ class CountingRuntime:
     def relative_eef(self, arm):
         """返回该手的相对末端位姿。
 
-        输入:
-          · arm: ``left`` 或 ``right``。
-        输出:
-          · 返回 4×4 单位位姿。
-        失败行为:
-          · 臂名非法时抛 ``KeyError``。
+        输入: arm: ``left`` 或 ``right``。
+        输出: 返回 4×4 单位位姿。
+        失败行为: 臂名非法时抛 ``KeyError``。
         """
         if arm not in ("left", "right"):
             raise KeyError(arm)
@@ -165,12 +124,9 @@ class CountingRuntime:
     def q21(self, state):
         """返回 21 维零速度坐标。
 
-        输入:
-          · state: 忽略。
-        输出:
-          · 返回长度 21 的零数组。
-        失败行为:
-          · 无显式失败行为。
+        输入: state: 忽略。
+        输出: 返回长度 21 的零数组。
+        失败行为: 无显式失败行为。
         """
         return np.zeros(21)
 
@@ -178,12 +134,8 @@ class CountingRuntime:
     def controller_contract(self):
         """返回动作映射所需的控制器契约。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回含动作索引与基座限位的字典。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回含动作索引与基座限位的字典。
+        失败行为: 无显式失败行为。
         """
         return {
             "action_idx": self.ctrl["action_idx"],
@@ -194,12 +146,9 @@ class CountingRuntime:
     def act(self, action):
         """执行动作替身：记录动作并把 act 次数加一，不产生仿真效果。
 
-        输入:
-          · action: 动作数组，记入 actions 供测试断言。
-        输出:
-          · 返回 ``(False, False)``。
-        失败行为:
-          · 动作维度不符时抛 ``ValueError``。
+        输入: action: 动作数组，记入 actions 供测试断言。
+        输出: 返回 ``(False, False)``。
+        失败行为: 动作维度不符时抛 ``ValueError``。
         """
         vector = np.asarray(action, dtype=np.float64)
         if vector.shape != (23,):
@@ -213,27 +162,14 @@ class RootPoseRuntime(CountingRuntime):
     """记录型假执行器：额外提供 ``set_base_pose_world`` 根位姿写入接口。"""
 
     def __init__(self):
-        """初始化根位姿型假执行器：调用父类计数初始化并置空写入记录。
-
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；初始化计数与 base_pose_writes。
-        失败行为:
-          · 无显式失败行为。
-        """
         super().__init__()
         self.base_pose_writes = []
 
     def set_base_pose_world(self, pose):
         """根位姿写入替身：把传入位姿按 float 数组追加到写入记录。
 
-        输入:
-          · pose: 要写入的 4x4 位姿，转成 float 数组后保存副本。
-        输出:
-          · 无返回值；记录供测试断言，不刷新几何。
-        失败行为:
-          · 输入无法转成 float 数组时由 np.asarray 抛出转换异常。
+        输入: pose: 要写入的 4x4 位姿，转成 float 数组后保存副本。
+        失败行为: 输入无法转成 float 数组时由 np.asarray 抛出转换异常。
         """
         self.base_pose_writes.append(np.array(pose, dtype=float))
 
@@ -242,15 +178,6 @@ class FallbackBaseRuntime(CountingRuntime):
     """仅提供 ``set_base`` 的假执行器，用于验证接口回退与四元数分解。"""
 
     def __init__(self):
-        """初始化回退型假执行器：调用父类计数初始化并置空 base_writes。
-
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；初始化计数与 base_writes。
-        失败行为:
-          · 无显式失败行为。
-        """
         super().__init__()
         self.base_writes = []
 
@@ -260,10 +187,7 @@ class FallbackBaseRuntime(CountingRuntime):
         输入:
           · position: 要记录的位置。
           · quat_wxyz: 要记录的 wxyz 顺序四元数。
-        输出:
-          · 无返回值；供测试断言平移与四元数分解结果。
-        失败行为:
-          · 输入无法转成 float 数组时由 np.asarray 抛出转换异常。
+        失败行为: 输入无法转成 float 数组时由 np.asarray 抛出转换异常。
         """
         self.base_writes.append((np.array(position, dtype=float), np.array(quat_wxyz, dtype=float)))
 
@@ -274,27 +198,15 @@ class ShiftingScene(FakeScene):
     SHIFT = np.array([0.1, 0.2, 0.3])
 
     def __init__(self):
-        """初始化位移型假场景：调用父类初始化并把位移计数置零。
-
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；初始化位姿字段与 shift_count。
-        失败行为:
-          · 无显式失败行为。
-        """
         super().__init__()
         self.shift_count = 0
 
     def read_frame_pose_world(self, frame):
         """读取带位移的根位姿：在父类结果上叠加已推进步数乘 SHIFT 的平移。
 
-        输入:
-          · frame: 帧引用，仅取实体名用于读取，不改变位移逻辑。
-        输出:
-          · 返回叠加位移后的位姿副本。
-        失败行为:
-          · 实体位姿未记录时由父类抛出 KeyError。
+        输入: frame: 帧引用，仅取实体名用于读取，不改变位移逻辑。
+        输出: 返回叠加位移后的位姿副本。
+        失败行为: 实体位姿未记录时由父类抛出 KeyError。
         """
         pose = super().read_frame_pose_world(frame).copy()
         pose[:3, 3] += self.shift_count * self.SHIFT
@@ -305,27 +217,14 @@ class ShiftingRuntime(CountingRuntime):
     """每次 act 都推进场景位姿的假执行器，与 ShiftingScene 配合。"""
 
     def __init__(self, scene):
-        """初始化推进型假执行器：调用父类计数初始化并保存关联场景。
-
-        输入:
-          · scene: 要推进的假场景，保存为 scene 属性。
-        输出:
-          · 无返回值；初始化计数并关联场景。
-        失败行为:
-          · 无显式失败行为。
-        """
         super().__init__()
         self.scene = scene
 
     def act(self, action):
         """推进假执行器动作：先计 act 次数，再把场景位移计数加一。
 
-        输入:
-          · action: 动作数组，仅透传给父类计数，不参与场景推进。
-        输出:
-          · 无返回值；同时更新 act_calls 与场景 shift_count。
-        失败行为:
-          · 无显式失败行为。
+        输入: action: 动作数组，仅透传给父类计数，不参与场景推进。
+        失败行为: 无显式失败行为。
         """
         super().act(action)
         self.scene.shift_count += 1
@@ -335,15 +234,6 @@ class FakeInitializer:
     """假初始化器：稳定前检查可配置是否拒绝，稳定后检查固定通过。"""
 
     def __init__(self, before_valid):
-        """初始化假初始化器：保存稳定前是否通过，并把两个检查计数置零。
-
-        输入:
-          · before_valid: 稳定前检查是否通过，决定 before 检查结果。
-        输出:
-          · 无返回值；初始化检查计数与开关字段。
-        失败行为:
-          · 无显式失败行为。
-        """
         self.before_valid = before_valid
         self.before_calls = 0
         self.after_calls = 0
@@ -354,10 +244,8 @@ class FakeInitializer:
         输入:
           · before_valid 由构造时给定，决定返回检查结果的 valid 字段。
           · scene、bindings、baseline、plan: 均不参与判定，仅透传占位。
-        输出:
-          · 返回 InitializationCheck，valid 取 before_valid，reason 为 ok 或 NEW_EXTERNAL_OVERLAP。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回 InitializationCheck，valid 取 before_valid，reason 为 ok 或 NEW_EXTERNAL_OVERLAP。
+        失败行为: 无显式失败行为。
         """
         self.before_calls += 1
         return InitializationCheck(
@@ -368,12 +256,9 @@ class FakeInitializer:
     def check_initial_state_after_settling(self, scene, bindings, baseline, plan):
         """稳定后检查替身：计后置检查次数并返回固定通过的检查结果。
 
-        输入:
-          · scene、bindings、baseline、plan: 均不参与判定，仅透传占位。
-        输出:
-          · 返回 valid 为 True、reason 为 ok 的 InitializationCheck。
-        失败行为:
-          · 无显式失败行为。
+        输入: scene、bindings、baseline、plan: 均不参与判定，仅透传占位。
+        输出: 返回 valid 为 True、reason 为 ok 的 InitializationCheck。
+        失败行为: 无显式失败行为。
         """
         self.after_calls += 1
         return InitializationCheck(valid=True, reason="ok")
@@ -385,8 +270,7 @@ def make_plan(settle_steps=6, robot_root_pose_world=None):
     输入:
       · settle_steps: 稳定步数，传入 InitializationPlan。
       · robot_root_pose_world: 机器人根位姿，默认 None 表示不改根位姿。
-    输出:
-      · 返回一个 InitializationPlan，含 subject 位姿更新及上述两个字段。
+    输出: 返回一个 InitializationPlan，含 subject 位姿更新及上述两个字段。
     失败行为:
       · 无显式失败行为；位姿构造由 numpy 完成。
     """
@@ -408,12 +292,7 @@ class InitialStateUpdatesTest(unittest.TestCase):
     def test_apply_entity_pose_updates_writes_ordered_updates(self):
         """按顺序写入位姿更新，返回写入计数。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         scene = FakeScene()
         target = np.eye(4)
@@ -427,12 +306,7 @@ class InitialStateUpdatesTest(unittest.TestCase):
     def test_apply_entity_pose_updates_rejects_non_finite_pose(self):
         """非有限 4x4 位姿应被拒绝且不写入。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         scene = FakeScene()
         bad = np.eye(4)
@@ -444,12 +318,7 @@ class InitialStateUpdatesTest(unittest.TestCase):
     def test_plan_with_robot_root_pose_calls_write_interface_once(self):
         """有计划机器人根位姿时调用写入接口一次且位姿正确。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         scene = FakeScene()
         runtime = RootPoseRuntime()
@@ -468,12 +337,7 @@ class InitialStateUpdatesTest(unittest.TestCase):
     def test_robot_root_pose_missing_interface_raises(self):
         """运行时无任何根位姿写入接口时抛 RuntimeError。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         scene = FakeScene()
         runtime = CountingRuntime()
@@ -489,12 +353,7 @@ class InitialStateUpdatesTest(unittest.TestCase):
     def test_robot_root_pose_falls_back_to_set_base(self):
         """无 set_base_pose_world 时退回 set_base，平移与四元数分解正确。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         runtime = FallbackBaseRuntime()
         target = np.eye(4)
@@ -508,12 +367,7 @@ class InitialStateUpdatesTest(unittest.TestCase):
     def test_settle_steps_positive_requires_gripper_commands(self):
         """稳定步数大于 0 且未提供源夹爪命令时抛 ValueError。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         scene = FakeScene()
         runtime = CountingRuntime()
@@ -529,12 +383,7 @@ class InitialStateUpdatesTest(unittest.TestCase):
     def test_hold_robot_for_steps_passes_same_gripper_commands(self):
         """每步都原样透传传入的夹爪命令，6 次调用参数相同且非空。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         runtime = CountingRuntime()
         self.assertEqual(hold_robot_for_steps(runtime, 6, GRIPPERS), 6)
@@ -544,12 +393,7 @@ class InitialStateUpdatesTest(unittest.TestCase):
     def test_hold_robot_for_steps_executes_exact_count(self):
         """稳定执行器执行且只执行指定步数。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         runtime = CountingRuntime()
         self.assertEqual(hold_robot_for_steps(runtime, 6, GRIPPERS), 6)
@@ -559,12 +403,7 @@ class InitialStateUpdatesTest(unittest.TestCase):
     def test_reject_before_settling_runs_zero_settle_steps(self):
         """新增重叠在稳定前被拒绝：settle 调用为 0、后置检查为 None。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         scene = FakeScene()
         runtime = CountingRuntime()
@@ -584,12 +423,7 @@ class InitialStateUpdatesTest(unittest.TestCase):
     def test_valid_plan_executes_settle_steps_and_after_check(self):
         """合法计划执行稳定步数并给出后置检查。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         scene = FakeScene()
         runtime = CountingRuntime()
@@ -609,12 +443,7 @@ class InitialStateUpdatesTest(unittest.TestCase):
     def test_success_reports_pose_read_after_settling(self):
         """成功路径记录稳定后重新读取的根位姿，而非写入时读到的值。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         scene = ShiftingScene()
         runtime = ShiftingRuntime(scene)
@@ -646,15 +475,6 @@ class _RecordingTorch:
     float64 = "float64"
 
     def __init__(self):
-        """构造替身。
-
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回记录列表为空的替身。
-        失败行为:
-          · 无显式失败行为。
-        """
         self.calls = []
 
     def tensor(self, values, dtype=None):
@@ -663,10 +483,8 @@ class _RecordingTorch:
         输入:
           · values: 数值序列。
           · dtype: 目标 dtype。
-        输出:
-          · 返回 ``(list(values), dtype)``。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回 ``(list(values), dtype)``。
+        失败行为: 无显式失败行为。
         """
         converted = values.tolist() if hasattr(values, "tolist") else list(values)
         self.calls.append((converted, dtype))
@@ -677,15 +495,6 @@ class _RecordingRobot:
     """记录 ``set_position_orientation`` 调用的机器人替身。"""
 
     def __init__(self):
-        """构造替身。
-
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回记录列表为空的替身。
-        失败行为:
-          · 无显式失败行为。
-        """
         self.writes = []
 
     def set_position_orientation(self, position=None, orientation=None):
@@ -694,10 +503,7 @@ class _RecordingRobot:
         输入:
           · position: 位置张量替身。
           · orientation: 朝向张量替身。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 无显式失败行为。
+        失败行为: 无显式失败行为。
         """
         self.writes.append((position, orientation))
 
@@ -705,12 +511,8 @@ class _RecordingRobot:
 def _bare_runtime():
     """构造只带 robot/th 属性、不建控制器表的运行时。
 
-    输入:
-      · 无外部输入。
-    输出:
-      · 返回 ``(runtime, robot, torch, events)``。
-    失败行为:
-      · 无显式失败行为。
+    输出: 返回 ``(runtime, robot, torch, events)``。
+    失败行为: 无显式失败行为。
     """
     from wbog.sim.r1pro_robot_runtime import R1ProRobotRuntime
 
@@ -733,10 +535,8 @@ class NoStepBasePoseTest(unittest.TestCase):
         输入:
           · yaw: 偏航，单位 rad。
           · xyz: 平移。
-        输出:
-          · 返回 (4, 4) 位姿。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回 (4, 4) 位姿。
+        失败行为: 无显式失败行为。
         """
         cos, sin = np.cos(yaw), np.sin(yaw)
         pose = np.eye(4)
@@ -747,12 +547,7 @@ class NoStepBasePoseTest(unittest.TestCase):
     def test_set_base_pose_world_does_not_step_physics(self):
         """新初始化写入路径不调用任何物理推进，且四元数顺序正确。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言无 step_sim、平移与 xyzw 四元数正确。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         runtime, robot, torch, events = _bare_runtime()
         pose = self._yaw_pose(np.pi / 2)
@@ -768,12 +563,7 @@ class NoStepBasePoseTest(unittest.TestCase):
     def test_set_base_keeps_two_step_refresh(self):
         """旧 ``set_base`` 仍空跑两步，参数含义与四元数顺序不变。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言 step_sim(2) 与 xyzw 四元数。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         runtime, robot, torch, events = _bare_runtime()
         runtime.set_base([0.0, 0.0, 0.0], [np.sqrt(0.5), 0.0, 0.0, np.sqrt(0.5)])
@@ -785,12 +575,7 @@ class NoStepBasePoseTest(unittest.TestCase):
     def test_set_base_pose_world_rejects_bad_pose(self):
         """非有限或形状不符的位姿被拒绝，不写后端。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言抛错且没有写入。
-        失败行为:
-          · 未抛错时断言失败。
+        失败行为: 未抛错时断言失败。
         """
         runtime, robot, torch, events = _bare_runtime()
         for bad in (np.eye(3), np.full((4, 4), np.nan)):
@@ -806,12 +591,9 @@ class InitializationEventOrderTest(unittest.TestCase):
     def _ordered_pieces(self, reject_before=False):
         """构造按共享事件列表记录顺序的替身。
 
-        输入:
-          · reject_before: 稳定前检查是否拒绝。
-        输出:
-          · 返回 ``(scene, runtime, initializer, bindings, baseline, events)``。
-        失败行为:
-          · 无显式失败行为。
+        输入: reject_before: 稳定前检查是否拒绝。
+        输出: 返回 ``(scene, runtime, initializer, bindings, baseline, events)``。
+        失败行为: 无显式失败行为。
         """
         from wbog.contracts.task_hooks import InitializationBaseline, InitializationCheck
 
@@ -823,48 +605,34 @@ class InitializationEventOrderTest(unittest.TestCase):
             def set_entity_pose_world(self, update):
                 """记录一次实体位姿写入。
 
-                输入:
-                  · update: 位姿更新。
-                输出:
-                  · 无返回值。
-                失败行为:
-                  · 无显式失败行为。
+                输入: update: 位姿更新。
+                失败行为: 无显式失败行为。
                 """
                 events.append(("pose", update.entity.object_name))
 
             def clear_entity_velocities(self, entity):
                 """记录一次速度清零。
 
-                输入:
-                  · entity: 目标实体。
-                输出:
-                  · 无返回值。
-                失败行为:
-                  · 无显式失败行为。
+                输入: entity: 目标实体。
+                失败行为: 无显式失败行为。
                 """
                 events.append(("clear", entity.object_name))
 
             def read_frame_pose_world(self, frame):
                 """返回单位位姿。
 
-                输入:
-                  · frame: 坐标系。
-                输出:
-                  · (4, 4) 单位阵。
-                失败行为:
-                  · 无显式失败行为。
+                输入: frame: 坐标系。
+                输出: (4, 4) 单位阵。
+                失败行为: 无显式失败行为。
                 """
                 return np.eye(4)
 
             def read_articulated_joint_positions(self, entity):
                 """返回空关节数组。
 
-                输入:
-                  · entity: 目标实体。
-                输出:
-                  · 长度 0 的数组。
-                失败行为:
-                  · 无显式失败行为。
+                输入: entity: 目标实体。
+                输出: 长度 0 的数组。
+                失败行为: 无显式失败行为。
                 """
                 return np.zeros(0)
 
@@ -872,15 +640,6 @@ class InitializationEventOrderTest(unittest.TestCase):
             """记录根位姿写入与执行步的假运行时。"""
 
             def __init__(self):
-                """初始化最小机器人属性。
-
-                输入:
-                  · 无外部输入。
-                输出:
-                  · 无返回值。
-                失败行为:
-                  · 无显式失败行为。
-                """
                 self.control_dt = 1.0 / 30.0
                 self.trunk_idx = list(range(0, 4))
                 self.arm_idx = {"left": list(range(4, 11)), "right": list(range(11, 18))}
@@ -890,12 +649,8 @@ class InitializationEventOrderTest(unittest.TestCase):
             def controller_contract(self):
                 """返回动作映射所需的控制器契约。
 
-                输入:
-                  · 无外部输入。
-                输出:
-                  · 含动作索引与基座限位的字典。
-                失败行为:
-                  · 无显式失败行为。
+                输出: 含动作索引与基座限位的字典。
+                失败行为: 无显式失败行为。
                 """
                 return {
                     "action_idx": {
@@ -912,12 +667,8 @@ class InitializationEventOrderTest(unittest.TestCase):
             def read(self):
                 """返回最小的实测状态字典。
 
-                输入:
-                  · 无外部输入。
-                输出:
-                  · 含底盘位姿、关节与末端位姿的字典。
-                失败行为:
-                  · 无显式失败行为。
+                输出: 含底盘位姿、关节与末端位姿的字典。
+                失败行为: 无显式失败行为。
                 """
                 return {"T_world_base": np.eye(4), "q": np.zeros(20),
                         "eef": {arm: np.eye(4) for arm in ("left", "right")}}
@@ -925,12 +676,9 @@ class InitializationEventOrderTest(unittest.TestCase):
             def relative_eef(self, arm):
                 """返回相对末端位姿。
 
-                输入:
-                  · arm: ``left`` 或 ``right``。
-                输出:
-                  · (4, 4) 单位阵。
-                失败行为:
-                  · 臂名非法时抛 ``KeyError``。
+                输入: arm: ``left`` 或 ``right``。
+                输出: (4, 4) 单位阵。
+                失败行为: 臂名非法时抛 ``KeyError``。
                 """
                 if arm not in ("left", "right"):
                     raise KeyError(arm)
@@ -939,12 +687,8 @@ class InitializationEventOrderTest(unittest.TestCase):
             def set_base_pose_world(self, pose):
                 """记录机器人位姿写入。
 
-                输入:
-                  · pose: 目标位姿。
-                输出:
-                  · 无返回值。
-                失败行为:
-                  · 无显式失败行为。
+                输入: pose: 目标位姿。
+                失败行为: 无显式失败行为。
                 """
                 events.append(("robot_pose", None))
 
@@ -954,22 +698,16 @@ class InitializationEventOrderTest(unittest.TestCase):
                 输入:
                   · position: 平移。
                   · quat_wxyz: 四元数。
-                输出:
-                  · 无返回值。
-                失败行为:
-                  · 无显式失败行为。
+                失败行为: 无显式失败行为。
                 """
                 events.append(("legacy_set_base", None))
 
             def act(self, action):
                 """记录稳定步。
 
-                输入:
-                  · action: 动作。
-                输出:
-                  · 返回 ``(False, False)``。
-                失败行为:
-                  · 无显式失败行为。
+                输入: action: 动作。
+                输出: 返回 ``(False, False)``。
+                失败行为: 无显式失败行为。
                 """
                 events.append(("hold", None))
 
@@ -979,12 +717,9 @@ class InitializationEventOrderTest(unittest.TestCase):
             def check_initial_state_before_settling(self, scene, bindings, baseline, plan):
                 """记录并返回稳定前结论。
 
-                输入:
-                  · 四个参数均忽略。
-                输出:
-                  · 返回 ``InitializationCheck``。
-                失败行为:
-                  · 无显式失败行为。
+                输入: 四个参数均忽略。
+                输出: 返回 ``InitializationCheck``。
+                失败行为: 无显式失败行为。
                 """
                 events.append(("before", None))
                 return InitializationCheck(valid=not reject_before, reason="ok" if not reject_before else "NEW_EXTERNAL_OVERLAP", details={})
@@ -992,12 +727,9 @@ class InitializationEventOrderTest(unittest.TestCase):
             def check_initial_state_after_settling(self, scene, bindings, baseline, plan):
                 """记录并返回稳定后结论。
 
-                输入:
-                  · 四个参数均忽略。
-                输出:
-                  · 返回通过的检查。
-                失败行为:
-                  · 无显式失败行为。
+                输入: 四个参数均忽略。
+                输出: 返回通过的检查。
+                失败行为: 无显式失败行为。
                 """
                 events.append(("after", None))
                 return InitializationCheck(valid=True, reason="ok", details={})
@@ -1025,12 +757,7 @@ class InitializationEventOrderTest(unittest.TestCase):
     def test_all_poses_and_velocity_clear_precede_before_check(self):
         """全部位姿与速度清零先完成，之后才是稳定前检查与显式 hold。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言事件序列与旧接口未被调用。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.sim.initial_state_updates import execute_initial_state_plan
 
@@ -1050,12 +777,7 @@ class InitializationEventOrderTest(unittest.TestCase):
     def test_rejection_before_settling_runs_no_hold(self):
         """稳定前拒绝时不 hold，也不暗中推进物理。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言事件止于 before，报告步数为 0。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.sim.initial_state_updates import execute_initial_state_plan
 
@@ -1075,15 +797,6 @@ class _ReplayScene:
     """记录停播重播调用与速度清零顺序的假场景。"""
 
     def __init__(self, events):
-        """构造替身。
-
-        输入:
-          · events: 共享事件列表。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 无显式失败行为。
-        """
         self.events = events
         self.teleports = []
 
@@ -1094,10 +807,7 @@ class _ReplayScene:
           · updates: 位姿更新序列。
           · robot_root_pose_world: 机器人根位姿。
           · robot_joint_positions: 机器人关节位置。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 无显式失败行为。
+        失败行为: 无显式失败行为。
         """
         self.events.append(("teleport", len(tuple(updates))))
         self.teleports.append((tuple(updates), robot_root_pose_world, robot_joint_positions))
@@ -1105,48 +815,34 @@ class _ReplayScene:
     def set_entity_pose_world(self, update):
         """记录旧写入路径被误用。
 
-        输入:
-          · update: 位姿更新。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 无显式失败行为。
+        输入: update: 位姿更新。
+        失败行为: 无显式失败行为。
         """
         self.events.append(("legacy_pose_write", update.entity.object_name))
 
     def clear_entity_velocities(self, entity):
         """记录速度清零。
 
-        输入:
-          · entity: 目标实体。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 无显式失败行为。
+        输入: entity: 目标实体。
+        失败行为: 无显式失败行为。
         """
         self.events.append(("clear", entity.object_name))
 
     def read_frame_pose_world(self, frame):
         """返回单位位姿。
 
-        输入:
-          · frame: 坐标系。
-        输出:
-          · (4, 4) 单位阵。
-        失败行为:
-          · 无显式失败行为。
+        输入: frame: 坐标系。
+        输出: (4, 4) 单位阵。
+        失败行为: 无显式失败行为。
         """
         return np.eye(4)
 
     def read_articulated_joint_positions(self, entity):
         """返回空关节数组。
 
-        输入:
-          · entity: 目标实体。
-        输出:
-          · 长度 0 的数组。
-        失败行为:
-          · 无显式失败行为。
+        输入: entity: 目标实体。
+        输出: 长度 0 的数组。
+        失败行为: 无显式失败行为。
         """
         return np.zeros(0)
 
@@ -1155,16 +851,6 @@ class _ReplayRuntime:
     """记录关节重算请求的假运行时。"""
 
     def __init__(self, events, supported=True):
-        """构造替身。
-
-        输入:
-          · events: 共享事件列表。
-          · supported: 是否提供 ``joint_state_for_replay``。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 无显式失败行为。
-        """
         self.events = events
         self.supported = supported
         self.control_dt = 1.0 / 30.0
@@ -1177,8 +863,7 @@ class _ReplayRuntime:
             def joint_state_for_replay():
                 """记录调用并返回固定关节向量。
 
-                输出:
-                  · 长度 27 的零向量。
+                输出: 长度 27 的零向量。
                 """
                 self.requested_poses.append(True)
                 return np.zeros(27)
@@ -1189,12 +874,8 @@ class _ReplayRuntime:
     def controller_contract(self):
         """返回最小控制器契约。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 动作索引与限位字典。
-        失败行为:
-          · 无显式失败行为。
+        输出: 动作索引与限位字典。
+        失败行为: 无显式失败行为。
         """
         return {
             "action_idx": {
@@ -1211,12 +892,8 @@ class _ReplayRuntime:
     def read(self):
         """返回最小实测状态。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 状态字典。
-        失败行为:
-          · 无显式失败行为。
+        输出: 状态字典。
+        失败行为: 无显式失败行为。
         """
         return {"T_world_base": np.eye(4), "q": np.zeros(27),
                 "eef": {arm: np.eye(4) for arm in ("left", "right")}}
@@ -1224,12 +901,9 @@ class _ReplayRuntime:
     def relative_eef(self, arm):
         """返回相对末端位姿。
 
-        输入:
-          · arm: 臂名。
-        输出:
-          · (4, 4) 单位阵。
-        失败行为:
-          · 臂名非法时抛 ``KeyError``。
+        输入: arm: 臂名。
+        输出: (4, 4) 单位阵。
+        失败行为: 臂名非法时抛 ``KeyError``。
         """
         if arm not in ("left", "right"):
             raise KeyError(arm)
@@ -1238,24 +912,17 @@ class _ReplayRuntime:
     def set_base_pose_world(self, pose):
         """记录旧路径的根位姿写入。
 
-        输入:
-          · pose: 目标位姿。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 无显式失败行为。
+        输入: pose: 目标位姿。
+        失败行为: 无显式失败行为。
         """
         self.events.append(("legacy_robot_pose", None))
 
     def act(self, action):
         """记录稳定步。
 
-        输入:
-          · action: 动作。
-        输出:
-          · 返回 ``(False, False)``。
-        失败行为:
-          · 无显式失败行为。
+        输入: action: 动作。
+        输出: 返回 ``(False, False)``。
+        失败行为: 无显式失败行为。
         """
         self.events.append(("hold", None))
         return False, False
@@ -1267,12 +934,9 @@ class ReplayTeleportTest(unittest.TestCase):
     def _plan(self, replay):
         """构造带一个位姿更新与机器人根位姿的计划。
 
-        输入:
-          · replay: 是否要求停播重播。
-        输出:
-          · 返回 ``InitializationPlan``。
-        失败行为:
-          · 无显式失败行为。
+        输入: replay: 是否要求停播重播。
+        输出: 返回 ``InitializationPlan``。
+        失败行为: 无显式失败行为。
         """
         from wbog.contracts.scene_entities import EntityPoseUpdate, EntityRef
         from wbog.contracts.task_hooks import InitializationPlan
@@ -1293,12 +957,7 @@ class ReplayTeleportTest(unittest.TestCase):
     def test_replay_strategy_teleports_before_clear_and_check(self):
         """重播路径按顺序执行：重播写入 → 清速度 → 稳定前检查 → hold → 稳定后检查。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言事件顺序与关节重算调用。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.contracts.task_hooks import InitializationCheck, InitializationRequest
         from wbog.sim.initial_state_updates import execute_initial_state_plan
@@ -1322,12 +981,7 @@ class ReplayTeleportTest(unittest.TestCase):
     def test_legacy_plan_keeps_playing_mode_writes(self):
         """不带重播标志的计划仍按旧写入顺序执行，不调用新能力。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言无 teleport 事件。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.contracts.task_hooks import InitializationRequest
         from wbog.sim.initial_state_updates import execute_initial_state_plan
@@ -1347,12 +1001,7 @@ class ReplayTeleportTest(unittest.TestCase):
     def test_missing_backend_capability_fails_loudly(self):
         """场景不支持停播重播时抛错，不静默退回播放态写入。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言抛 ``RuntimeError``。
-        失败行为:
-          · 未抛错时断言失败。
+        失败行为: 未抛错时断言失败。
         """
         from wbog.contracts.task_hooks import InitializationRequest
         from wbog.sim.initial_state_updates import execute_initial_state_plan
@@ -1361,27 +1010,9 @@ class ReplayTeleportTest(unittest.TestCase):
             """缺少停播重播能力的假场景，其余接口沿用记录型替身。"""
 
             def __init__(self, events):
-                """保存事件列表。
-
-                输入:
-                  · events: 共享事件列表。
-                输出:
-                  · 无返回值。
-                失败行为:
-                  · 无显式失败行为。
-                """
                 self.inner = _ReplayScene(events)
 
             def __getattr__(self, name):
-                """把其余方法转发给记录型替身，但隐藏停播重播能力。
-
-                输入:
-                  · name: 属性名。
-                输出:
-                  · 对应属性。
-                失败行为:
-                  · 属性不存在或为停播重播能力时抛 ``AttributeError``。
-                """
                 if name == "apply_stopped_physics_teleport":
                     raise AttributeError(name)
                 return getattr(self.inner, name)
@@ -1401,26 +1032,14 @@ class _OrderedInitializer:
     """记录稳定前后检查顺序的假初始化器。"""
 
     def __init__(self, events):
-        """构造替身。
-
-        输入:
-          · events: 共享事件列表。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 无显式失败行为。
-        """
         self.events = events
 
     def check_initial_state_before_settling(self, scene, bindings, baseline, plan):
         """记录并返回通过的稳定前检查。
 
-        输入:
-          · 四个参数均忽略。
-        输出:
-          · ``InitializationCheck``。
-        失败行为:
-          · 无显式失败行为。
+        输入: 四个参数均忽略。
+        输出: ``InitializationCheck``。
+        失败行为: 无显式失败行为。
         """
         from wbog.contracts.task_hooks import InitializationCheck
 
@@ -1430,12 +1049,9 @@ class _OrderedInitializer:
     def check_initial_state_after_settling(self, scene, bindings, baseline, plan):
         """记录并返回通过的稳定后检查。
 
-        输入:
-          · 四个参数均忽略。
-        输出:
-          · ``InitializationCheck``。
-        失败行为:
-          · 无显式失败行为。
+        输入: 四个参数均忽略。
+        输出: ``InitializationCheck``。
+        失败行为: 无显式失败行为。
         """
         from wbog.contracts.task_hooks import InitializationCheck
 
@@ -1446,12 +1062,8 @@ class _OrderedInitializer:
 def _empty_baseline():
     """返回只含操作对象角色的最小基线。
 
-    输入:
-      · 无外部输入。
-    输出:
-      · ``InitializationBaseline``。
-    失败行为:
-      · 无显式失败行为。
+    输出: ``InitializationBaseline``。
+    失败行为: 无显式失败行为。
     """
     from wbog.contracts.scene_entities import EntityRef
     from wbog.contracts.task_hooks import InitializationBaseline

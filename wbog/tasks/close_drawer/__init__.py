@@ -22,34 +22,25 @@ def build_close_drawer_components(
 ) -> TaskComponents:
     """装配关抽屉任务的四件套，实例延迟创建。
 
-    输入:
-      · task_manifest: 已校验的任务配置清单。
-    输出:
-      · 返回 ``TaskComponents``：两个延迟工厂、一个离线判定器与一个存档布局。
-    失败行为:
-      · 清单为 None 或缺少必要字段时由工厂在调用时抛出，装配阶段不创建仿真对象。
+    输入: task_manifest: 已校验的任务配置清单。
+    输出: 返回 ``TaskComponents``：两个延迟工厂、一个离线判定器与一个存档布局。
+    失败行为: 清单为 None 或缺少必要字段时由工厂在调用时抛出，装配阶段不创建仿真对象。
     """
     def runtime_factory(manifest: TaskManifestView) -> TaskRuntime:
         """延迟创建场景运行时。
 
-        输入:
-          · manifest: 已校验任务配置。
-        输出:
-          · 返回 ``CloseDrawerRuntime`` 实例。
-        失败行为:
-          · 本工厂不启动仿真，正常路径不抛异常。
+        输入: manifest: 已校验任务配置。
+        输出: 返回 ``CloseDrawerRuntime`` 实例。
+        失败行为: 本工厂不启动仿真，正常路径不抛异常。
         """
         return CloseDrawerRuntime()
 
     def initializer_factory(manifest: TaskManifestView) -> TaskInitializer:
         """延迟创建初态改动器。
 
-        输入:
-          · manifest: 已校验任务配置。
-        输出:
-          · 返回持有该清单参数的 ``CloseDrawerInitializer`` 实例。
-        失败行为:
-          · 本工厂不启动仿真，正常路径不抛异常。
+        输入: manifest: 已校验任务配置。
+        输出: 返回持有该清单参数的 ``CloseDrawerInitializer`` 实例。
+        失败行为: 本工厂不启动仿真，正常路径不抛异常。
         """
         return CloseDrawerInitializer(manifest)
 

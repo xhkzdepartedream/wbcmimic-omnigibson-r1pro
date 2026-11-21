@@ -21,13 +21,9 @@ def placement_groups_from_baseline(
 ) -> dict[str, dict[str, object]]:
     """从基线构造摆放组，柜体组含 Inside 成员，机器人单独成组。
 
-    输入:
-      · baseline: 已捕获的实测基线，含角色实体、源根位姿与 Inside 成员。
-    输出:
-      · 角色键到 ``{"entity_names": (对象名, ...), "root_pose": (4, 4)}`` 的映射；
-        组内所有成员的盒都相对该组同一个源根位姿保存。
-    失败行为:
-      · 被操作角色缺实体或缺源根位姿时抛 ``KeyError``，不静默给空组。
+    输入: baseline: 已捕获的实测基线，含角色实体、源根位姿与 Inside 成员。
+    输出: 角色键到 ``{"entity_names": (对象名, ...), "root_pose": (4, 4)}`` 的映射； 组内所有成员的盒都相对该组同一个源根位姿保存。
+    失败行为: 被操作角色缺实体或缺源根位姿时抛 ``KeyError``，不静默给空组。
     """
     groups: dict[str, dict[str, object]] = {}
     operated = baseline.entities[OPERATED_ROLE]

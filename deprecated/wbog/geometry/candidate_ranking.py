@@ -56,10 +56,7 @@ class RankedCandidate:
     def to_record(self) -> dict[str, object]:
         """转成可 JSON 序列化的记录。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 含种子、坐标、偏航、分数与采样细节的字典。
+        输出: 含种子、坐标、偏航、分数与采样细节的字典。
         失败行为:
           · 无；numpy 标量已显式转 Python float。
         """
@@ -82,10 +79,8 @@ def _as_box_list(value, name: str) -> list[np.ndarray]:
     输入:
       · value: 可迭代的 (3, 2) 或单盒数组。
       · name: 出错信息名字。
-    输出:
-      · 每个元素为 (3, 2) 的 float64 盒。
-    失败行为:
-      · 形状非法时抛 ``CandidateRankingError``。
+    输出: 每个元素为 (3, 2) 的 float64 盒。
+    失败行为: 形状非法时抛 ``CandidateRankingError``。
     """
     array = np.asarray(value, dtype=np.float64)
     if array.size == 0:
@@ -130,11 +125,8 @@ def rank_room_candidates(
       · static_boxes: 世界系静态盒，形状 (K, 3, 2)。
       · clearance_m: 期望净空，单位 m。
       · tie_break_seed: 打破并列的整数种子。
-    输出:
-      · dict: candidates 按分数降序；original_order 与 ranked_order 都是种子列表，
-        分别供原顺序与排序顺序的等预算对照。
-    失败行为:
-      · 种子非整数、采样失败或打分输入非法时抛 ``CandidateRankingError``。
+    输出: dict: candidates 按分数降序；original_order 与 ranked_order 都是种子列表， 分别供原顺序与排序顺序的等预算对照。
+    失败行为: 种子非整数、采样失败或打分输入非法时抛 ``CandidateRankingError``。
     """
     if not isinstance(random_seeds, (list, tuple)) or not random_seeds:
         raise CandidateRankingError("random_seeds 必须是非空整数列表")
@@ -204,10 +196,8 @@ def pose_from_xy_yaw(source_pose, xy_world, yaw_world: float) -> np.ndarray:
       · source_pose: 源世界位姿，形状 (4, 4)；只取其 z 平移与 pitch/roll。
       · xy_world: 候选世界 xy，长度 2 或 3。
       · yaw_world: 候选世界偏航，单位 rad。
-    输出:
-      · 形状 (4, 4) 的刚体变换。
-    失败行为:
-      · 位姿非 (4, 4)、坐标非有限或 yaw 非有限时抛 ``CandidateRankingError``。
+    输出: 形状 (4, 4) 的刚体变换。
+    失败行为: 位姿非 (4, 4)、坐标非有限或 yaw 非有限时抛 ``CandidateRankingError``。
     """
     source = np.asarray(source_pose, dtype=np.float64)
     if source.shape != (4, 4) or not np.isfinite(source).all():
@@ -252,11 +242,8 @@ def rank_fixed_candidates(
       · static_boxes: 静态场景盒 (K, 3, 2)。
       · clearance_m: 期望净空，单位 m。
       · tie_break_seed: 打破并列的整数种子。
-    输出:
-      · dict: candidates 按分数降序，含 candidate_id/seed/位姿/分数；
-        original_order 与 ranked_order 为 candidate_id 列表。
-    失败行为:
-      · 组数不一致、候选缺字段或打分失败时抛 ``CandidateRankingError``。
+    输出: dict: candidates 按分数降序，含 candidate_id/seed/位姿/分数； original_order 与 ranked_order 为 candidate_id 列表。
+    失败行为: 组数不一致、候选缺字段或打分失败时抛 ``CandidateRankingError``。
     """
     if len(group_boxes) != len(group_source_poses):
         raise CandidateRankingError("group_boxes 与 group_source_poses 数量不一致")
@@ -316,10 +303,8 @@ def _as_box_list_grouped(value, name: str) -> list[list[np.ndarray]]:
     输入:
       · value: 组列表，每组为 (N, 3, 2) 数组。
       · name: 出错信息名字。
-    输出:
-      · 每组为 (N, 3, 2) 数组，保留空组。
-    失败行为:
-      · 形状非法时抛 ``CandidateRankingError``。
+    输出: 每组为 (N, 3, 2) 数组，保留空组。
+    失败行为: 形状非法时抛 ``CandidateRankingError``。
     """
     result: list[list[np.ndarray]] = []
     for index, group in enumerate(value):

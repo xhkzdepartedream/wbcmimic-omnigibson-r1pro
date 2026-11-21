@@ -14,12 +14,7 @@ class BehaviorSceneRestoreImportsTest(unittest.TestCase):
     def test_imports_joint_constants_from_new_module(self):
         """恢复模块从 wbog.robots.r1pro_kinematics 导入两个关节常量。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         root = pathlib.Path(__file__).resolve().parents[2]
         source = (root / "wbog" / "sim" / "behavior_scene_restore.py").read_text(
@@ -34,12 +29,7 @@ class BehaviorSceneRestoreImportsTest(unittest.TestCase):
     def test_no_old_robot_model_import(self):
         """恢复模块不再从 wbog.robot_model 导入关节常量。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         root = pathlib.Path(__file__).resolve().parents[2]
         source = (root / "wbog" / "sim" / "behavior_scene_restore.py").read_text(

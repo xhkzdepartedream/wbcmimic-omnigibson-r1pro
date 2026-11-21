@@ -16,10 +16,8 @@ END_EFFECTOR_ARMS = ("left", "right")
 def _arm_indices(runtime) -> dict[str, list[int]]:
     """取得运行时记录的每臂关节索引。
 
-    输入:
-      · runtime: ``R1ProRobotRuntime`` 及其兼容实现，需有 ``trunk_idx`` 与 ``arm_idx``。
-    输出:
-      · 返回 ``{"trunk": [...], "left": [...], "right": [...]}`` 的索引列表。
+    输入: runtime: ``R1ProRobotRuntime`` 及其兼容实现，需有 ``trunk_idx`` 与 ``arm_idx``。
+    输出: 返回 ``{"trunk": [...], "left": [...], "right": [...]}`` 的索引列表。
     失败行为:
       · 缺少属性时抛 ``AttributeError``；索引长度不为 4/7/7 时抛 ``ValueError``。
     """
@@ -34,12 +32,9 @@ def _arm_indices(runtime) -> dict[str, list[int]]:
 def controlled_joint_indices(runtime) -> np.ndarray:
     """返回 18 个受控关节在全部关节里的索引。
 
-    输入:
-      · runtime: 提供 ``trunk_idx`` 与 ``arm_idx`` 的机器人运行时。
-    输出:
-      · 返回形状 (18,) 的 int64 索引数组，顺序为躯干 4 + 左臂 7 + 右臂 7。
-    失败行为:
-      · 索引缺失或长度不符时异常原样抛出。
+    输入: runtime: 提供 ``trunk_idx`` 与 ``arm_idx`` 的机器人运行时。
+    输出: 返回形状 (18,) 的 int64 索引数组，顺序为躯干 4 + 左臂 7 + 右臂 7。
+    失败行为: 索引缺失或长度不符时异常原样抛出。
     """
     indices = _arm_indices(runtime)
     return np.asarray(indices["trunk"] + indices["left"] + indices["right"], dtype=np.int64)
@@ -51,8 +46,7 @@ def finger_joint_index(runtime, arm: str) -> int:
     输入:
       · runtime: 提供 ``finger_idx`` 的机器人运行时。
       · arm: ``"left"`` 或 ``"right"``。
-    输出:
-      · 返回该手第一个夹爪关节在全部关节中的索引。
+    输出: 返回该手第一个夹爪关节在全部关节中的索引。
     失败行为:
       · 该手没有夹爪关节时抛 ``KeyError``；臂名非法时抛 ``KeyError``。
     """
@@ -66,10 +60,8 @@ def finger_command_from_action(action, runtime, arm: str) -> float:
       · action: 形状 (23,) 的环境动作。
       · runtime: 提供 ``controller_contract`` 的运行时。
       · arm: ``"left"`` 或 ``"right"``。
-    输出:
-      · 返回该手夹爪指令的浮点值。
-    失败行为:
-      · 动作形状不符或控制器契约缺 ``action_idx`` 时抛 ``ValueError`` / ``KeyError``。
+    输出: 返回该手夹爪指令的浮点值。
+    失败行为: 动作形状不符或控制器契约缺 ``action_idx`` 时抛 ``ValueError`` / ``KeyError``。
     """
     array = np.asarray(action, dtype=np.float64)
     if array.ndim != 1:
@@ -82,12 +74,9 @@ def finger_command_from_action(action, runtime, arm: str) -> float:
 def capture_robot_state(runtime) -> RobotState:
     """读取一次实测状态并整理成契约对象。
 
-    输入:
-      · runtime: 提供 ``read`` 与 ``relative_eef`` 的机器人运行时。
-    输出:
-      · 返回 ``RobotState``；``eef_poses_relative`` 直接来自 ``get_relative_eef_pose``。
-    失败行为:
-      · 读数失败或相对末端不可用时异常原样抛出，不用世界系末端顶替。
+    输入: runtime: 提供 ``read`` 与 ``relative_eef`` 的机器人运行时。
+    输出: 返回 ``RobotState``；``eef_poses_relative`` 直接来自 ``get_relative_eef_pose``。
+    失败行为: 读数失败或相对末端不可用时异常原样抛出，不用世界系末端顶替。
     """
     reading = dict(runtime.read())
     all_joints = np.asarray(reading["q"], dtype=np.float64)

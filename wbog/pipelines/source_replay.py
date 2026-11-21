@@ -42,12 +42,9 @@ DIVERGENCE_TOLERANCE_M = 0.10
 def _source_controlled_positions(source_state: np.ndarray) -> np.ndarray:
     """从 61 维源状态里取出 18 维受控关节位置。
 
-    输入:
-      · source_state: 形状 (61,) 的源状态。
-    输出:
-      · 返回形状 (18,) 的受控关节位置，顺序为躯干 4 + 左臂 7 + 右臂 7。
-    失败行为:
-      · 数组维度不足时抛 ``IndexError``。
+    输入: source_state: 形状 (61,) 的源状态。
+    输出: 返回形状 (18,) 的受控关节位置，顺序为躯干 4 + 左臂 7 + 右臂 7。
+    失败行为: 数组维度不足时抛 ``IndexError``。
     """
     values = np.asarray(source_state, dtype=np.float64)
     return np.concatenate([values[a:b] for a, b in SOURCE_CONTROLLED_SLICES])
@@ -56,12 +53,9 @@ def _source_controlled_positions(source_state: np.ndarray) -> np.ndarray:
 def _build_context(request: SourceReplayRequest) -> RunContext:
     """从源回放请求构造运行上下文。
 
-    输入:
-      · request: 源回放请求，提供任务与种子标识。
-    输出:
-      · 返回 ``RunContext``，初始化策略记为 identity。
-    失败行为:
-      · 任务字段缺失时抛 ``AttributeError``。
+    输入: request: 源回放请求，提供任务与种子标识。
+    输出: 返回 ``RunContext``，初始化策略记为 identity。
+    失败行为: 任务字段缺失时抛 ``AttributeError``。
     """
     return RunContext(
         run_kind="source",
@@ -79,12 +73,8 @@ def _build_context(request: SourceReplayRequest) -> RunContext:
 def _close_runtime(runtime) -> None:
     """关闭一次运行持有的会话，兼容测试假会话的 ``close`` 方法。
 
-    输入:
-      · runtime: 运行时对象，``session`` 可为会话或替身。
-    输出:
-      · 无返回值；资源已释放。
-    失败行为:
-      · 关闭过程抛出的异常向上传播。
+    输入: runtime: 运行时对象，``session`` 可为会话或替身。
+    失败行为: 关闭过程抛出的异常向上传播。
     """
     from wbog.sim.omnigibson_session import close_simulation_session
 
@@ -99,12 +89,9 @@ def _close_runtime(runtime) -> None:
 def _head_camera(robot):
     """取头部相机，用于进度图。
 
-    输入:
-      · robot: OmniGibson 机器人句柄。
-    输出:
-      · 返回名字含 ``zed_link`` 的传感器；没有时返回 None，进度图与首帧对照随之跳过。
-    失败行为:
-      · 机器人没有 ``sensors`` 映射时抛 ``AttributeError``。
+    输入: robot: OmniGibson 机器人句柄。
+    输出: 返回名字含 ``zed_link`` 的传感器；没有时返回 None，进度图与首帧对照随之跳过。
+    失败行为: 机器人没有 ``sensors`` 映射时抛 ``AttributeError``。
     """
     return next(
         (sensor for name, sensor in robot.sensors.items() if "zed_link" in name), None
@@ -120,10 +107,8 @@ def replay_source_demonstration(request, runtime_factory, demonstration_loader=N
       · runtime_factory: 关键字接收 ``environment_config`` 与 ``asset_descriptions`` 的工厂。
       · demonstration_loader: 可选示范数组加载器；None 时从种子清单读取 parquet。
       · source_restorer: 可选的源场景恢复步骤；None 时用生产实现。
-    输出:
-      · 返回 ``RunResult``；成功写 ``COMPLETED``，中途失败写 ``PARTIAL`` 且保留已完成记录。
-    失败行为:
-      · 工厂、恢复、绑定、场景读取或记录失败时异常被转成失败结果与部分产物。
+    输出: 返回 ``RunResult``；成功写 ``COMPLETED``，中途失败写 ``PARTIAL`` 且保留已完成记录。
+    失败行为: 工厂、恢复、绑定、场景读取或记录失败时异常被转成失败结果与部分产物。
     """
     if demonstration_loader is None:
         from wbog.storage.behavior_r1pro_demonstrations import (
@@ -174,12 +159,7 @@ def replay_source_demonstration(request, runtime_factory, demonstration_loader=N
     def flush() -> None:
         """把已完成部分写入磁盘。
 
-        输入:
-          · 无参数，读取闭包里的记录。
-        输出:
-          · 无返回值；已写出的文件路径在调用后可用。
-        失败行为:
-          · 记录器或快照写入失败时异常向上抛出。
+        失败行为: 记录器或快照写入失败时异常向上抛出。
         """
         summary["completed_actions"] = int(executed)
         if snapshots:
@@ -246,12 +226,9 @@ def replay_source_demonstration(request, runtime_factory, demonstration_loader=N
         def image(frame: int):
             """把头部相机当前画面写成 PNG 并返回数组。
 
-            输入:
-              · frame: 帧号，用作文件名。
-            输出:
-              · 返回 RGB 数组；未启用保存时返回 None。
-            失败行为:
-              · 相机取值或写文件失败时异常向上抛出。
+            输入: frame: 帧号，用作文件名。
+            输出: 返回 RGB 数组；未启用保存时返回 None。
+            失败行为: 相机取值或写文件失败时异常向上抛出。
             """
             if head is None:
                 return None

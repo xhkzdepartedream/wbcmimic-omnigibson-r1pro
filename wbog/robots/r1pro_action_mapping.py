@@ -12,10 +12,8 @@ import numpy as np
 
 def _controlled_joint_positions(state):
     """从状态对象或数组里取出 18 维受控关节位置。
-    输入:
-      · state: RobotState 对象（读 controlled_joint_positions），或 18 维数组（直用），或 21 维数组（取 [3:21]）。
-    输出:
-      · 返回形状 (18,) 的 float64 受控关节位置，顺序为躯干 4 + 左臂 7 + 右臂 7。
+    输入: state: RobotState 对象（读 controlled_joint_positions），或 18 维数组（直用），或 21 维数组（取 [3:21]）。
+    输出: 返回形状 (18,) 的 float64 受控关节位置，顺序为躯干 4 + 左臂 7 + 右臂 7。
     失败行为:
       · state 既无该属性也不是可转换数组时抛 AttributeError 或 ValueError；数组维度非 18/21 时抛 ValueError。
     """
@@ -38,8 +36,7 @@ def map_body_velocity_to_environment_action(state, body_velocity, controller_con
       · state: RobotState 或 18/21 维受控关节位置数组；body_velocity: 形状 (21,) 的有限速度。
       · controller_contract: 普通 dict，键 action_idx（group->索引）、base_command_output_limits=[low3,high3]、base_command_input_limits=[il3,ih3]。
       · control_dt_s: 控制周期，单位 s；gripper_commands: {left|right: 夹爪指令}，缺省 1.0；idle_arm_targets: 可选的 {arm: 7 维位置} 覆盖对应手臂。
-    输出:
-      · 返回形状 (23,) 的 float64 动作：底盘 3 局部归一化速度、躯干 4 + 双臂 14 绝对关节位置、夹爪 2 单独写入。
+    输出: 返回形状 (23,) 的 float64 动作：底盘 3 局部归一化速度、躯干 4 + 双臂 14 绝对关节位置、夹爪 2 单独写入。
     失败行为:
       · body_velocity 形状非 (21,) 或含非有限值抛 ValueError('invalid speed')；底盘动作超范围抛 ValueError('base action range')；受控关节形状不符时由 _controlled_joint_positions 抛 ValueError。
     """

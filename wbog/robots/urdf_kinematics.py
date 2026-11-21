@@ -15,12 +15,9 @@ MOVABLE = ("revolute", "continuous", "prismatic")
 
 def _rpy_to_mat(rpy):
     """把 (roll, pitch, yaw) 欧拉角转成 3x3 旋转矩阵，顺序为 Rz @ Ry @ Rx。
-    输入:
-      · rpy: 三个浮点角度，单位 rad，次序 (roll, pitch, yaw)。
-    输出:
-      · 返回 3x3 float64 旋转矩阵。
-    失败行为:
-      · rpy 元素不足三个或不可转 float 时抛 ValueError 或 IndexError。
+    输入: rpy: 三个浮点角度，单位 rad，次序 (roll, pitch, yaw)。
+    输出: 返回 3x3 float64 旋转矩阵。
+    失败行为: rpy 元素不足三个或不可转 float 时抛 ValueError 或 IndexError。
     """
     r, p, y = [float(v) for v in rpy]
     cr, sr = np.cos(r), np.sin(r)
@@ -34,12 +31,9 @@ def _rpy_to_mat(rpy):
 
 def _axis_angle_mat(axis, theta):
     """用 Rodrigues 公式把轴角 (axis, theta) 转成 3x3 旋转矩阵。
-    输入:
-      · axis: 3 维旋转轴，不要求归一化；theta 为旋转角，单位 rad。
-    输出:
-      · 返回 3x3 float64 旋转矩阵；零轴返回单位矩阵。
-    失败行为:
-      · axis 不可转 float64 时抛 ValueError。
+    输入: axis: 3 维旋转轴，不要求归一化；theta 为旋转角，单位 rad。
+    输出: 返回 3x3 float64 旋转矩阵；零轴返回单位矩阵。
+    失败行为: axis 不可转 float64 时抛 ValueError。
     """
     a = np.asarray(axis, dtype=np.float64)
     n = np.linalg.norm(a)
@@ -63,16 +57,6 @@ class UrdfJoint:
     __slots__ = ("name", "type", "parent", "child", "axis", "origin", "lower", "upper", "velocity")
 
     def __init__(self, name, jtype, parent, child, axis, origin, lower, upper, velocity):
-        """初始化一个 URDF 关节记录。
-        输入:
-          · name/jtype/parent/child: 关节标识与拓扑字符串。
-          · axis: 3 维关节轴；origin: 4x4 关节原点变换。
-          · lower/upper/velocity: 位置与速度限位标量。
-        输出:
-          · 无返回值；各字段原样保存在槽位中。
-        失败行为:
-          · 本构造函数不校验参数，错误形状在后续计算处才暴露。
-        """
         self.name = name
         self.type = jtype
         self.parent = parent
@@ -86,21 +70,14 @@ class UrdfJoint:
     @property
     def movable(self):
         """判断该关节是否为可动关节。
-        输入:
-          · 无外部输入，读取 self.type。
-        输出:
-          · 类型属于 MOVABLE 时返回 True，否则返回 False。
-        失败行为:
-          · 本属性不抛异常。
+        输出: 类型属于 MOVABLE 时返回 True，否则返回 False。
+        失败行为: 本属性不抛异常。
         """
         return self.type in MOVABLE
 
     def as_dict(self):
         """把关节记录序列化成 JSON 可写字典。
-        输入:
-          · 无外部输入，读取本关节各字段。
-        输出:
-          · 返回字典；axis 与 origin 平移转为列表，其余字段原样。
+        输出: 返回字典；axis 与 origin 平移转为列表，其余字段原样。
         失败行为:
           · axis 为 None 时该字段写 None；其余字段不额外校验。
         """
@@ -119,12 +96,9 @@ class UrdfJoint:
 
 def parse_urdf_joints(path):
     """从 URDF 文件解析出关节名到 UrdfJoint 的映射。
-    输入:
-      · path: URDF 文件路径。
-    输出:
-      · 返回 dict[str, UrdfJoint]；缺失 axis/origin/limit 时分别用 [1,0,0]、零位姿、零限位补齐。
-    失败行为:
-      · 文件不存在、XML 非法或 joint 缺 parent/child 元素时抛解析异常或 AttributeError。
+    输入: path: URDF 文件路径。
+    输出: 返回 dict[str, UrdfJoint]；缺失 axis/origin/limit 时分别用 [1,0,0]、零位姿、零限位补齐。
+    失败行为: 文件不存在、XML 非法或 joint 缺 parent/child 元素时抛解析异常或 AttributeError。
     """
     root = ET.parse(path).getroot()
     joints = {}
@@ -159,15 +133,6 @@ class KinematicChain:
     """
 
     def __init__(self, joints, root_link, target_link, post=None):
-        """构造一条串联运动链。
-        输入:
-          · joints: 关节名到 UrdfJoint 的映射；root_link/target_link: 链两端 link 名。
-          · post: 可选的 4x4 固定后变换，默认单位矩阵。
-        输出:
-          · 无返回值；按子 link 反查构造从根到目标的关节序列。
-        失败行为:
-          · target_link 无法经父子关系回溯到 root_link 时抛 KeyError。
-        """
         by_child = {j.child: j for j in joints.values()}
         seq = []
         cur = target_link
@@ -186,12 +151,8 @@ class KinematicChain:
     @property
     def dof_names(self):
         """列出链上可动关节的名称。
-        输入:
-          · 无外部输入，读取 self.movable_joints。
-        输出:
-          · 返回关节名字符串列表，顺序从根到目标。
-        失败行为:
-          · 本属性不抛异常。
+        输出: 返回关节名字符串列表，顺序从根到目标。
+        失败行为: 本属性不抛异常。
         """
         return [j.name for j in self.movable_joints]
 
@@ -200,8 +161,7 @@ class KinematicChain:
         输入:
           · q_by_name: 关节名到角度/位移的映射，缺失关节按 0 处理。
           · want_joint_frames: 为真时同时返回每个可动关节的轴与锚点。
-        输出:
-          · 默认返回 4x4 末端变换；want_joint_frames 为真时返回 (变换, 关节坐标系列表)。
+        输出: 默认返回 4x4 末端变换；want_joint_frames 为真时返回 (变换, 关节坐标系列表)。
         失败行为:
           · 关节类型非 prismatic 时按 revolute 处理；不校验角度范围。
         """
@@ -232,10 +192,8 @@ class KinematicChain:
 
     def jacobian(self, q_by_name):
         """计算链末端坐标系原点的几何雅可比，以 ROOT 坐标系表达。
-        输入:
-          · q_by_name: 关节名到角度/位移的映射，缺失关节按 0 处理。
-        输出:
-          · 返回 (J, T)，J 形状 (6, 可动关节数)，T 为 4x4 末端变换；线速度行由轴叉乘原点差得到，角速度行为 root 系下的轴。
+        输入: q_by_name: 关节名到角度/位移的映射，缺失关节按 0 处理。
+        输出: 返回 (J, T)，J 形状 (6, 可动关节数)，T 为 4x4 末端变换；线速度行由轴叉乘原点差得到，角速度行为 root 系下的轴。
         失败行为:
           · 内部调用 fk 的失败行为一致；不校验奇异位形。
         """

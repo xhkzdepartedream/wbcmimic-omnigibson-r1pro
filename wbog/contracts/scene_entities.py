@@ -132,10 +132,8 @@ class SceneAccess(Protocol):
     def resolve_scene_entity(self, description: AssetDescription) -> EntityRef:
         """按资产描述唯一解析出实体。
 
-        输入:
-          · description: 解析请求，含来源与选择子。
-        输出:
-          · 返回唯一的 ``EntityRef``。
+        输入: description: 解析请求，含来源与选择子。
+        输出: 返回唯一的 ``EntityRef``。
         失败行为:
           · 来源不受支持、作用域内为空或不唯一、对象名不存在时抛 ``SceneBindingError``；重名或属性不匹配同样报错，不按类别猜对象。
         """
@@ -144,22 +142,16 @@ class SceneAccess(Protocol):
     def validate_frame_reference(self, frame: FrameRef) -> None:
         """确认指定根或 link 可读。
 
-        输入:
-          · frame: 待校验的坐标系。
-        输出:
-          · 无返回值；校验通过即静默返回。
-        失败行为:
-          · 实体未绑定或 link 不存在时抛 ``SceneBindingError``。
+        输入: frame: 待校验的坐标系。
+        失败行为: 实体未绑定或 link 不存在时抛 ``SceneBindingError``。
         """
         ...
 
     def read_frame_pose_world(self, frame: FrameRef) -> np.ndarray:
         """读取坐标系的实际世界位姿。
 
-        输入:
-          · frame: 目标坐标系。
-        输出:
-          · 返回形状 (4, 4) 的 float64 刚体变换，平移单位 m。
+        输入: frame: 目标坐标系。
+        输出: 返回形状 (4, 4) 的 float64 刚体变换，平移单位 m。
         失败行为:
           · 坐标系不可读时抛 ``SceneBindingError``；不得以单位矩阵代替缺失位姿。
         """
@@ -168,12 +160,9 @@ class SceneAccess(Protocol):
     def read_articulated_joint_positions(self, entity: EntityRef) -> np.ndarray:
         """读取一个关节对象按既定顺序排列的关节位置。
 
-        输入:
-          · entity: 关节对象（例如柜体）。
-        输出:
-          · 返回一维 float64 数组，顺序为该对象的关节模型顺序，单位由关节类型决定。
-        失败行为:
-          · 不是关节对象、或关节模型与调用方预期不一致时抛 ``SceneBindingError``。
+        输入: entity: 关节对象（例如柜体）。
+        输出: 返回一维 float64 数组，顺序为该对象的关节模型顺序，单位由关节类型决定。
+        失败行为: 不是关节对象、或关节模型与调用方预期不一致时抛 ``SceneBindingError``。
         """
         ...
 
@@ -186,20 +175,16 @@ class SceneAccess(Protocol):
           · end_effector: 手标识，取 ``left`` 或 ``right``。
           · frame: 查询目标；传对象根帧表示该对象全部 link，而不是只查根刚体。
           · current_only: True 只看当前物理步；False 取自上次非物理步以来的接触，不是整段轨迹的累计接触，调用方不得把它当作全程统计。
-        输出:
-          · 返回 ``RigidBodyPathPair`` 元组，保留原始刚体路径粒度；无接触时为空元组。
-        失败行为:
-          · 设备或目标不支持接触查询时抛 ``SceneBindingError``，不得当作"无接触"。
+        输出: 返回 ``RigidBodyPathPair`` 元组，保留原始刚体路径粒度；无接触时为空元组。
+        失败行为: 设备或目标不支持接触查询时抛 ``SceneBindingError``，不得当作"无接触"。
         """
         ...
 
     def query_external_overlaps(self, entity: EntityRef) -> set[RigidBodyPathPair]:
         """查询与指定实体发生外部重叠的刚体路径对。
 
-        输入:
-          · entity: 被检查实体。
-        输出:
-          · 返回路径对集合，已按原规则剔除自身各 link；保留对侧原始刚体路径，因此同一面墙上新增另一个 link 的碰撞会表现为新的路径对。
+        输入: entity: 被检查实体。
+        输出: 返回路径对集合，已按原规则剔除自身各 link；保留对侧原始刚体路径，因此同一面墙上新增另一个 link 的碰撞会表现为新的路径对。
         失败行为:
           · 该实体没有碰撞几何时抛 ``SceneBindingError``；不得返回空集合冒充"已检查"。
         """
@@ -213,8 +198,7 @@ class SceneAccess(Protocol):
         输入:
           · entity: 容器实体。
           · candidate_entities: 候选集合，由任务绑定提供。
-        输出:
-          · 返回满足 Inside 关系的实体元组，顺序沿用候选顺序。
+        输出: 返回满足 Inside 关系的实体元组，顺序沿用候选顺序。
         失败行为:
           · 缺少语义能力或实体不可读时抛 ``SceneBindingError``；不得擅自扩大候选到全场景。
         """
@@ -228,8 +212,7 @@ class SceneAccess(Protocol):
         输入:
           · predicate_spec: 谓词名与参与帧。
           · bindings: 当前运行的绑定结果。
-        输出:
-          · 返回布尔值。
+        输出: 返回布尔值。
         失败行为:
           · 谓词未支持、参与帧无法解析时抛 ``SceneBindingError``；不按字符串执行代码。
         """
@@ -238,10 +221,8 @@ class SceneAccess(Protocol):
     def list_entity_rigid_body_paths(self, entity: EntityRef) -> tuple[str, ...]:
         """列出实体全部刚体的原始路径。
 
-        输入:
-          · entity: 目标实体。
-        输出:
-          · 返回该实体各 link 的刚体路径元组；用于把重叠路径对按实体分组。
+        输入: entity: 目标实体。
+        输出: 返回该实体各 link 的刚体路径元组；用于把重叠路径对按实体分组。
         失败行为:
           · 实体未绑定或没有刚体时抛 ``SceneBindingError``；不得返回空元组冒充"已检查"。
         """
@@ -250,22 +231,15 @@ class SceneAccess(Protocol):
     def clear_entity_velocities(self, entity: EntityRef) -> None:
         """把实体的根线速度、根角速度与关节速度清零。
 
-        输入:
-          · entity: 目标实体。
-        输出:
-          · 无返回值；只清速度，不改根位姿与关节位置。
-        失败行为:
-          · 实体未绑定或后端不支持速度写入时抛 ``SceneBindingError``。
+        输入: entity: 目标实体。
+        失败行为: 实体未绑定或后端不支持速度写入时抛 ``SceneBindingError``。
         """
         ...
 
     def set_entity_pose_world(self, update: EntityPoseUpdate) -> None:
         """把实体根位姿写到指定世界位姿。
 
-        输入:
-          · update: 目标实体与目标位姿。
-        输出:
-          · 无返回值；写入后由调用方负责刷新几何。
+        输入: update: 目标实体与目标位姿。
         失败行为:
           · 位姿非有限刚体变换或实体未绑定时抛 ``SceneBindingError``；不递归移动内部物体，不自行改变关节。
         """
@@ -289,10 +263,7 @@ class SceneAccess(Protocol):
           · updates: 有序的实体根位姿更新。
           · robot_root_pose_world: 机器人根位姿；None 表示不动机器人。
           · robot_joint_positions: 重播时机器人应有的关节位置；None 表示沿用当前值。
-        输出:
-          · 无返回值；调用返回后物理处于运行态，且实测位姿/关节与计划一致。
-        失败行为:
-          · 位姿或关节非有限、实体未绑定、写入后核对超出容差时抛 ``SceneBindingError``。
+        失败行为: 位姿或关节非有限、实体未绑定、写入后核对超出容差时抛 ``SceneBindingError``。
         """
         ...
 
@@ -301,11 +272,8 @@ class SceneAccess(Protocol):
     ) -> tuple[EntityRef, ...]:
         """按指定范围枚举场景实体。
 
-        输入:
-          · scope: 枚举范围。
-        输出:
-          · 返回实体元组；范围为空时为空元组。
-        失败行为:
-          · 范围类型未支持或作用域键不存在时抛 ``SceneBindingError``。
+        输入: scope: 枚举范围。
+        输出: 返回实体元组；范围为空时为空元组。
+        失败行为: 范围类型未支持或作用域键不存在时抛 ``SceneBindingError``。
         """
         ...

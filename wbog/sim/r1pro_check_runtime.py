@@ -55,15 +55,6 @@ class CheckSim:
     """
 
     def __init__(self):
-        """按自检配置创建会话与机器人运行时。
-
-        输入:
-          · 无参数。
-        输出:
-          · 返回已建好会话的实例；``robot``、``env``、``og``、``th`` 等属性可直接读取。
-        失败行为:
-          · OmniGibson 或运行时构造失败时异常原样抛出，不返回半初始化对象。
-        """
         self.session = create_omnigibson_session(dict(CHECK_ENVIRONMENT_CONFIG))
         self.og = self.session.og
         self.env = self.session.env
@@ -90,144 +81,100 @@ class CheckSim:
     def read(self):
         """读取一次实测状态。
 
-        输入:
-          · 无参数。
-        输出:
-          · 返回 ``R1ProRobotRuntime.read`` 的字典。
-        失败行为:
-          · 读数失败时异常原样抛出。
+        输出: 返回 ``R1ProRobotRuntime.read`` 的字典。
+        失败行为: 读数失败时异常原样抛出。
         """
         return self.runtime.read()
 
     def q21(self, state):
         """把实测状态整理成 21 维速度坐标。
 
-        输入:
-          · state: ``read`` 返回的字典。
-        输出:
-          · 返回长度 21 的数组。
-        失败行为:
-          · 关节索引缺失时抛 ``KeyError``。
+        输入: state: ``read`` 返回的字典。
+        输出: 返回长度 21 的数组。
+        失败行为: 关节索引缺失时抛 ``KeyError``。
         """
         return self.runtime.q21(state)
 
     def set_base(self, position, quat_wxyz):
         """写入底盘位姿。
 
-        输入:
-          · position: 三维位置；quat_wxyz: wxyz 顺序四元数。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 后端写入失败时异常原样抛出。
+        输入: position: 三维位置；quat_wxyz: wxyz 顺序四元数。
+        失败行为: 后端写入失败时异常原样抛出。
         """
         self.runtime.set_base(position, quat_wxyz)
 
     def set_body_joints(self, q_values, indices):
         """写入指定关节位置。
 
-        输入:
-          · q_values: 关节值；indices: 对应的关节下标。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 长度不一致时由后端抛错。
+        输入: q_values: 关节值；indices: 对应的关节下标。
+        失败行为: 长度不一致时由后端抛错。
         """
         self.runtime.set_body_joints(q_values, indices)
 
     def step_sim(self, n=1):
         """空推进若干仿真步。
 
-        输入:
-          · n: 步数。
-        输出:
-          · 无返回值。
-        失败行为:
-          · n 为负时抛 ``ValueError``。
+        输入: n: 步数。
+        失败行为: n 为负时抛 ``ValueError``。
         """
         self.runtime.step_sim(n)
 
     def act(self, action_vector, n_steps=1):
         """把一个环境动作送入环境。
 
-        输入:
-          · action_vector: 23 维动作；n_steps: 步数。
-        输出:
-          · 返回 ``(terminated, truncated)``。
-        失败行为:
-          · 动作维度不符时抛 ``ValueError``。
+        输入: action_vector: 23 维动作；n_steps: 步数。
+        输出: 返回 ``(terminated, truncated)``。
+        失败行为: 动作维度不符时抛 ``ValueError``。
         """
         return self.runtime.act(action_vector, n_steps)
 
     def zero_action(self):
         """返回与动作维度一致的零动作。
 
-        输入:
-          · 无参数。
-        输出:
-          · 返回零数组。
-        失败行为:
-          · 本方法不抛异常。
+        输出: 返回零数组。
+        失败行为: 本方法不抛异常。
         """
         return self.runtime.zero_action()
 
     def limits_for(self, group):
         """读取控制器组的输入与输出限位。
 
-        输入:
-          · group: 组名。
-        输出:
-          · 返回 ``(in_low, in_high, out_low, out_high)``。
-        失败行为:
-          · 组名不存在时抛 ``KeyError``。
+        输入: group: 组名。
+        输出: 返回 ``(in_low, in_high, out_low, out_high)``。
+        失败行为: 组名不存在时抛 ``KeyError``。
         """
         return self.runtime.limits_for(group)
 
     def normalize(self, group, values):
         """把物理指令归一化到输入区间。
 
-        输入:
-          · group: 组名；values: 物理值。
-        输出:
-          · 返回归一化数组。
-        失败行为:
-          · 组名不存在或限位退化时异常原样抛出。
+        输入: group: 组名；values: 物理值。
+        输出: 返回归一化数组。
+        失败行为: 组名不存在或限位退化时异常原样抛出。
         """
         return self.runtime.normalize(group, values)
 
     def denormalize(self, group, action):
         """把归一化动作还原成物理指令。
 
-        输入:
-          · group: 组名；action: 归一化值。
-        输出:
-          · 返回物理值数组。
-        失败行为:
-          · 组名不存在或限位退化时异常原样抛出。
+        输入: group: 组名；action: 归一化值。
+        输出: 返回物理值数组。
+        失败行为: 组名不存在或限位退化时异常原样抛出。
         """
         return self.runtime.denormalize(group, action)
 
     def get_physics_dt(self):
         """返回物理步长。
 
-        输入:
-          · 无参数。
-        输出:
-          · 返回秒为单位的物理步长。
-        失败行为:
-          · 后端不可用时异常原样抛出。
+        输出: 返回秒为单位的物理步长。
+        失败行为: 后端不可用时异常原样抛出。
         """
         return float(self.og.sim.get_physics_dt())
 
     def shutdown(self):
         """关闭会话。
 
-        输入:
-          · 无参数。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 关闭失败时异常原样抛出。
+        失败行为: 关闭失败时异常原样抛出。
         """
         close_simulation_session(self.session)
 
@@ -235,12 +182,9 @@ class CheckSim:
 def to_np(value):
     """把张量或数组转成 float64 NumPy 数组。
 
-    输入:
-      · value: 可转换值。
-    输出:
-      · 返回 float64 数组。
-    失败行为:
-      · 无法转换时抛 ``TypeError``。
+    输入: value: 可转换值。
+    输出: 返回 float64 数组。
+    失败行为: 无法转换时抛 ``TypeError``。
     """
     if hasattr(value, "detach"):
         return value.detach().cpu().numpy().astype(np.float64)

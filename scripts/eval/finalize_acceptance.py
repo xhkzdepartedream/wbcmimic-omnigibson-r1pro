@@ -24,12 +24,8 @@ DEFAULT_TASK_CONFIG = Path("configs/tasks/close_drawer_r05.yaml")
 def main():
     """解析参数、跑综合验收并打印结果。
 
-    输入:
-      · 无外部输入；参数来自命令行。
-    输出:
-      · 打印验收字典，返回 0 表示 PASS、1 表示 FAIL。
-    失败行为:
-      · 配置或产物缺失时由底层抛错，进程以非零码退出。
+    输出: 打印验收字典，返回 0 表示 PASS、1 表示 FAIL。
+    失败行为: 配置或产物缺失时由底层抛错，进程以非零码退出。
     """
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--generation", type=Path, required=True)

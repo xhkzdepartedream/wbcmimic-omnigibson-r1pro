@@ -27,10 +27,8 @@ def _candidates_from_seeds(seeds, strategy):
     输入:
       · seeds: 非负整数种子序列，顺序即筛查顺序。
       · strategy: 初始化策略标识；None 时由任务清单给出。
-    输出:
-      · 返回 ``ScreeningCandidate`` 元组。
-    失败行为:
-      · 种子为负时抛 ``ValueError``。
+    输出: 返回 ``ScreeningCandidate`` 元组。
+    失败行为: 种子为负时抛 ``ValueError``。
     """
     candidates = []
     for seed in seeds:
@@ -51,10 +49,8 @@ def _candidates_from_directory(directory, strategy):
     输入:
       · directory: 请求目录。
       · strategy: 初始化策略覆盖值；None 时保留每个请求文件里的策略。
-    输出:
-      · 返回 ``ScreeningCandidate`` 元组。
-    失败行为:
-      · 目录不存在、无 JSON 文件或请求非法时抛 ``OSError``/``ValueError``。
+    输出: 返回 ``ScreeningCandidate`` 元组。
+    失败行为: 目录不存在、无 JSON 文件或请求非法时抛 ``OSError``/``ValueError``。
     """
     path = Path(directory)
     if not path.is_dir():
@@ -76,10 +72,8 @@ def _candidates_from_directory(directory, strategy):
 def main(argv=None):
     """解析参数、装配批筛请求并打印汇总。
 
-    输入:
-      · argv: 可选参数序列；None 时从 ``sys.argv`` 读取。
-    输出:
-      · 返回退出码：全部候选完成判定为 0，其余为 1。
+    输入: argv: 可选参数序列；None 时从 ``sys.argv`` 读取。
+    输出: 返回退出码：全部候选完成判定为 0，其余为 1。
     失败行为:
       · 参数非法时由 argparse 退出；批次级异常由编排写入摘要并返回 1。
     """

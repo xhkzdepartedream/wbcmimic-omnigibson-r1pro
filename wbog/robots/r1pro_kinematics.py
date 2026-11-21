@@ -37,14 +37,6 @@ class R1ProKinematicModel:
     """
 
     def __init__(self, urdf_path, eef_offsets=None):
-        """构造 R1Pro 运动学模型并校验所有链关节都有 Q21 列。
-        输入:
-          · urdf_path: R1Pro URDF 文件路径；eef_offsets: 可选的左右末端 4x4 偏置，默认取 USD 声明值。
-        输出:
-          · 无返回值；建好两侧运动链与列索引。
-        失败行为:
-          · 链上有关节名不在 Q21_NAMES 时抛 KeyError；URDF 解析失败时抛出解析异常。
-        """
         joints = parse_urdf_joints(urdf_path)
         self.joints = joints
         self.eef_offsets = eef_offsets or self.default_eef_offsets()
@@ -64,12 +56,8 @@ class R1ProKinematicModel:
     @staticmethod
     def default_eef_offsets():
         """返回 USD 资产声明的左右末端固定偏置。
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回 dict[str, np.ndarray]，左右各为 4x4 变换：平移 (0, 0, -0.06) m，绕 y 轴 180 度。
-        失败行为:
-          · 本方法不抛异常。
+        输出: 返回 dict[str, np.ndarray]，左右各为 4x4 变换：平移 (0, 0, -0.06) m，绕 y 轴 180 度。
+        失败行为: 本方法不抛异常。
         """
         T = np.eye(4)
         T[:3, 3] = [0.0, 0.0, -0.06]
@@ -78,23 +66,16 @@ class R1ProKinematicModel:
 
     def q_dict(self, q21):
         """把 21 维状态向量转成关节名到数值的映射。
-        输入:
-          · q21: 形状 (21,) 的状态向量，顺序由 Q21_NAMES 给出。
-        输出:
-          · 返回 dict[str, float]；长度不足时只映射已有部分。
-        失败行为:
-          · q21 长度不足 21 时按 enumerate 实际长度映射，不补齐。
+        输入: q21: 形状 (21,) 的状态向量，顺序由 Q21_NAMES 给出。
+        输出: 返回 dict[str, float]；长度不足时只映射已有部分。
+        失败行为: q21 长度不足 21 时按 enumerate 实际长度映射，不补齐。
         """
         return {name: float(q21[i]) for i, name in enumerate(Q21_NAMES)}
 
     def joint_limits(self):
         """按 Q21_NAMES 顺序返回位置与速度限位。
-        输入:
-          · 无外部输入，读取 self.joints 的 limit 字段。
-        输出:
-          · 返回 (lower, upper, velocity) 三个 21 维数组；底盘三轴位置限位为正负无穷、速度限位为零。
-        失败行为:
-          · 某个关节名不在 self.joints 时抛 KeyError。
+        输出: 返回 (lower, upper, velocity) 三个 21 维数组；底盘三轴位置限位为正负无穷、速度限位为零。
+        失败行为: 某个关节名不在 self.joints 时抛 KeyError。
         """
         lower = np.zeros(len(Q21_NAMES))
         upper = np.zeros(len(Q21_NAMES))
@@ -110,10 +91,8 @@ class R1ProKinematicModel:
 
     def compute_end_effector_poses_world(self, T_world_base, q21):
         """计算左右末端在世界坐标系下的 4x4 位姿。
-        输入:
-          · T_world_base: 4x4 底盘世界变换；q21: 形状 (21,) 状态向量。
-        输出:
-          · 返回 dict[str, np.ndarray]，左右各为 4x4 世界系末端位姿。
+        输入: T_world_base: 4x4 底盘世界变换；q21: 形状 (21,) 状态向量。
+        输出: 返回 dict[str, np.ndarray]，左右各为 4x4 世界系末端位姿。
         失败行为:
           · 内部链 FK 的失败行为一致；不校验 q21 长度。
         """
@@ -125,10 +104,8 @@ class R1ProKinematicModel:
 
     def compute_gripper_link_poses_world(self, T_world_base, q21):
         """计算左右夹爪 link 在世界坐标系下的 4x4 位姿（不含末端偏置）。
-        输入:
-          · T_world_base: 4x4 底盘世界变换；q21: 形状 (21,) 状态向量。
-        输出:
-          · 返回 dict[str, np.ndarray]，左右各为 4x4 世界系夹爪 link 位姿。
+        输入: T_world_base: 4x4 底盘世界变换；q21: 形状 (21,) 状态向量。
+        输出: 返回 dict[str, np.ndarray]，左右各为 4x4 世界系夹爪 link 位姿。
         失败行为:
           · 链构造失败时抛 KeyError；不校验 q21 长度。
         """
@@ -141,10 +118,8 @@ class R1ProKinematicModel:
 
     def compute_end_effector_jacobians(self, T_world_base, q21):
         """计算左右末端的 6x21 几何雅可比，twist 表达在各末端坐标系下。
-        输入:
-          · T_world_base: 4x4 底盘世界变换；q21: 形状 (21,) 状态向量。
-        输出:
-          · 返回 dict[str, np.ndarray]，左右各为 6x21 雅可比；线速度与角速度三行都先算到世界系，再左乘末端旋转的转置换到末端系。
+        输入: T_world_base: 4x4 底盘世界变换；q21: 形状 (21,) 状态向量。
+        输出: 返回 dict[str, np.ndarray]，左右各为 6x21 雅可比；线速度与角速度三行都先算到世界系，再左乘末端旋转的转置换到末端系。
         失败行为:
           · 内部链 jacobian 的失败行为一致；不校验 q21 长度或奇异位形。
         """

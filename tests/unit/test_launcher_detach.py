@@ -23,10 +23,8 @@ def mountinfo(mount_point: str, filesystem: str = "fuse.gocryptfs") -> str:
     输入:
       · mount_point: 挂载点路径。
       · filesystem: 文件系统类型。
-    输出:
-      · 返回单行文本，字段顺序与 ``/proc/self/mountinfo`` 一致。
-    失败行为:
-      · 本函数不做 I/O。
+    输出: 返回单行文本，字段顺序与 ``/proc/self/mountinfo`` 一致。
+    失败行为: 本函数不做 I/O。
     """
     return f"36 25 0:32 / {mount_point} rw,nosuid,nodev shared:1 - {filesystem} cipher rw\n"
 
@@ -37,12 +35,7 @@ class DetachGuardTests(unittest.TestCase):
     def test_detects_encrypted_mount_containing_path(self):
         """加密挂载覆盖工程路径时返回该挂载点。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "yyl" / "proj"
@@ -55,12 +48,7 @@ class DetachGuardTests(unittest.TestCase):
     def test_plain_mount_is_allowed(self):
         """普通目录不触发拒绝。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         with tempfile.TemporaryDirectory() as directory:
             self.assertIsNone(_common.find_encrypted_mount(directory, PLAIN))
@@ -68,12 +56,7 @@ class DetachGuardTests(unittest.TestCase):
     def test_longest_prefix_wins(self):
         """多层挂载取最长前缀，避免误判成上层普通挂载。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -86,12 +69,7 @@ class DetachGuardTests(unittest.TestCase):
     def test_ensure_detach_allowed_raises_on_encrypted(self):
         """加密挂载下调用时抛 ``SystemExit``，消息要求改用前台。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         with tempfile.TemporaryDirectory() as directory:
             info = mountinfo(directory)
@@ -102,12 +80,7 @@ class DetachGuardTests(unittest.TestCase):
     def test_launcher_refuses_before_creating_run_directory(self):
         """被拒绝时运行目录不会被创建。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         with tempfile.TemporaryDirectory() as directory:
             runs_root = Path(directory) / "runs"

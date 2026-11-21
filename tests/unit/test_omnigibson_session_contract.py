@@ -17,12 +17,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
     def test_import_does_not_load_omnigibson_or_torch(self):
         """导入 wbog.sim.* 后 sys.modules 里不应出现 omnigibson 与 torch。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         code = textwrap.dedent("""
             import sys
@@ -47,12 +42,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
     def test_step_environment_action_rejects_nonpositive_steps(self):
         """非正的步数应被拒绝，不进入环境.step。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         from wbog.sim.omnigibson_session import step_environment_action
 
@@ -65,12 +55,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
     def test_session_handle_container(self):
         """SimulationSession 只是句柄容器，构造不创建资源。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         from wbog.sim.omnigibson_session import SimulationSession
 

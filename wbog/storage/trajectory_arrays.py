@@ -50,13 +50,9 @@ def robot_state_arrays(state) -> dict[str, np.ndarray]:
     算法与依据:
       · 字段名与 ``_ROBOT_STATE_FIELDS`` 一致，即记录器写盘时用的同一套映射；
         调用方据此拼出与 ``trajectory.npz`` 同构的判定输入，不必自己猜字段名。
-    输入:
-      · state: 含 ``base_pose_world``、``controlled_joint_positions``、
-        ``eef_poses_world``、``eef_poses_relative`` 的机器人状态。
-    输出:
-      · 返回字段名到 NumPy 数组的映射，不修改输入。
-    失败行为:
-      · 状态缺字段时抛 ``AttributeError``。
+    输入: state: 含 ``base_pose_world``、``controlled_joint_positions``、 ``eef_poses_world``、``eef_poses_relative`` 的机器人状态。
+    输出: 返回字段名到 NumPy 数组的映射，不修改输入。
+    失败行为: 状态缺字段时抛 ``AttributeError``。
     """
     return {
         name: np.asarray(getattr(state, attribute), dtype=np.float64)
@@ -70,10 +66,7 @@ def _validate_field_spec(spec: ArrayFieldSpec, position: int) -> None:
     输入:
       · spec: 待校验的 ``ArrayFieldSpec``。
       · position: 字段在声明序列中的位置，用于错误信息。
-    输出:
-      · 无返回值；校验通过即返回。
-    失败行为:
-      · ``length_basis`` 非法时抛 ``TrajectoryFormatError``。
+    失败行为: ``length_basis`` 非法时抛 ``TrajectoryFormatError``。
     """
     if spec.length_basis not in LENGTH_BASES:
         raise TrajectoryFormatError(
@@ -92,10 +85,8 @@ def _build_run_arrays(
       · specs: 布局声明的字段序列。
       · values: 字段名到数组的映射。
       · n_actions: 动作数 N；``state`` 字段应为 N+1，``action`` 字段应为 N。
-    输出:
-      · 返回字段名到数组的字典，顺序与 ``specs`` 一致。
-    失败行为:
-      · 字段缺失、长度不符、dtype 或形状尾不符时抛 ``TrajectoryFormatError``。
+    输出: 返回字段名到数组的字典，顺序与 ``specs`` 一致。
+    失败行为: 字段缺失、长度不符、dtype 或形状尾不符时抛 ``TrajectoryFormatError``。
     """
     result: dict[str, np.ndarray] = {}
     for spec in specs:
@@ -130,10 +121,8 @@ def _resolve_run_kind(
       · run_directory: 运行目录。
       · artifact_layout: 实现 ``TaskArtifactLayout`` 的布局对象。
       · run_kind: 显式运行种类；None 时从 ``run_context.json`` 读取。
-    输出:
-      · 返回运行种类字符串。
-    失败行为:
-      · 未提供且运行目录没有 ``run_context.json`` 时抛 ``TrajectoryFormatError``。
+    输出: 返回运行种类字符串。
+    失败行为: 未提供且运行目录没有 ``run_context.json`` 时抛 ``TrajectoryFormatError``。
     """
     if run_kind is not None:
         return run_kind
@@ -167,8 +156,7 @@ def load_trajectory_arrays(
         ``run_context.json``。
       · artifact_layout: 实现 ``TaskArtifactLayout`` 的布局对象。
       · run_kind: 运行种类显式覆盖；None 时按上述三种方式解析。
-    输出:
-      · 返回按布局声明字段装配的只读 ``TrajectoryArrays``。
+    输出: 返回按布局声明字段装配的只读 ``TrajectoryArrays``。
     失败行为:
       · 两参数调用且缺少 ``run_context.json`` 时抛 ``TrajectoryFormatError``，
         消息写明"缺少 run_context.json，需显式传 run_kind"；NPZ 缺失、动作长度字段
@@ -208,10 +196,7 @@ def validate_trajectory_arrays(
       · arrays: 字段名到数组的映射。
       · specs: 布局声明的字段序列。
       · n_actions: 动作数 N。
-    输出:
-      · 无返回值；校验通过即返回。
-    失败行为:
-      · 字段缺失、形状/dtype/长度不符时抛 ``TrajectoryFormatError``。
+    失败行为: 字段缺失、形状/dtype/长度不符时抛 ``TrajectoryFormatError``。
     """
     _build_run_arrays(specs, arrays, n_actions)
 
@@ -219,12 +204,9 @@ def validate_trajectory_arrays(
 def encode_robot_state_fields(robot_state: RobotState) -> dict[str, np.ndarray]:
     """从机器人实测状态提取通用状态字段。
 
-    输入:
-      · robot_state: 某一时刻的机器人实测状态。
-    输出:
-      · 返回通用字段名到数组的字典。
-    失败行为:
-      · 属性缺失时向上抛出 ``AttributeError``。
+    输入: robot_state: 某一时刻的机器人实测状态。
+    输出: 返回通用字段名到数组的字典。
+    失败行为: 属性缺失时向上抛出 ``AttributeError``。
     """
     return {
         name: np.asarray(getattr(robot_state, attribute))
@@ -241,10 +223,8 @@ def encode_task_sample_fields(
       · artifact_layout: 实现 ``TaskArtifactLayout`` 的布局对象。
       · task_sample: 某时刻任务样本。
       · run_kind: 运行种类。
-    输出:
-      · 返回字段名到数组的字典，字段名与布局 ``describe_array_fields`` 一致。
-    失败行为:
-      · 样本缺数组或布局编码失败时抛 ``TrajectoryFormatError``。
+    输出: 返回字段名到数组的字典，字段名与布局 ``describe_array_fields`` 一致。
+    失败行为: 样本缺数组或布局编码失败时抛 ``TrajectoryFormatError``。
     """
     encoded = artifact_layout.encode_task_sample(task_sample, run_kind)
     return {name: np.asarray(value) for name, value in encoded.items()}
@@ -264,16 +244,6 @@ class LayoutDrivenTrajectoryRecorder:
     """
 
     def __init__(self, artifact_layout: Any, run_kind: str) -> None:
-        """初始化记录器。
-
-        输入:
-          · artifact_layout: 实现 ``TaskArtifactLayout`` 的布局对象。
-          · run_kind: 运行种类。
-        输出:
-          · 返回空记录器。
-        失败行为:
-          · 布局声明字段非法时抛 ``TrajectoryFormatError``。
-        """
         self.artifact_layout = artifact_layout
         self.run_kind = run_kind
         self.specs = tuple(artifact_layout.describe_array_fields(run_kind))
@@ -292,12 +262,8 @@ class LayoutDrivenTrajectoryRecorder:
     def snapshot_count(self) -> int:
         """返回已记录的非空快照帧数。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回已保存快照数量，等于实际写入 ``sim_states.npz`` 的帧数。
-        失败行为:
-          · 本属性不做 I/O，正常路径不抛异常。
+        输出: 返回已保存快照数量，等于实际写入 ``sim_states.npz`` 的帧数。
+        失败行为: 本属性不做 I/O，正常路径不抛异常。
         """
         return len(self._snapshots)
 
@@ -310,10 +276,7 @@ class LayoutDrivenTrajectoryRecorder:
           · robot_state: 首帧机器人实测状态。
           · task_sample: 首帧任务样本。
           · snapshot: 首帧场景快照，为一维序列化状态数组或 None；None 时跳过不记录。
-        输出:
-          · 无返回值；状态帧数加一，快照非 None 时快照数加一并记录其原始状态帧号 0。
-        失败行为:
-          · 已存在动作记录时抛 ``TrajectoryFormatError``。
+        失败行为: 已存在动作记录时抛 ``TrajectoryFormatError``。
         """
         if self._state_frames or self._actions:
             raise TrajectoryFormatError("初始化只能在无动作时执行一次")
@@ -340,11 +303,7 @@ class LayoutDrivenTrajectoryRecorder:
           · next_task_sample: 执行后的任务样本。
           · snapshot: 执行后的场景快照，为一维序列化状态数组或 None；None 时跳过不记录。
           · generation_diagnostics: 生成阶段诊断的单帧数组；回放阶段为 None。
-        输出:
-          · 无返回值；动作数与状态帧数各加一，快照非 None 时快照数加一并记录其原始状态帧号。
-        失败行为:
-          · 尚未记录初始状态、动作不是一维、或诊断值含非有限数时抛
-            ``TrajectoryFormatError``。
+        失败行为: 尚未记录初始状态、动作不是一维、或诊断值含非有限数时抛 ``TrajectoryFormatError``。
         """
         if not self._state_frames:
             raise TrajectoryFormatError("必须先记录初始状态")
@@ -371,12 +330,8 @@ class LayoutDrivenTrajectoryRecorder:
     def _all_diagnostic_names(self) -> set[str]:
         """列出所有已记录诊断字段名。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回诊断字段名集合。
-        失败行为:
-          · 本方法不做 I/O，正常路径不抛异常。
+        输出: 返回诊断字段名集合。
+        失败行为: 本方法不做 I/O，正常路径不抛异常。
         """
         names: set[str] = set()
         for entry in self._diagnostics:
@@ -386,12 +341,8 @@ class LayoutDrivenTrajectoryRecorder:
     def _assemble_arrays(self) -> dict[str, np.ndarray]:
         """把已记录帧按布局声明装配成数组映射。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回字段名到数组的字典，顺序按布局声明。
-        失败行为:
-          · 字段来源不明或形状不符时抛 ``TrajectoryFormatError``。
+        输出: 返回字段名到数组的字典，顺序按布局声明。
+        失败行为: 字段来源不明或形状不符时抛 ``TrajectoryFormatError``。
         """
         diagnostic_names = self._all_diagnostic_names()
         first_frame = self._state_frames[0]
@@ -426,9 +377,6 @@ class LayoutDrivenTrajectoryRecorder:
           · run_directory: 输出目录，同一记录器只能对应首次保存时的那一个目录。
           · summary: 摘要字典。
           · context: 运行上下文。
-        输出:
-          · 无返回值；写入 ``trajectory.npz``、``summary.json`` 与 ``run_context.json``，有快照时另写入 ``sim_states.npz``。
-          · 本记录器是 ``sim_states.npz`` 的唯一写入者；重复保存用当前完整快照序列覆盖，frame 取原始状态帧号。
         失败行为:
           · 尚无状态帧、快照非法或保存目录与已拥有目录不同时抛 ``TrajectoryFormatError``；目录不可写时向上抛 ``OSError``。
         """
@@ -475,9 +423,7 @@ def make_trajectory_recorder(
     输入:
       · artifact_layout: 实现 ``TaskArtifactLayout`` 的布局对象。
       · run_kind: 运行种类。
-    输出:
-      · 返回 ``LayoutDrivenTrajectoryRecorder`` 实例。
-    失败行为:
-      · 布局声明非法时抛 ``TrajectoryFormatError``。
+    输出: 返回 ``LayoutDrivenTrajectoryRecorder`` 实例。
+    失败行为: 布局声明非法时抛 ``TrajectoryFormatError``。
     """
     return LayoutDrivenTrajectoryRecorder(artifact_layout, run_kind)

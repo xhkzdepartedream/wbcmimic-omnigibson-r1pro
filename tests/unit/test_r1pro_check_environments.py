@@ -44,12 +44,7 @@ class CheckEnvironmentsTest(unittest.TestCase):
     def test_a_group_profile_scale_values(self):
         """A 组契约底盘缩放为 1/1.5、1/1.5、1/π。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         contract = a_group_check_environment()
         self.assertEqual(contract["profile"], "a_group")
@@ -62,12 +57,7 @@ class CheckEnvironmentsTest(unittest.TestCase):
     def test_official_profile_scale_values(self):
         """官方契约底盘缩放为 1/0.75、1/0.75、1/1.0。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "r1pro.yaml"
@@ -85,12 +75,7 @@ class CheckEnvironmentsTest(unittest.TestCase):
     def test_two_profiles_are_not_merged(self):
         """两套契约的输出限位不同，不能合并成一个。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         a_group = a_group_check_environment()
         with tempfile.TemporaryDirectory() as tmp:
@@ -105,12 +90,7 @@ class CheckEnvironmentsTest(unittest.TestCase):
     def test_action_index_covers_23_dimensions(self):
         """两套契约的 action_idx 都覆盖 23 维且不重叠。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         for contract in (a_group_check_environment(),):
             indices = np.concatenate([np.asarray(v) for v in contract["action_idx"].values()])

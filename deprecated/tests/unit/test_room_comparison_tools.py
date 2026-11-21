@@ -39,12 +39,9 @@ from scripts.tools.summarize_room_comparison import (
 def _pose_list(x: float, y: float) -> list[list[float]]:
     """构造仅含平移的 4x4 位姿列表。
 
-    输入:
-      · x、y: 平移。
-    输出:
-      · 嵌套列表形式的位姿。
-    失败行为:
-      · 无。
+    输入: x、y: 平移。
+    输出: 嵌套列表形式的位姿。
+    失败行为: 无。
     """
     return np.array([[1, 0, 0, x], [0, 1, 0, y], [0, 0, 1, 0], [0, 0, 0, 1]]).tolist()
 
@@ -52,12 +49,8 @@ def _pose_list(x: float, y: float) -> list[list[float]]:
 def _json(path: Path, data: object) -> None:
     """写 JSON 文件。
 
-    输入:
-      · path、data: 路径与数据。
-    输出:
-      · 无。
-    失败行为:
-      · 无。
+    输入: path、data: 路径与数据。
+    失败行为: 无。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -138,12 +131,9 @@ class TestRunnerChain(unittest.TestCase):
     def _commands(self, gen: Path, replay: Path, request: Path) -> dict[str, list[str]]:
         """构造假运行用的阶段命令。
 
-        输入:
-          · gen、replay、request: 路径。
-        输出:
-          · 阶段命令映射。
-        失败行为:
-          · 无。
+        输入: gen、replay、request: 路径。
+        输出: 阶段命令映射。
+        失败行为: 无。
         """
         return build_stage_commands(
             "python", Path("source.npz"), Path("task.yaml"), request,
@@ -156,21 +146,16 @@ class TestRunnerChain(unittest.TestCase):
         输入:
           · valid: 初始化裁决是否有效。
           · write_run: 是否写出生成/回放产物。
-        输出:
-          · ``(command) -> (0, 1.0)`` 的假执行器。
-        失败行为:
-          · 无。
+        输出: ``(command) -> (0, 1.0)`` 的假执行器。
+        失败行为: 无。
         """
 
         def runner(command: list[str]) -> tuple[int, float]:
             """按阶段写假产物并返回成功。
 
-            输入:
-              · command: 阶段命令。
-            输出:
-              · (0, 1.0)。
-            失败行为:
-              · 无。
+            输入: command: 阶段命令。
+            输出: (0, 1.0)。
+            失败行为: 无。
             """
             joined = " ".join(command)
             if WORKER_GENERATE in joined:
@@ -266,12 +251,8 @@ class TestRunnerChain(unittest.TestCase):
         def forbidden(_command):
             """预览时若被调用即失败。
 
-            输入:
-              · _command: 命令参数。
-            输出:
-              · 无。
-            失败行为:
-              · 直接断言失败。
+            输入: _command: 命令参数。
+            失败行为: 直接断言失败。
             """
             raise AssertionError("dry-run 不应执行阶段命令")
 

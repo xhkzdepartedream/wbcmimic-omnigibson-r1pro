@@ -26,10 +26,8 @@ from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
 def main():
     """解析参数、装配请求并执行一次生成。
 
-    输入:
-      · 命令行参数，沿用旧入口名称与默认值。
-    输出:
-      · 返回进程退出码：``COMPLETED`` 为 0，其余为 1。
+    输入: 命令行参数，沿用旧入口名称与默认值。
+    输出: 返回进程退出码：``COMPLETED`` 为 0，其余为 1。
     失败行为:
       · 参数非法时由 argparse 退出；执行异常由流程记录到摘要并返回 1。
     """

@@ -35,12 +35,9 @@ TRUNK, LEFT, RIGHT = slice(0, 4), slice(4, 11), slice(11, 18)
 def _pose(x=0.0, y=0.0):
     """构造仅平移的 4×4 位姿。
 
-    输入:
-      · x / y: 平移分量，单位 m。
-    输出:
-      · 返回 (4, 4) float64 位姿。
-    失败行为:
-      · 本函数不做 I/O。
+    输入: x / y: 平移分量，单位 m。
+    输出: 返回 (4, 4) float64 位姿。
+    失败行为: 本函数不做 I/O。
     """
     pose = np.eye(4)
     pose[0, 3] = x
@@ -56,12 +53,9 @@ class FakeLayout:
     def describe_array_fields(self, run_kind):
         """返回该运行种类需要的字段规格。
 
-        输入:
-          · run_kind: ``source`` / ``generation`` / ``replay``。
-        输出:
-          · 返回字段规格元组。
-        失败行为:
-          · 未知运行种类时抛 ``TrajectoryFormatError``。
+        输入: run_kind: ``source`` / ``generation`` / ``replay``。
+        输出: 返回字段规格元组。
+        失败行为: 未知运行种类时抛 ``TrajectoryFormatError``。
         """
         if run_kind not in ("source", "generation", "replay"):
             raise TrajectoryFormatError(f"未知运行种类: {run_kind}")
@@ -87,12 +81,9 @@ class FakeLayout:
     def encode_task_sample(self, sample, run_kind):
         """把任务样本编码成数组字段。
 
-        输入:
-          · sample: ``TaskSample``；run_kind: 运行种类。
-        输出:
-          · 返回 ``{"cabinet_q": 数组}``。
-        失败行为:
-          · 样本缺字段时抛 ``KeyError``。
+        输入: sample: ``TaskSample``；run_kind: 运行种类。
+        输出: 返回 ``{"cabinet_q": 数组}``。
+        失败行为: 样本缺字段时抛 ``KeyError``。
         """
         encoded = {"cabinet_q": np.asarray(sample.arrays["cabinet_q"], dtype=np.float64)}
         for name in ("contact", "time"):
@@ -103,60 +94,45 @@ class FakeLayout:
     def normalize_replay_samples(self, samples):
         """原样返回回放摘要样本。
 
-        输入:
-          · samples: 摘要样本列表或 None。
-        输出:
-          · 返回列表；None 时返回空列表。
-        失败行为:
-          · 本替身不抛异常。
+        输入: samples: 摘要样本列表或 None。
+        输出: 返回列表；None 时返回空列表。
+        失败行为: 本替身不抛异常。
         """
         return list(samples or [])
 
     def compare_task_progress(self, reference, replay):
         """给出通用推进量误差。
 
-        输入:
-          · reference / replay: 两侧轨迹视图切片，本假任务不比较机构推进。
-        输出:
-          · 返回 ``{"progress_joint_max_error": 0.0}``。
-        失败行为:
-          · 本方法不抛异常。
+        输入: reference / replay: 两侧轨迹视图切片，本假任务不比较机构推进。
+        输出: 返回 ``{"progress_joint_max_error": 0.0}``。
+        失败行为: 本方法不抛异常。
         """
         return {"progress_joint_max_error": 0.0}
 
     def encode_execution_summary(self, sample):
         """普通假任务没有要写进摘要的任务字段。
 
-        输入:
-          · sample: 任务样本，本实现不读取。
-        输出:
-          · 返回空映射，证明通用流程不会伪造抽屉字段。
-        失败行为:
-          · 本方法不抛异常。
+        输入: sample: 任务样本，本实现不读取。
+        输出: 返回空映射，证明通用流程不会伪造抽屉字段。
+        失败行为: 本方法不抛异常。
         """
         return {}
 
     def encode_task_contact_events(self, sample, run_kind):
         """把接触事件编码成可落盘结构。
 
-        输入:
-          · sample: ``TaskSample``；run_kind: 运行种类。
-        输出:
-          · 返回接触事件元组。
-        失败行为:
-          · 本方法不抛异常。
+        输入: sample: ``TaskSample``；run_kind: 运行种类。
+        输出: 返回接触事件元组。
+        失败行为: 本方法不抛异常。
         """
         return tuple(sample.contact_events or ())
 
     def decode_task_trace(self, trace, run_kind):
         """返回判定所需的固定字段。
 
-        输入:
-          · trace: 轨迹对象；run_kind: 运行种类。
-        输出:
-          · 返回字段名到数组的映射。
-        失败行为:
-          · 缺字段时抛 ``TrajectoryFormatError``。
+        输入: trace: 轨迹对象；run_kind: 运行种类。
+        输出: 返回字段名到数组的映射。
+        失败行为: 缺字段时抛 ``TrajectoryFormatError``。
         """
         names = ("base", "q", "cabinet_q", "eef", "eef_relative", "time")
         return {
@@ -166,48 +142,35 @@ class FakeLayout:
     def encode_task_assessment(self, assessment):
         """编码任务判定结果。
 
-        输入:
-          · assessment: 判定对象。
-        输出:
-          · 返回可落盘字典。
-        失败行为:
-          · 本方法不抛异常。
+        输入: assessment: 判定对象。
+        输出: 返回可落盘字典。
+        失败行为: 本方法不抛异常。
         """
         return {"criterion_id": assessment.criterion_id, "passed": bool(assessment.passed)}
 
     def encode_task_replay_comparison(self, samples, reference):
         """编码回放比对。
 
-        输入:
-          · samples: 采样列表；reference: 参考值。
-        输出:
-          · 返回空字典。
-        失败行为:
-          · 本方法不抛异常。
+        输入: samples: 采样列表；reference: 参考值。
+        输出: 返回空字典。
+        失败行为: 本方法不抛异常。
         """
         return {}
 
     def encode_run_acceptance(self, payload):
         """编码运行验收。
 
-        输入:
-          · payload: 验收载荷。
-        输出:
-          · 返回空字典。
-        失败行为:
-          · 本方法不抛异常。
+        输入: payload: 验收载荷。
+        输出: 返回空字典。
+        失败行为: 本方法不抛异常。
         """
         return {}
 
     def describe_report_metrics(self):
         """返回报告指标列。
 
-        输入:
-          · 无参数。
-        输出:
-          · 返回空元组。
-        失败行为:
-          · 本方法不抛异常。
+        输出: 返回空元组。
+        失败行为: 本方法不抛异常。
         """
         return ()
 
@@ -216,16 +179,6 @@ class FakeRobot:
     """按生产接口形状实现的假机器人运行时。"""
 
     def __init__(self, step_log: list, terminate_at: int | None = None):
-        """构造假机器人。
-
-        输入:
-          · step_log: 记录每步动作的列表。
-          · terminate_at: 在该步之后报告环境终止；None 表示不终止。
-        输出:
-          · 返回假机器人。
-        失败行为:
-          · 本构造不做 I/O。
-        """
         self.step_log = step_log
         self.terminate_at = terminate_at
         self.control_dt = 1.0 / 30.0
@@ -244,12 +197,8 @@ class FakeRobot:
     def read(self):
         """返回当前实测状态字典。
 
-        输入:
-          · 无参数。
-        输出:
-          · 返回含位姿、全部关节与末端世界位姿的字典。
-        失败行为:
-          · 本方法不抛异常。
+        输出: 返回含位姿、全部关节与末端世界位姿的字典。
+        失败行为: 本方法不抛异常。
         """
         q = np.zeros(20)
         eef = {arm: _pose(self._x) for arm in ("left", "right")}
@@ -260,24 +209,18 @@ class FakeRobot:
     def q21(self, state):
         """把实测状态整理成 21 维速度坐标。
 
-        输入:
-          · state: ``read`` 返回的字典。
-        输出:
-          · 返回长度 21 的零数组。
-        失败行为:
-          · 本方法不抛异常。
+        输入: state: ``read`` 返回的字典。
+        输出: 返回长度 21 的零数组。
+        失败行为: 本方法不抛异常。
         """
         return np.zeros(21)
 
     def act(self, action, n_steps=1):
         """记录并执行一步动作。
 
-        输入:
-          · action: 23 维动作；n_steps: 忽略（恒为一步）。
-        输出:
-          · 返回 ``(terminated, truncated)``。
-        失败行为:
-          · 动作维度不符时抛 ``ValueError``。
+        输入: action: 23 维动作；n_steps: 忽略（恒为一步）。
+        输出: 返回 ``(terminated, truncated)``。
+        失败行为: 动作维度不符时抛 ``ValueError``。
         """
         vector = np.asarray(action, dtype=np.float64)
         if vector.shape != (23,):
@@ -291,12 +234,9 @@ class FakeRobot:
     def relative_eef(self, arm):
         """返回该手相对末端位姿。
 
-        输入:
-          · arm: ``left`` 或 ``right``。
-        输出:
-          · 返回 4×4 位姿。
-        失败行为:
-          · 臂名非法时抛 ``KeyError``。
+        输入: arm: ``left`` 或 ``right``。
+        输出: 返回 4×4 位姿。
+        失败行为: 臂名非法时抛 ``KeyError``。
         """
         if arm not in ("left", "right"):
             raise KeyError(arm)
@@ -306,12 +246,8 @@ class FakeRobot:
     def controller_contract(self):
         """返回动作映射用的控制器契约。
 
-        输入:
-          · 无参数。
-        输出:
-          · 返回含 ``action_idx`` 与基座限位的字典。
-        失败行为:
-          · 本属性不抛异常。
+        输出: 返回含 ``action_idx`` 与基座限位的字典。
+        失败行为: 本属性不抛异常。
         """
         return {
             "action_idx": self.ctrl["action_idx"],
@@ -323,12 +259,8 @@ class FakeRobot:
     def kinematic_model(self):
         """返回一个记录调用次数的假运动学模型。
 
-        输入:
-          · 无参数。
-        输出:
-          · 返回对象本身，便于统计 FK 调用。
-        失败行为:
-          · 本属性不抛异常。
+        输出: 返回对象本身，便于统计 FK 调用。
+        失败行为: 本属性不抛异常。
         """
 
         class _Model:
@@ -337,12 +269,9 @@ class FakeRobot:
             def compute_end_effector_poses_world(self, base, q21):
                 """返回左右末端世界位姿。
 
-                输入:
-                  · base: 底盘位姿；q21: 速度坐标。
-                输出:
-                  · 返回 ``{"left": 位姿, "right": 位姿}``。
-                失败行为:
-                  · 本方法不抛异常。
+                输入: base: 底盘位姿；q21: 速度坐标。
+                输出: 返回 ``{"left": 位姿, "right": 位姿}``。
+                失败行为: 本方法不抛异常。
                 """
                 type(self).calls += 1
                 return {"left": _pose(base[0, 3]), "right": _pose(base[0, 3])}
@@ -352,36 +281,22 @@ class FakeRobot:
     def set_base_mass(self, kilograms):
         """记录底盘质量设置。
 
-        输入:
-          · kilograms: 质量，单位 kg。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 本方法不抛异常。
+        输入: kilograms: 质量，单位 kg。
+        失败行为: 本方法不抛异常。
         """
         self.base_mass = float(kilograms)
 
     def reset_environment(self):
         """记录一次环境复位。
 
-        输入:
-          · 无参数。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 本方法不抛异常。
+        失败行为: 本方法不抛异常。
         """
         self.reset_calls = getattr(self, "reset_calls", 0) + 1
 
     def render(self):
         """记录一次渲染请求。
 
-        输入:
-          · 无参数。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 本方法不抛异常。
+        失败行为: 本方法不抛异常。
         """
         self.render_calls = getattr(self, "render_calls", 0) + 1
 
@@ -390,38 +305,22 @@ class _FakeSim:
     """假仿真后端：提供快照读写。"""
 
     def __init__(self):
-        """构造假后端。
-
-        输入:
-          · 无参数。
-        输出:
-          · 返回假后端。
-        失败行为:
-          · 本构造不做 I/O。
-        """
         self.loaded = None
 
     def dump_state(self, serialized=True):
         """返回一个固定的一维序列化状态。
 
-        输入:
-          · serialized: 忽略。
-        输出:
-          · 返回长度为 8 的 float64 数组。
-        失败行为:
-          · 本方法不抛异常。
+        输入: serialized: 忽略。
+        输出: 返回长度为 8 的 float64 数组。
+        失败行为: 本方法不抛异常。
         """
         return np.arange(8, dtype=np.float64)
 
     def load_state(self, state, serialized=True):
         """记录载入的状态。
 
-        输入:
-          · state: 状态数组；serialized: 忽略。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 本方法不抛异常。
+        输入: state: 状态数组；serialized: 忽略。
+        失败行为: 本方法不抛异常。
         """
         self.loaded = np.asarray(state)
 
@@ -430,15 +329,6 @@ class _FakeOg:
     """假 omnigibson 模块：只暴露 sim。"""
 
     def __init__(self):
-        """构造假模块。
-
-        输入:
-          · 无参数。
-        输出:
-          · 返回假模块。
-        失败行为:
-          · 本构造不做 I/O。
-        """
         self.sim = _FakeSim()
 
 
@@ -450,12 +340,9 @@ class _FakeTorch:
     def tensor(self, value, dtype=None):
         """把输入转成 NumPy 数组。
 
-        输入:
-          · value: 输入；dtype: 忽略。
-        输出:
-          · 返回 float64 数组。
-        失败行为:
-          · 无法转换时抛 ``ValueError``。
+        输入: value: 输入；dtype: 忽略。
+        输出: 返回 float64 数组。
+        失败行为: 无法转换时抛 ``ValueError``。
         """
         return np.asarray(value, dtype=np.float64)
 
@@ -464,15 +351,6 @@ class FakeSession:
     """假会话：保存环境配置并提供关闭计数。"""
 
     def __init__(self, config):
-        """构造假会话。
-
-        输入:
-          · config: 环境配置。
-        输出:
-          · 返回假会话。
-        失败行为:
-          · 本构造不做 I/O。
-        """
         self.env = self
         self.config = config
         self.closed = False
@@ -484,24 +362,16 @@ class FakeSession:
     def step(self, action):
         """推进一次环境，返回五元组。
 
-        输入:
-          · action: 环境动作。
-        输出:
-          · 返回 ``(None, 0.0, False, False, {})``。
-        失败行为:
-          · 本方法不抛异常。
+        输入: action: 环境动作。
+        输出: 返回 ``(None, 0.0, False, False, {})``。
+        失败行为: 本方法不抛异常。
         """
         return None, 0.0, False, False, {}
 
     def close(self):
         """记录会话关闭。
 
-        输入:
-          · 无参数。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 本方法不抛异常。
+        失败行为: 本方法不抛异常。
         """
         self.closed = True
 
@@ -510,39 +380,24 @@ class FakeTaskRuntime:
     """假任务运行时：绑定实体、产出样本、给出锚点。"""
 
     def __init__(self):
-        """构造假运行时。
-
-        输入:
-          · 无参数。
-        输出:
-          · 返回假运行时；``anchor`` 记录读锚点次数。
-        失败行为:
-          · 本构造不做 I/O。
-        """
         self.anchor_reads = 0
         self.samples = 0
 
     def bind_task_entities(self, scene, task):
         """返回固定的绑定结果。
 
-        输入:
-          · scene / task: 忽略。
-        输出:
-          · 返回空绑定。
-        失败行为:
-          · 本方法不抛异常。
+        输入: scene / task: 忽略。
+        输出: 返回空绑定。
+        失败行为: 本方法不抛异常。
         """
         return None
 
     def capture_task_sample(self, scene, robot_state, bindings):
         """按底盘位置产出一个任务样本。
 
-        输入:
-          · scene / robot_state / bindings: 前两者参与取值。
-        输出:
-          · 返回 ``TaskSample``，``cabinet_q`` 随底盘位置变化。
-        失败行为:
-          · 本方法不抛异常。
+        输入: scene / robot_state / bindings: 前两者参与取值。
+        输出: 返回 ``TaskSample``，``cabinet_q`` 随底盘位置变化。
+        失败行为: 本方法不抛异常。
         """
         self.samples += 1
         x = float(robot_state.base_pose_world[0, 3])
@@ -556,12 +411,9 @@ class FakeTaskRuntime:
     def read_augmentation_anchor_world(self, scene, bindings):
         """返回固定锚点并计数。
 
-        输入:
-          · scene / bindings: 忽略。
-        输出:
-          · 返回 4×4 锚点位姿。
-        失败行为:
-          · 本方法不抛异常。
+        输入: scene / bindings: 忽略。
+        输出: 返回 4×4 锚点位姿。
+        失败行为: 本方法不抛异常。
         """
         self.anchor_reads += 1
         return _pose(0.5)
@@ -571,27 +423,15 @@ class FakeInitializer:
     """假初态器：不做实际改动，但记录稳定夹爪。"""
 
     def __init__(self):
-        """构造假初态器。
-
-        输入:
-          · 无参数。
-        输出:
-          · 返回假初态器。
-        失败行为:
-          · 本构造不做 I/O。
-        """
         self.settle_grippers = None
         self.settle_steps = 0
 
     def capture_initialization_baseline(self, scene, bindings):
         """返回空基线。
 
-        输入:
-          · scene / bindings: 忽略。
-        输出:
-          · 返回 ``InitializationBaseline``。
-        失败行为:
-          · 本方法不抛异常。
+        输入: scene / bindings: 忽略。
+        输出: 返回 ``InitializationBaseline``。
+        失败行为: 本方法不抛异常。
         """
         return InitializationBaseline(
             root_poses_world={}, joint_positions={}, contained_entities={}, external_overlaps={}
@@ -600,12 +440,9 @@ class FakeInitializer:
     def plan_initial_state_updates(self, baseline, request, generator):
         """返回一个带稳定步数的计划。
 
-        输入:
-          · baseline / request / generator: 前两者参与。
-        输出:
-          · 返回 ``InitializationPlan``，稳定步数为 2。
-        失败行为:
-          · 本方法不抛异常。
+        输入: baseline / request / generator: 前两者参与。
+        输出: 返回 ``InitializationPlan``，稳定步数为 2。
+        失败行为: 本方法不抛异常。
         """
         return InitializationPlan(entity_pose_updates=(), robot_root_pose_world=None,
                                   settle_steps=2, required_relations=(),
@@ -614,24 +451,18 @@ class FakeInitializer:
     def check_initial_state_before_settling(self, scene, bindings, baseline, plan):
         """稳定前检查恒通过。
 
-        输入:
-          · 四个参数均忽略。
-        输出:
-          · 返回通过的 ``InitializationCheck``。
-        失败行为:
-          · 本方法不抛异常。
+        输入: 四个参数均忽略。
+        输出: 返回通过的 ``InitializationCheck``。
+        失败行为: 本方法不抛异常。
         """
         return InitializationCheck(valid=True, reason="ok", details={})
 
     def check_initial_state_after_settling(self, scene, bindings, baseline, plan):
         """稳定后检查恒通过。
 
-        输入:
-          · 四个参数均忽略。
-        输出:
-          · 返回通过的 ``InitializationCheck``。
-        失败行为:
-          · 本方法不抛异常。
+        输入: 四个参数均忽略。
+        输出: 返回通过的 ``InitializationCheck``。
+        失败行为: 本方法不抛异常。
         """
         return InitializationCheck(valid=True, reason="ok", details={})
 
@@ -640,15 +471,6 @@ class FakeComponents:
     """假任务组件四件套。"""
 
     def __init__(self):
-        """构造组件。
-
-        输入:
-          · 无参数。
-        输出:
-          · 返回组件；``runtime`` 与 ``initializer`` 供断言读取。
-        失败行为:
-          · 本构造不做 I/O。
-        """
         self.runtime = FakeTaskRuntime()
         self.initializer = FakeInitializer()
         self.artifact_layout = FakeLayout()
@@ -659,12 +481,9 @@ class FakeComponents:
             def assess_task_trajectory(self, *a, **k):
                 """记录判定调用并返回失败，用以证明生成不查质量。
 
-                输入:
-                  · 任意参数均忽略。
-                输出:
-                  · 抛出异常，表示不应被调用。
-                失败行为:
-                  · 总是抛 ``AssertionError``。
+                输入: 任意参数均忽略。
+                输出: 抛出异常，表示不应被调用。
+                失败行为: 总是抛 ``AssertionError``。
                 """
                 type(self).calls += 1
                 raise AssertionError("生成流程不得调用判定器")
@@ -674,24 +493,18 @@ class FakeComponents:
     def runtime_factory(self, manifest):
         """返回假任务运行时。
 
-        输入:
-          · manifest: 忽略。
-        输出:
-          · 返回 ``FakeTaskRuntime``。
-        失败行为:
-          · 本方法不抛异常。
+        输入: manifest: 忽略。
+        输出: 返回 ``FakeTaskRuntime``。
+        失败行为: 本方法不抛异常。
         """
         return self.runtime
 
     def initializer_factory(self, manifest):
         """返回假初态器。
 
-        输入:
-          · manifest: 忽略。
-        输出:
-          · 返回 ``FakeInitializer``。
-        失败行为:
-          · 本方法不抛异常。
+        输入: manifest: 忽略。
+        输出: 返回 ``FakeInitializer``。
+        失败行为: 本方法不抛异常。
         """
         return self.initializer
 
@@ -700,29 +513,11 @@ class FakeFactory:
     """按生产签名接收关键字的假运行时工厂。"""
 
     def __init__(self, terminate_at=None):
-        """构造工厂。
-
-        输入:
-          · terminate_at: 机器人执行到该步后报告终止。
-        输出:
-          · 返回工厂；调用记录保存在 ``calls``。
-        失败行为:
-          · 本构造不做 I/O。
-        """
         self.calls = []
         self.step_log = []
         self.terminate_at = terminate_at
 
     def __call__(self, **kwargs):
-        """创建假运行时三元组。
-
-        输入:
-          · kwargs: 必须含 ``environment_config`` 与 ``asset_descriptions``。
-        输出:
-          · 返回带 ``scene`` / ``robot`` / ``session`` 的对象。
-        失败行为:
-          · 缺少关键字时抛 ``TypeError``。
-        """
         self.calls.append(kwargs)
         session = FakeSession(kwargs["environment_config"])
         robot = FakeRobot(self.step_log, self.terminate_at)
@@ -733,12 +528,9 @@ class FakeFactory:
 def fake_source_restorer(runtime, seed, source_state, **kwargs):
     """记录调用并原样返回运行时。
 
-    输入:
-      · runtime / seed / source_state: 前两者参与记录。
-    输出:
-      · 返回同一个运行时对象。
-    失败行为:
-      · 本函数不抛异常。
+    输入: runtime / seed / source_state: 前两者参与记录。
+    输出: 返回同一个运行时对象。
+    失败行为: 本函数不抛异常。
     """
     runtime.restore_calls = getattr(runtime, "restore_calls", 0) + 1
     return runtime
@@ -747,12 +539,8 @@ def fake_source_restorer(runtime, seed, source_state, **kwargs):
 def make_seed():
     """构造最小种子清单。
 
-    输入:
-      · 无参数。
-    输出:
-      · 返回带 episode、instance_id 与路径字段的对象。
-    失败行为:
-      · 本函数不做 I/O。
+    输出: 返回带 episode、instance_id 与路径字段的对象。
+    失败行为: 本函数不做 I/O。
     """
     return type("Seed", (), {
         "seed_id": "fake", "episode": 543, "instance_id": 188,
@@ -764,12 +552,8 @@ def make_seed():
 def make_task():
     """构造最小任务清单视图。
 
-    输入:
-      · 无参数。
-    输出:
-      · 返回带 task_id、roles 与 initialization 的对象。
-    失败行为:
-      · 本函数不做 I/O。
+    输出: 返回带 task_id、roles 与 initialization 的对象。
+    失败行为: 本函数不做 I/O。
     """
     return type("Task", (), {
         "task_id": "close_drawer", "task_type": "close_drawer",
@@ -785,11 +569,7 @@ def write_source_run(directory: Path, frames: int = END_FRAME + 2):
     输入:
       · directory: 输出目录。
       · frames: 动作数。
-    输出:
-      · 无返回值；写出 ``trajectory.npz``、``source_targets.npz``、``scene_states.npz``、
-        ``summary.json`` 与 ``config.json``。
-    失败行为:
-      · 写文件失败时异常原样抛出。
+    失败行为: 写文件失败时异常原样抛出。
     """
     import json
 
@@ -819,12 +599,7 @@ class PipelineSmokeTests(unittest.TestCase):
     def setUp(self):
         """准备临时工作目录。
 
-        输入:
-          · 无参数。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 临时目录创建失败时异常原样抛出。
+        失败行为: 临时目录创建失败时异常原样抛出。
         """
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
@@ -832,24 +607,16 @@ class PipelineSmokeTests(unittest.TestCase):
     def tearDown(self):
         """清理临时目录。
 
-        输入:
-          · 无参数。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 清理失败时异常原样抛出。
+        失败行为: 清理失败时异常原样抛出。
         """
         self._tmp.cleanup()
 
     def _generation_request(self, source_dir=None):
         """构造一次生成请求。
 
-        输入:
-          · source_dir: 源回放目录；None 时新建。
-        输出:
-          · 返回 ``GenerationRequest``。
-        失败行为:
-          · 源产物写入失败时异常原样抛出。
+        输入: source_dir: 源回放目录；None 时新建。
+        输出: 返回 ``GenerationRequest``。
+        失败行为: 源产物写入失败时异常原样抛出。
         """
         source = Path(source_dir or self.root / "source")
         if not (source / "trajectory.npz").exists():
@@ -871,12 +638,7 @@ class PipelineSmokeTests(unittest.TestCase):
     def test_generation_uses_keyword_factory_and_records_phases(self):
         """生成按生产签名建运行时，并在初始化后记录首状态与逐动作快照。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
 
@@ -899,12 +661,7 @@ class PipelineSmokeTests(unittest.TestCase):
     def test_generation_archive_records_strategy_seed_and_poses(self):
         """初始化归档写出策略、种子、采样偏移与计划位姿。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言 ``initialization.json`` 的关键字段与 ``run_context.json`` 的种子。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
 
@@ -934,12 +691,7 @@ class PipelineSmokeTests(unittest.TestCase):
     def test_generation_uses_source_finger_commands(self):
         """稳定期与各路点的夹爪指令来自源动作，而不是常量 1.0。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
 
@@ -956,12 +708,7 @@ class PipelineSmokeTests(unittest.TestCase):
     def test_generation_keeps_partial_artifacts_on_failure(self):
         """求解失败时保留已完成动作与快照。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
 
@@ -976,12 +723,7 @@ class PipelineSmokeTests(unittest.TestCase):
     def test_generation_stops_on_environment_termination(self):
         """环境终止时立即停止并标失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
 
@@ -996,12 +738,7 @@ class PipelineSmokeTests(unittest.TestCase):
     def test_source_replay_records_targets_and_snapshots(self):
         """源回放写出世界目标、快照与首帧索引。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.pipelines.source_replay import replay_source_demonstration
 
@@ -1027,12 +764,7 @@ class PipelineSmokeTests(unittest.TestCase):
     def test_action_replay_needs_no_source_and_no_solver(self):
         """独立回放只读生成产物，不求 QP，也不碰源数据。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
 
@@ -1058,26 +790,14 @@ class RealSampleRuntime:
     """只提供任务字段的假任务运行时：base/q/eef 由 RobotState 提供。"""
 
     def __init__(self):
-        """构造替身。
-
-        输入:
-          · 无参数。
-        输出:
-          · 返回替身。
-        失败行为:
-          · 本构造不做 I/O。
-        """
         self.samples = 0
 
     def bind_task_entities(self, scene, task):
         """返回最小绑定。
 
-        输入:
-          · scene / task: 忽略。
-        输出:
-          · 返回带柜体角色与两个帧的绑定。
-        失败行为:
-          · 本方法不抛异常。
+        输入: scene / task: 忽略。
+        输出: 返回带柜体角色与两个帧的绑定。
+        失败行为: 本方法不抛异常。
         """
         from wbog.contracts.scene_entities import EntityRef, FrameRef, TaskBindings
 
@@ -1093,12 +813,9 @@ class RealSampleRuntime:
     def capture_task_sample(self, scene, robot_state, bindings):
         """只产出任务侧数组，故意不含 base/q/eef。
 
-        输入:
-          · scene / robot_state / bindings: 机器人状态参与取值。
-        输出:
-          · 返回 ``TaskSample``，含任务字段与 ``Open`` 谓词。
-        失败行为:
-          · 本方法不抛异常。
+        输入: scene / robot_state / bindings: 机器人状态参与取值。
+        输出: 返回 ``TaskSample``，含任务字段与 ``Open`` 谓词。
+        失败行为: 本方法不抛异常。
         """
         from wbog.contracts.task_hooks import TaskSample
 
@@ -1121,24 +838,18 @@ class RealSampleRuntime:
     def read_augmentation_anchor_world(self, scene, bindings):
         """返回固定锚点。
 
-        输入:
-          · scene / bindings: 忽略。
-        输出:
-          · 4×4 单位位姿。
-        失败行为:
-          · 本方法不抛异常。
+        输入: scene / bindings: 忽略。
+        输出: 4×4 单位位姿。
+        失败行为: 本方法不抛异常。
         """
         return np.eye(4)
 
     def capture_review_targets(self, scene, robot_state, bindings):
         """返回固定观察目标。
 
-        输入:
-          · scene / robot_state / bindings: 忽略。
-        输出:
-          · 空元组。
-        失败行为:
-          · 本方法不抛异常。
+        输入: scene / robot_state / bindings: 忽略。
+        输出: 空元组。
+        失败行为: 本方法不抛异常。
         """
         return ()
 
@@ -1149,11 +860,7 @@ def _write_real_layout_generation(directory: Path, steps: int = 3) -> None:
     输入:
       · directory: 目标目录。
       · steps: 动作数 N；状态数为 N+1。
-    输出:
-      · 无返回值；写出 ``trajectory.npz``、``sim_states.npz``、``run_context.json``
-        与 ``config.json``。
-    失败行为:
-      · 写文件失败时异常原样抛出。
+    失败行为: 写文件失败时异常原样抛出。
     """
     import json
 
@@ -1195,12 +902,7 @@ class ReplayJudgementInputTests(unittest.TestCase):
     def test_replay_completes_with_task_fields_from_sample_only(self):
         """任务样本只给任务字段时，完整回放仍 COMPLETED 并产出比较样本。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言状态与样本数。
-        失败行为:
-          · 断言不成立时抛 ``AssertionError``。
+        失败行为: 断言不成立时抛 ``AssertionError``。
         """
         import tempfile
 
@@ -1238,12 +940,9 @@ class ReplayJudgementInputTests(unittest.TestCase):
 def _read_json(path: Path) -> Any:
     """读取 JSON 文件。
 
-    输入:
-      · path: 文件路径。
-    输出:
-      · 返回解析结果。
-    失败行为:
-      · 文件缺失或格式错误时异常原样抛出。
+    输入: path: 文件路径。
+    输出: 返回解析结果。
+    失败行为: 文件缺失或格式错误时异常原样抛出。
     """
     import json
 
@@ -1253,12 +952,9 @@ def _read_json(path: Path) -> Any:
 def _solver_ok(model, config, base, q21, goals):
     """返回一个已求解的零速度。
 
-    输入:
-      · model / config / base / q21 / goals: 前四个忽略。
-    输出:
-      · 返回 ``{"status": "SOLVED", "u": 零向量}``。
-    失败行为:
-      · 本函数不抛异常。
+    输入: model / config / base / q21 / goals: 前四个忽略。
+    输出: 返回 ``{"status": "SOLVED", "u": 零向量}``。
+    失败行为: 本函数不抛异常。
     """
     return {"status": "SOLVED", "u": np.zeros(21), "eq_residual": 0.0, "bound_violation": 0.0}
 
@@ -1266,12 +962,9 @@ def _solver_ok(model, config, base, q21, goals):
 def _solver_fail(model, config, base, q21, goals):
     """返回一个无解结果。
 
-    输入:
-      · 五个参数均忽略。
-    输出:
-      · 返回 ``{"status": "INFEASIBLE", "u": None}``。
-    失败行为:
-      · 本函数不抛异常。
+    输入: 五个参数均忽略。
+    输出: 返回 ``{"status": "INFEASIBLE", "u": None}``。
+    失败行为: 本函数不抛异常。
     """
     return {"status": "INFEASIBLE", "u": None}
 

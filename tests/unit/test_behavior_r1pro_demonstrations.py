@@ -15,12 +15,9 @@ from wbog.config.seed_manifest import SeedManifest
 
 def source_rows(episode):
     """造 3 帧（0/1/2，30 fps）源行表，覆盖过滤与连续性检查。
-    输入:
-    · 见测试上下文中的输入。
-    输出:
-    · 断言成立即通过或有返回值。
-    失败行为:
-    · 断言不成立或输入非法时抛异常。
+    输入: 见测试上下文中的输入。
+    输出: 断言成立即通过或有返回值。
+    失败行为: 断言不成立或输入非法时抛异常。
     """
     return pd.DataFrame({
         "episode_index": [episode] * 3,
@@ -33,12 +30,9 @@ def source_rows(episode):
 
 def fake_seed(episode=577):
     """构造最小 SeedManifest，避免依赖真实 yaml。
-    输入:
-    · 见测试上下文中的输入。
-    输出:
-    · 断言成立即通过或有返回值。
-    失败行为:
-    · 断言不成立或输入非法时抛异常。
+    输入: 见测试上下文中的输入。
+    输出: 断言成立即通过或有返回值。
+    失败行为: 断言不成立或输入非法时抛异常。
     """
     return SeedManifest(
         episode=episode, instance_id=241, data=pd.io.common.StringIO,
@@ -53,12 +47,9 @@ class DemonstrationTests(unittest.TestCase):
 
     def test_filters_sorts_and_decodes_23_61(self):
         """过滤目标 episode、按帧排序，动作/状态为 (3,23)/(3,61) 且与旧实现逐元素一致。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         rows = pd.concat([source_rows(543), source_rows(577).iloc[::-1]], ignore_index=True)
         with patch("pandas.read_parquet", return_value=rows) as reader:
@@ -74,12 +65,9 @@ class DemonstrationTests(unittest.TestCase):
 
     def test_episode543_compat_entrypoint(self):
         """ep543 兼容入口读取 ep543 数据。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         rows = source_rows(543)
         seed = fake_seed(543)
@@ -89,12 +77,9 @@ class DemonstrationTests(unittest.TestCase):
 
     def test_missing_or_noncontiguous_rejected(self):
         """目标 episode 缺失或帧号跳号抛 ValueError。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         for rows in [source_rows(543), source_rows(577).iloc[[0, 2]]]:
             with self.subTest(frames=rows.frame_index.tolist()):
@@ -104,12 +89,9 @@ class DemonstrationTests(unittest.TestCase):
 
     def test_bad_dimensions_finite_and_interval_rejected(self):
         """动作维度、NaN 状态、错误时间间隔都拒绝。
-        输入:
-        · 见测试上下文中的输入。
-        输出:
-        · 断言成立即通过或有返回值。
-        失败行为:
-        · 断言不成立或输入非法时抛异常。
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
         """
         for field, bad in [("action", np.zeros(22)),
                            ("observation.state", np.full(61, np.nan)),

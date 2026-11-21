@@ -16,10 +16,8 @@ from wbog.contracts.scene_collision_geometry import SceneCollisionGeometry
 def default_aabb_probe(link):
     """读取一个 link 的世界 AABB。
 
-    输入:
-      · link: 带 ``aabb`` 属性的刚体对象；``aabb`` 返回 (lo, hi) 两个 3 向量。
-    输出:
-      · 返回 (lo, hi) 两个形状 (3,) 的 float64 数组。
+    输入: link: 带 ``aabb`` 属性的刚体对象；``aabb`` 返回 (lo, hi) 两个 3 向量。
+    输出: 返回 (lo, hi) 两个形状 (3,) 的 float64 数组。
     失败行为:
       · link 无 AABB 或无碰撞几何时由底层抛错；调用方可传自定义 probe 处理。
     """
@@ -30,12 +28,9 @@ def default_aabb_probe(link):
 def aabb_from_corners(corners):
     """用一组角点求轴对齐包络。
 
-    输入:
-      · corners: 形状 (N, 3) 的点。
-    输出:
-      · 形状 (3, 2) 的 [min, max] 盒。
-    失败行为:
-      · 空数组或含非有限值时抛 ``ValueError``。
+    输入: corners: 形状 (N, 3) 的点。
+    输出: 形状 (3, 2) 的 [min, max] 盒。
+    失败行为: 空数组或含非有限值时抛 ``ValueError``。
     """
     points = np.asarray(corners, dtype=np.float64)
     if points.size == 0 or points.ndim != 2 or points.shape[1] != 3:
@@ -54,10 +49,8 @@ def local_box_from_world_box(world_lo, world_hi, root_pose):
     输入:
       · world_lo / world_hi: 世界 AABB 的 min/max，各为长度 3 向量。
       · root_pose: 实体源世界位姿，形状 (4, 4)。
-    输出:
-      · 形状 (3, 2) 的局部 AABB。
-    失败行为:
-      · 位姿不是 (4, 4) 或不可逆时抛 ``ValueError``。
+    输出: 形状 (3, 2) 的局部 AABB。
+    失败行为: 位姿不是 (4, 4) 或不可逆时抛 ``ValueError``。
     """
     lo = np.asarray(world_lo, dtype=np.float64)
     hi = np.asarray(world_hi, dtype=np.float64)
@@ -88,10 +81,8 @@ def read_scene_collision_geometry(
       · static_objects: 实体名 -> 带 ``links`` 映射的静态对象。
       · root_poses: 组实体名 -> (4, 4) 源世界位姿，用于把世界盒转局部。
       · probe: 读取单个 link 世界 AABB 的可注入函数。
-    输出:
-      · 返回 ``SceneCollisionGeometry``；无盒时对应数组为空形状 (0, 3, 2)。
-    失败行为:
-      · 组实体缺根位姿或 probe 返回非法盒时抛 ``ValueError``。
+    输出: 返回 ``SceneCollisionGeometry``；无盒时对应数组为空形状 (0, 3, 2)。
+    失败行为: 组实体缺根位姿或 probe 返回非法盒时抛 ``ValueError``。
     """
     group_boxes: list[np.ndarray] = []
     group_owners: list[str] = []

@@ -13,12 +13,9 @@ import numpy as np
 
 def quaternion_wxyz_to_matrix(q):
     """把 (w, x, y, z) 四元数转成 3x3 旋转矩阵。
-    输入:
-      · q: 形状 (4,) 的有限四元数，分量次序为 (w, x, y, z)。
-    输出:
-      · 返回 3x3 float64 旋转矩阵；输入先归一化再套用标准公式。
-    失败行为:
-      · q 含零向量时抛 ValueError('zero quaternion')。
+    输入: q: 形状 (4,) 的有限四元数，分量次序为 (w, x, y, z)。
+    输出: 返回 3x3 float64 旋转矩阵；输入先归一化再套用标准公式。
+    失败行为: q 含零向量时抛 ValueError('zero quaternion')。
     """
     w, x, y, z = [float(v) for v in q]
     n = np.sqrt(w * w + x * x + y * y + z * z)
@@ -36,10 +33,8 @@ def quaternion_wxyz_to_matrix(q):
 
 def matrix_to_quaternion_wxyz(R):
     """把 3x3 旋转矩阵转成 (w, x, y, z) 四元数。
-    输入:
-      · R: 形状 (3, 3) 的旋转矩阵。
-    输出:
-      · 返回归一化且标量分量非负的 4 维 float64 四元数 (w, x, y, z)。
+    输入: R: 形状 (3, 3) 的旋转矩阵。
+    输出: 返回归一化且标量分量非负的 4 维 float64 四元数 (w, x, y, z)。
     失败行为:
       · 非正交或奇异矩阵在无分支保护时可能得到非有限值；本函数沿用原实现的分支公式，不额外校验。
     """
@@ -81,10 +76,8 @@ def pose_to_matrix(position, quaternion_wxyz):
     输入:
       · position: 形状 (3,) 的平移向量，单位 m。
       · quaternion_wxyz: 形状 (4,) 的四元数，次序 (w, x, y, z)。
-    输出:
-      · 返回 4x4 float64 刚体变换矩阵。
-    失败行为:
-      · 四元数为零向量时由 quaternion_wxyz_to_matrix 抛 ValueError。
+    输出: 返回 4x4 float64 刚体变换矩阵。
+    失败行为: 四元数为零向量时由 quaternion_wxyz_to_matrix 抛 ValueError。
     """
     T = np.eye(4)
     T[:3, :3] = quaternion_wxyz_to_matrix(quaternion_wxyz)
@@ -94,12 +87,9 @@ def pose_to_matrix(position, quaternion_wxyz):
 
 def matrix_to_pose(T):
     """把 4x4 齐次变换拆成平移向量与 (w, x, y, z) 四元数。
-    输入:
-      · T: 形状 (4, 4) 的刚体变换矩阵。
-    输出:
-      · 返回二元组 (平移副本 float64 数组, 四元数 (w, x, y, z) 数组)。
-    失败行为:
-      · 旋转块非正交时沿用 matrix_to_quaternion_wxyz 的分支公式，不额外校验。
+    输入: T: 形状 (4, 4) 的刚体变换矩阵。
+    输出: 返回二元组 (平移副本 float64 数组, 四元数 (w, x, y, z) 数组)。
+    失败行为: 旋转块非正交时沿用 matrix_to_quaternion_wxyz 的分支公式，不额外校验。
     """
     T = np.asarray(T, dtype=np.float64)
     return T[:3, 3].copy(), matrix_to_quaternion_wxyz(T[:3, :3])
@@ -107,10 +97,8 @@ def matrix_to_pose(T):
 
 def pose_inverse(T):
     """求刚体变换的逆矩阵，只利用旋转正交性而不调用通用求逆。
-    输入:
-      · T: 形状 (4, 4) 的刚体变换矩阵。
-    输出:
-      · 返回 4x4 float64 逆变换。
+    输入: T: 形状 (4, 4) 的刚体变换矩阵。
+    输出: 返回 4x4 float64 逆变换。
     失败行为:
       · 旋转块非正交时结果不再是严格逆；本函数沿用原实现，不额外校验。
     """
@@ -123,12 +111,9 @@ def pose_inverse(T):
 
 def rotation_angle_between(R1, R2):
     """计算两旋转矩阵之间的相对旋转角，单位 rad。
-    输入:
-      · R1, R2: 两个形状 (3, 3) 的旋转矩阵。
-    输出:
-      · 返回标量 float 角度，等于 arccos((trace(R1.T @ R2) - 1) / 2)。
-    失败行为:
-      · 非有限输入会得到 nan 或在 arccos 截断后返回边界角，不额外校验。
+    输入: R1, R2: 两个形状 (3, 3) 的旋转矩阵。
+    输出: 返回标量 float 角度，等于 arccos((trace(R1.T @ R2) - 1) / 2)。
+    失败行为: 非有限输入会得到 nan 或在 arccos 截断后返回边界角，不额外校验。
     """
     R = np.asarray(R1, dtype=np.float64).T @ np.asarray(R2, dtype=np.float64)
     c = (np.trace(R) - 1.0) / 2.0
@@ -137,10 +122,8 @@ def rotation_angle_between(R1, R2):
 
 def rotation_vector_from_matrix(R):
     """SO(3) 对数映射：把旋转矩阵转成旋转向量（轴乘角度，单位 rad）。
-    输入:
-      · R: 形状 (3, 3) 的旋转矩阵。
-    输出:
-      · 返回 3 维 float64 旋转向量；小角度用一阶近似，接近 pi 用对称部分求轴。
+    输入: R: 形状 (3, 3) 的旋转矩阵。
+    输出: 返回 3 维 float64 旋转向量；小角度用一阶近似，接近 pi 用对称部分求轴。
     失败行为:
       · 非有限输入会得到非有限结果；本函数沿用原实现，不额外校验。
     """
@@ -165,10 +148,8 @@ def rotation_vector_from_matrix(R):
 
 def quaternion_xyzw_to_wxyz(q):
     """把 (x, y, z, w) 四元数重排为 (w, x, y, z)。
-    输入:
-      · q: 形状 (4,) 的四元数，次序 (x, y, z, w)。
-    输出:
-      · 返回形状 (4,) 的 float64 数组，次序 (w, x, y, z)。
+    输入: q: 形状 (4,) 的四元数，次序 (x, y, z, w)。
+    输出: 返回形状 (4,) 的 float64 数组，次序 (w, x, y, z)。
     失败行为:
       · q 长度不足 4 时抛 IndexError；本函数只做重排，不校验有限性。
     """
@@ -178,10 +159,8 @@ def quaternion_xyzw_to_wxyz(q):
 
 def quaternion_wxyz_to_xyzw(q):
     """把 (w, x, y, z) 四元数重排为 (x, y, z, w)。
-    输入:
-      · q: 形状 (4,) 的四元数，次序 (w, x, y, z)。
-    输出:
-      · 返回形状 (4,) 的 float64 数组，次序 (x, y, z, w)。
+    输入: q: 形状 (4,) 的四元数，次序 (w, x, y, z)。
+    输出: 返回形状 (4,) 的 float64 数组，次序 (x, y, z, w)。
     失败行为:
       · q 长度不足 4 时抛 IndexError；本函数只做重排，不校验有限性。
     """
@@ -194,9 +173,7 @@ def pose_to_matrix_xyzw(position, quaternion_xyzw):
     输入:
       · position: 形状 (3,) 的平移向量，单位 m。
       · quaternion_xyzw: 形状 (4,) 的四元数，次序 (x, y, z, w)。
-    输出:
-      · 返回 4x4 float64 刚体变换矩阵。
-    失败行为:
-      · 四元数为零向量时由 quaternion_wxyz_to_matrix 抛 ValueError。
+    输出: 返回 4x4 float64 刚体变换矩阵。
+    失败行为: 四元数为零向量时由 quaternion_wxyz_to_matrix 抛 ValueError。
     """
     return pose_to_matrix(position, quaternion_xyzw_to_wxyz(quaternion_xyzw))

@@ -34,7 +34,6 @@ class _FakeObject:
     """假场景对象：只需要名字与房间归属标注。"""
 
     def __init__(self, name, in_rooms=None):
-        """保存对象名与 ``in_rooms`` 标注，默认标注为目标的同类房间外。"""
         self.name = name
         self.in_rooms = list(in_rooms) if in_rooms is not None else []
 
@@ -43,7 +42,6 @@ class _LayoutScene(OmniGibsonSceneAccess):
     """只提供布局构造所需读取能力的假场景访问实现。"""
 
     def __init__(self, poses, boxes, support_xy, object_names):
-        """保存角色位姿、碰撞包围盒、支撑点与场景对象表。"""
         super().__init__(scene_objects=dict(object_names))
         self._poses = poses
         self._boxes = boxes

@@ -19,10 +19,8 @@ def _as_boxes(value, name: str) -> np.ndarray:
     输入:
       · value: 单个 (3, 2) 或多盒 (N, 3, 2) 的 [min, max] 数组。
       · name: 出错信息中的名字。
-    输出:
-      · 形状 (N, 3, 2) 的 float64 数组。
-    失败行为:
-      · 形状错误、min > max 或含非有限值时抛 ``PlacementScoringError``。
+    输出: 形状 (N, 3, 2) 的 float64 数组。
+    失败行为: 形状错误、min > max 或含非有限值时抛 ``PlacementScoringError``。
     """
     array = np.asarray(value, dtype=np.float64)
     if array.size == 0:
@@ -41,12 +39,9 @@ def _as_boxes(value, name: str) -> np.ndarray:
 def yaw_rotation(yaw_rad: float) -> np.ndarray:
     """构造绕世界 z 轴的 2D 旋转矩阵。
 
-    输入:
-      · yaw_rad: 世界偏航，单位 rad。
-    输出:
-      · 形状 (2, 2) 的旋转矩阵。
-    失败行为:
-      · 输入非有限时抛 ``PlacementScoringError``。
+    输入: yaw_rad: 世界偏航，单位 rad。
+    输出: 形状 (2, 2) 的旋转矩阵。
+    失败行为: 输入非有限时抛 ``PlacementScoringError``。
     """
     if not np.isfinite(yaw_rad):
         raise PlacementScoringError("yaw_rad must be finite")
@@ -65,10 +60,8 @@ def transform_box_xy(box: np.ndarray, xy_world: np.ndarray, yaw_rad: float) -> n
       · box: 形状 (3, 2) 的局部 [min, max]。
       · xy_world: 新位置的世界 xy，单位 m。
       · yaw_rad: 世界偏航，单位 rad。
-    输出:
-      · 形状 (3, 2) 的世界系 AABB。
-    失败行为:
-      · 输入形状或数值非法时抛 ``PlacementScoringError``。
+    输出: 形状 (3, 2) 的世界系 AABB。
+    失败行为: 输入形状或数值非法时抛 ``PlacementScoringError``。
     """
     local = _as_boxes(box, "box")[0]
     xy = np.asarray(xy_world, dtype=np.float64).reshape(-1)
@@ -92,13 +85,9 @@ def transform_box_xy(box: np.ndarray, xy_world: np.ndarray, yaw_rad: float) -> n
 def box_separation(a: np.ndarray, b: np.ndarray) -> float:
     """计算两个 AABB 的轴对齐最大分离距离；正值表示分离，负值表示重叠深度。
 
-    输入:
-      · a、b: 各为 (3, 2) 的 [min, max]。
-    输出:
-      · 返回标量，单位 m。每个轴上取 max(b.min - a.max, a.min - b.max)，
-        三轴取最大；两盒相交时该值为负。
-    失败行为:
-      · 输入形状或数值非法时抛 ``PlacementScoringError``。
+    输入: a、b: 各为 (3, 2) 的 [min, max]。
+    输出: 返回标量，单位 m。每个轴上取 max(b.min - a.max, a.min - b.max)， 三轴取最大；两盒相交时该值为负。
+    失败行为: 输入形状或数值非法时抛 ``PlacementScoringError``。
     """
     left = _as_boxes(a, "a")[0]
     right = _as_boxes(b, "b")[0]
@@ -109,12 +98,9 @@ def box_separation(a: np.ndarray, b: np.ndarray) -> float:
 def overlap_volume(a: np.ndarray, b: np.ndarray) -> float:
     """计算两个 AABB 的交叠体积，单位 m³；不相交时为零。
 
-    输入:
-      · a、b: 各为 (3, 2) 的 [min, max]。
-    输出:
-      · 非负标量。
-    失败行为:
-      · 输入形状或数值非法时抛 ``PlacementScoringError``。
+    输入: a、b: 各为 (3, 2) 的 [min, max]。
+    输出: 非负标量。
+    失败行为: 输入形状或数值非法时抛 ``PlacementScoringError``。
     """
     left = _as_boxes(a, "a")[0]
     right = _as_boxes(b, "b")[0]
@@ -140,10 +126,8 @@ def score_candidate(
       · robot_boxes_world: 机器人代理盒，形状 (M, 3, 2)；无代理时传空数组。
       · static_boxes_world: 静态场景代理盒，形状 (K, 3, 2)。
       · clearance_m: 期望净空，单位 m，必须非负有限。
-    输出:
-      · dict: score 越大越好；min_separation_m 为最小分离；penalty 为总惩罚。
-    失败行为:
-      · 输入形状或数值非法、clearance 非有限或为负时抛 ``PlacementScoringError``。
+    输出: dict: score 越大越好；min_separation_m 为最小分离；penalty 为总惩罚。
+    失败行为: 输入形状或数值非法、clearance 非有限或为负时抛 ``PlacementScoringError``。
     """
     moving = np.concatenate((
         _as_boxes(object_boxes_world, "object_boxes_world"),
@@ -179,10 +163,8 @@ def rank_candidates(scores: list[dict[str, float]], rng: np.random.Generator | N
     输入:
       · scores: 每个候选的打分字典，必须含 ``score``。
       · rng: 可选随机数生成器；None 时用下标顺序打破并列。
-    输出:
-      · 下标列表，从最优到最差。
-    失败行为:
-      · 分数缺失、非有限或 rng 类型错误时抛 ``PlacementScoringError``。
+    输出: 下标列表，从最优到最差。
+    失败行为: 分数缺失、非有限或 rng 类型错误时抛 ``PlacementScoringError``。
     """
     values = []
     for index, item in enumerate(scores):
@@ -209,10 +191,8 @@ def transform_box_pose(box: np.ndarray, pose_world: np.ndarray) -> np.ndarray:
     输入:
       · box: 形状 (3, 2) 的局部 [min, max]。
       · pose_world: 形状 (4, 4) 的刚体变换。
-    输出:
-      · 形状 (3, 2) 的世界 AABB。
-    失败行为:
-      · 位姿非 (4, 4)、盒非法或含非有限值时抛 ``PlacementScoringError``。
+    输出: 形状 (3, 2) 的世界 AABB。
+    失败行为: 位姿非 (4, 4)、盒非法或含非有限值时抛 ``PlacementScoringError``。
     """
     local = _as_boxes(box, "box")[0]
     pose = np.asarray(pose_world, dtype=np.float64)
@@ -243,10 +223,8 @@ def score_group_sets(
       · groups_world: 组列表，每组为形状 (N, 3, 2) 的世界 AABB；空组传 (0, 3, 2)。
       · static_boxes_world: 静态场景盒，形状 (K, 3, 2)。
       · clearance_m: 期望净空，单位 m，非负有限。
-    输出:
-      · dict: score、min_separation_m、penalty，另含 group_pair_penalty 与 static_penalty。
-    失败行为:
-      · 输入形状或数值非法、clearance 非有限或为负时抛 ``PlacementScoringError``。
+    输出: dict: score、min_separation_m、penalty，另含 group_pair_penalty 与 static_penalty。
+    失败行为: 输入形状或数值非法、clearance 非有限或为负时抛 ``PlacementScoringError``。
     """
     if not np.isfinite(clearance_m) or clearance_m < 0:
         raise PlacementScoringError("clearance_m must be a non-negative finite number")
@@ -259,10 +237,8 @@ def score_group_sets(
     def accumulate(first: np.ndarray, second: np.ndarray) -> tuple[float, float]:
         """计算两组盒之间的最小分离与惩罚总和。
 
-        输入:
-          · first、second: 各为 (N, 3, 2) 的盒数组。
-        输出:
-          · 返回 (最小分离距离, 惩罚总和)；无盒对时最小分离为 inf、惩罚为 0。
+        输入: first、second: 各为 (N, 3, 2) 的盒数组。
+        输出: 返回 (最小分离距离, 惩罚总和)；无盒对时最小分离为 inf、惩罚为 0。
         失败行为:
           · 无；调用方已校验输入。
         """

@@ -33,11 +33,8 @@ def load_behavior_demonstration_arrays(
     输入:
       · episode: episode 编号或已解析的 ``SeedManifest``。
       · project_root: 工程根；None 时使用默认工程根。
-    输出:
-      · 返回 ``(actions, states)``，形状分别为 ``(N, 23)`` 与 ``(N, 61)``。
-    失败行为:
-      · episode 少于两帧、帧号不连续、动作/状态维度不符、含非有限值或控制间隔
-        偏离 1/30 s 时抛 ``ValueError``。
+    输出: 返回 ``(actions, states)``，形状分别为 ``(N, 23)`` 与 ``(N, 61)``。
+    失败行为: episode 少于两帧、帧号不连续、动作/状态维度不符、含非有限值或控制间隔 偏离 1/30 s 时抛 ``ValueError``。
     """
     import pandas as pd
 
@@ -67,12 +64,9 @@ def load_episode543_demonstration(
 ) -> tuple[np.ndarray, np.ndarray]:
     """兼容入口：加载 ep543 的示范数组。
 
-    输入:
-      · project_root: 工程根；None 时使用默认工程根。
-    输出:
-      · 返回 ``(actions, states)``。
-    失败行为:
-      · 同 ``load_behavior_demonstration_arrays``。
+    输入: project_root: 工程根；None 时使用默认工程根。
+    输出: 返回 ``(actions, states)``。
+    失败行为: 同 ``load_behavior_demonstration_arrays``。
     """
     return load_behavior_demonstration_arrays(543, project_root=project_root)
 
@@ -85,9 +79,7 @@ def select_seed_for_episode(
     输入:
       · episode: episode 编号。
       · project_root: 工程根；None 时使用默认工程根。
-    输出:
-      · 返回 ``SeedManifest``。
-    失败行为:
-      · episode 不受支持或清单非法时抛 ``SeedManifestError``。
+    输出: 返回 ``SeedManifest``。
+    失败行为: episode 不受支持或清单非法时抛 ``SeedManifestError``。
     """
     return load_seed_manifest(episode, project_root=project_root)

@@ -16,10 +16,8 @@ def load_source_seed(source_directory: str | Path, episode: int | None = None):
     输入:
       · source_directory: 已完成的源回放目录。
       · episode: 可选 episode 编号；None 时从源摘要读取。
-    输出:
-      · 返回 ``(seed, source_config, source_summary)``。
-    失败行为:
-      · 摘要缺失、episode 与实例不匹配或种子 yaml 不可读时抛 ``ValueError``/``SeedManifestError``。
+    输出: 返回 ``(seed, source_config, source_summary)``。
+    失败行为: 摘要缺失、episode 与实例不匹配或种子 yaml 不可读时抛 ``ValueError``/``SeedManifestError``。
     """
     import json
 
@@ -44,8 +42,7 @@ def load_task_components(seed, task_config=None):
     输入:
       · seed: 已解析的种子清单。
       · task_config: 可选任务清单路径；给出时覆盖种子清单里的默认值。
-    输出:
-      · 返回 ``(task_manifest, components)``。
+    输出: 返回 ``(task_manifest, components)``。
     失败行为:
       · 任务清单缺失或字段非法时抛 ``TaskManifestError``；未知任务类型抛 ``UnknownTaskTypeError``。
     """
@@ -63,10 +60,8 @@ def environment_config(seed, resolution: int = 256):
     输入:
       · seed: 已解析的种子清单。
       · resolution: 相机图像高宽，单位像素。
-    输出:
-      · 返回可直接交给运行时工厂的配置字典。
-    失败行为:
-      · 平台路径缺失或清单字段非法时抛 ``SeedManifestError``。
+    输出: 返回可直接交给运行时工厂的配置字典。
+    失败行为: 平台路径缺失或清单字段非法时抛 ``SeedManifestError``。
     """
     from wbog.config.seed_manifest import build_behavior_environment_config
 
@@ -82,10 +77,8 @@ def segment_from_source(source_summary, start_frame: int, end_frame: int) -> tup
       · source_summary: 源回放摘要。
       · start_frame: 起始源帧（含）。
       · end_frame: 结束源帧（不含）。
-    输出:
-      · 返回 ``(start_frame, end_frame)``。
-    失败行为:
-      · 源未完成、动作数不足或区间非法时抛 ``RuntimeError``/``ValueError``。
+    输出: 返回 ``(start_frame, end_frame)``。
+    失败行为: 源未完成、动作数不足或区间非法时抛 ``RuntimeError``/``ValueError``。
     """
     status = source_summary.get("status")
     if status not in ("SOURCE_PREFIX_EXECUTED", "SOURCE_EPISODE_EXECUTED"):

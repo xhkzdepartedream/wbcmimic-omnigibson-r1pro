@@ -75,10 +75,8 @@ def _frame_for(manifest: TaskManifestView, name: str) -> FrameBindingSpec:
     输入:
       · manifest: 已校验任务配置。
       · name: 坐标系键名。
-    输出:
-      · 返回该键对应的 ``FrameBindingSpec``。
-    失败行为:
-      · 键不存在时抛 ``SceneBindingError``。
+    输出: 返回该键对应的 ``FrameBindingSpec``。
+    失败行为: 键不存在时抛 ``SceneBindingError``。
     """
     try:
         return manifest.frames[name]
@@ -92,10 +90,8 @@ def _root_frame(bindings: TaskBindings, role: str) -> FrameRef:
     输入:
       · bindings: 本次运行的绑定结果。
       · role: 角色名。
-    输出:
-      · 返回该角色实体的根 ``FrameRef``。
-    失败行为:
-      · 角色未绑定时抛 ``SceneBindingError``。
+    输出: 返回该角色实体的根 ``FrameRef``。
+    失败行为: 角色未绑定时抛 ``SceneBindingError``。
     """
     try:
         entity = bindings.entities[role]
@@ -115,11 +111,8 @@ class CloseDrawerRuntime:
         输入:
           · scene: 场景访问实现。
           · task_manifest: 已校验的任务配置。
-        输出:
-          · 返回清单声明的全部角色实体与三个坐标系的 ``TaskBindings``。
-        失败行为:
-          · 角色缺失、对象不存在、``left_drawer`` link 不存在、锚点或源接触帧不是根帧、
-            活动手配置非法时抛 ``SceneBindingError``。
+        输出: 返回清单声明的全部角色实体与三个坐标系的 ``TaskBindings``。
+        失败行为: 角色缺失、对象不存在、``left_drawer`` link 不存在、锚点或源接触帧不是根帧、 活动手配置非法时抛 ``SceneBindingError``。
         """
         if OPERATED_ROLE not in task_manifest.roles:
             raise SceneBindingError(f"任务清单缺少角色: {OPERATED_ROLE}")
@@ -162,10 +155,8 @@ class CloseDrawerRuntime:
           · scene: 场景访问实现。
           · robot_state: 机器人实测状态；其受控关节作为 ``q`` 写入旧字段。
           · bindings: 本次运行的绑定结果。
-        输出:
-          · 返回含旧字段数组、``Open`` 谓词与两类接触事件的 ``TaskSample``。
-        失败行为:
-          · 必需数组、谓词或接触查询读不到时抛 ``SceneBindingError``。
+        输出: 返回含旧字段数组、``Open`` 谓词与两类接触事件的 ``TaskSample``。
+        失败行为: 必需数组、谓词或接触查询读不到时抛 ``SceneBindingError``。
         """
         try:
             cabinet_q = np.asarray(
@@ -232,10 +223,8 @@ class CloseDrawerRuntime:
         输入:
           · scene: 场景访问实现。
           · bindings: 本次运行的绑定结果。
-        输出:
-          · 返回 (4, 4) 世界位姿，取自对象根帧的当前实测值。
-        失败行为:
-          · 锚点帧不可读时抛 ``SceneBindingError``。
+        输出: 返回 (4, 4) 世界位姿，取自对象根帧的当前实测值。
+        失败行为: 锚点帧不可读时抛 ``SceneBindingError``。
         """
         pose = scene.read_frame_pose_world(bindings.frames[ANCHOR_FRAME])
         matrix = np.asarray(pose, dtype=np.float64)
@@ -252,10 +241,8 @@ class CloseDrawerRuntime:
           · scene: 场景访问实现。
           · robot_state: 机器人实测状态。
           · bindings: 本次运行的绑定结果。
-        输出:
-          · 返回抽屉几何中心与机械臂末端位置组成的世界系观察点元组。
-        失败行为:
-          · 抽屉位姿或末端位姿不可读时抛 ``SceneBindingError``。
+        输出: 返回抽屉几何中心与机械臂末端位置组成的世界系观察点元组。
+        失败行为: 抽屉位姿或末端位姿不可读时抛 ``SceneBindingError``。
         """
         drawer = np.asarray(
             scene.read_frame_pose_world(bindings.frames[CONTACT_FRAME]), dtype=np.float64
@@ -273,12 +260,8 @@ class CloseDrawerArtifactLayout:
     def _require_run_kind(run_kind: str) -> None:
         """确认运行种类受支持。
 
-        输入:
-          · run_kind: 运行种类字符串。
-        输出:
-          · 无返回值；合法时静默返回。
-        失败行为:
-          · 未知运行种类时抛 ``TrajectoryFormatError``。
+        输入: run_kind: 运行种类字符串。
+        失败行为: 未知运行种类时抛 ``TrajectoryFormatError``。
         """
         if run_kind not in RUN_KINDS:
             raise TrajectoryFormatError(f"未知运行种类: {run_kind}")
@@ -290,22 +273,17 @@ class CloseDrawerArtifactLayout:
         输入:
           · name: 字段名。
           · tail: 单帧形状。
-        输出:
-          · 返回 ``length_basis='state'`` 的 ``ArrayFieldSpec``。
-        失败行为:
-          · 本方法不做 I/O，正常路径不抛异常。
+        输出: 返回 ``length_basis='state'`` 的 ``ArrayFieldSpec``。
+        失败行为: 本方法不做 I/O，正常路径不抛异常。
         """
         return ArrayFieldSpec(name, "float64", tail, "state", RUN_KINDS)
 
     def describe_array_fields(self, run_kind: str) -> tuple[ArrayFieldSpec, ...]:
         """声明某类运行需要的任务数组字段。
 
-        输入:
-          · run_kind: 取 ``source`` / ``generation`` / ``replay`` 之一。
-        输出:
-          · 返回字段说明元组；``source`` 没有接触字段，三类都有旧字段数组。
-        失败行为:
-          · 未知运行种类时抛 ``TrajectoryFormatError``。
+        输入: run_kind: 取 ``source`` / ``generation`` / ``replay`` 之一。
+        输出: 返回字段说明元组；``source`` 没有接触字段，三类都有旧字段数组。
+        失败行为: 未知运行种类时抛 ``TrajectoryFormatError``。
         """
         self._require_run_kind(run_kind)
         fields = [
@@ -335,10 +313,8 @@ class CloseDrawerArtifactLayout:
         输入:
           · task_sample: 某时刻的任务样本。
           · run_kind: 运行种类。
-        输出:
-          · 返回字段名到数组的映射，只取该运行种类声明的字段。
-        失败行为:
-          · 样本缺必需数组、形状不符或运行种类未知时抛 ``TrajectoryFormatError``。
+        输出: 返回字段名到数组的映射，只取该运行种类声明的字段。
+        失败行为: 样本缺必需数组、形状不符或运行种类未知时抛 ``TrajectoryFormatError``。
         """
         specs = self.describe_array_fields(run_kind)
         # base/q/eef/eef_relative 由记录器从 RobotState 编码，任务样本只负责任务侧数组；
@@ -377,10 +353,8 @@ class CloseDrawerArtifactLayout:
         输入:
           · task_sample: 任务样本。
           · run_kind: 运行种类。
-        输出:
-          · 返回事件结构列表，保留源整柜与生成运动 link 的区别。
-        失败行为:
-          · 事件含不可序列化值时抛 ``TrajectoryFormatError``。
+        输出: 返回事件结构列表，保留源整柜与生成运动 link 的区别。
+        失败行为: 事件含不可序列化值时抛 ``TrajectoryFormatError``。
         """
         self._require_run_kind(run_kind)
         try:
@@ -391,13 +365,9 @@ class CloseDrawerArtifactLayout:
     def compare_task_progress(self, reference: object, replay: object) -> dict[str, float]:
         """比较生成与回放的抽屉推进量。
 
-        输入:
-          · reference / replay: 两侧轨迹视图，需含 ``cabinet_q``。
-        输出:
-          · 返回 ``{"progress_joint_max_error": 米, "cabinet_joint_max_error_m": 米}``；
-            前者是通用验收字段，后者留给旧报告。
-        失败行为:
-          · 任一侧缺 ``cabinet_q`` 或形状不符时抛 ``TrajectoryFormatError``。
+        输入: reference / replay: 两侧轨迹视图，需含 ``cabinet_q``。
+        输出: 返回 ``{"progress_joint_max_error": 米, "cabinet_joint_max_error_m": 米}``； 前者是通用验收字段，后者留给旧报告。
+        失败行为: 任一侧缺 ``cabinet_q`` 或形状不符时抛 ``TrajectoryFormatError``。
         """
         reference_q = np.asarray(reference["cabinet_q"], dtype=np.float64)
         replay_q = np.asarray(replay["cabinet_q"], dtype=np.float64)
@@ -411,12 +381,9 @@ class CloseDrawerArtifactLayout:
     def normalize_replay_samples(self, samples: object) -> list:
         """把旧回放摘要里的 ``cabinet_joint_max_error_m`` 补成通用字段。
 
-        输入:
-          · samples: 回放摘要的 ``samples`` 列表。
-        输出:
-          · 返回新列表；缺 ``progress_joint_max_error`` 且有旧字段的项被补齐，旧字段保留。
-        失败行为:
-          · 输入不是列表时抛 ``TrajectoryFormatError``。
+        输入: samples: 回放摘要的 ``samples`` 列表。
+        输出: 返回新列表；缺 ``progress_joint_max_error`` 且有旧字段的项被补齐，旧字段保留。
+        失败行为: 输入不是列表时抛 ``TrajectoryFormatError``。
         """
         if samples is None:
             return []
@@ -436,12 +403,9 @@ class CloseDrawerArtifactLayout:
     def encode_execution_summary(self, task_sample: TaskSample) -> dict[str, object]:
         """把本任务实测到的闭合谓词写成旧摘要字段。
 
-        输入:
-          · task_sample: 末次任务样本，必须含 ``Open`` 的实测读数。
-        输出:
-          · 返回 ``{"closed_predicate": 是否已闭合}``；闭合定义为 ``Open`` 为假。
-        失败行为:
-          · 样本没有 ``Open`` 谓词时抛 ``TrajectoryFormatError``，不默认成未闭合。
+        输入: task_sample: 末次任务样本，必须含 ``Open`` 的实测读数。
+        输出: 返回 ``{"closed_predicate": 是否已闭合}``；闭合定义为 ``Open`` 为假。
+        失败行为: 样本没有 ``Open`` 谓词时抛 ``TrajectoryFormatError``，不默认成未闭合。
         """
         if "Open" not in task_sample.predicates:
             raise TrajectoryFormatError("任务样本缺少 Open 谓词，无法写出 closed_predicate")
@@ -455,10 +419,8 @@ class CloseDrawerArtifactLayout:
         输入:
           · trajectory_arrays: 已加载的轨迹数组。
           · run_kind: 运行种类。
-        输出:
-          · 返回仅含状态字段的只读字典视图，供评估器按名访问。
-        失败行为:
-          · 必需字段缺失或运行种类未知时抛 ``TrajectoryFormatError``。
+        输出: 返回仅含状态字段的只读字典视图，供评估器按名访问。
+        失败行为: 必需字段缺失或运行种类未知时抛 ``TrajectoryFormatError``。
         """
         self._require_run_kind(run_kind)
         # 判定器只消费这几个字段；布局声明的其它状态字段（关节全量、相对位姿等）
@@ -481,12 +443,9 @@ class CloseDrawerArtifactLayout:
     ) -> Mapping[str, object]:
         """把任务判定编码成旧 CLI 要求的 JSON 字典。
 
-        输入:
-          · task_assessment: 任务判定结果。
-        输出:
-          · 返回含九项阈值、五项检查与旧字段的字典。
-        失败行为:
-          · 必需字段缺失时抛 ``TrajectoryFormatError``。
+        输入: task_assessment: 任务判定结果。
+        输出: 返回含九项阈值、五项检查与旧字段的字典。
+        失败行为: 必需字段缺失时抛 ``TrajectoryFormatError``。
         """
         detail = task_assessment.detail
         for field in _LEGACY_ASSESSMENT_FIELDS:
@@ -512,12 +471,9 @@ class CloseDrawerArtifactLayout:
     ) -> Mapping[str, object]:
         """把回放一致性比较结果编码成报告字段。
 
-        输入:
-          · comparison: 判定器给出的比较结果。
-        输出:
-          · 返回可落盘的字典，字段原样保留。
-        失败行为:
-          · 含不可序列化值时抛 ``TrajectoryFormatError``。
+        输入: comparison: 判定器给出的比较结果。
+        输出: 返回可落盘的字典，字段原样保留。
+        失败行为: 含不可序列化值时抛 ``TrajectoryFormatError``。
         """
         try:
             return json.loads(json.dumps(dict(comparison)))
@@ -532,10 +488,8 @@ class CloseDrawerArtifactLayout:
         输入:
           · common_report: 通用层结论，含 ``overall`` 与 ``checks``。
           · task_report: 任务层判定字典。
-        输出:
-          · 返回合并后的最终报告，通用结论逐字段原样保留。
-        失败行为:
-          · 任一侧缺必需字段，或任务编码器改写/删除通用结论时抛 ``TrajectoryFormatError``。
+        输出: 返回合并后的最终报告，通用结论逐字段原样保留。
+        失败行为: 任一侧缺必需字段，或任务编码器改写/删除通用结论时抛 ``TrajectoryFormatError``。
         """
         for field in _COMMON_CONCLUSION_FIELDS:
             if field not in common_report:
@@ -556,12 +510,8 @@ class CloseDrawerArtifactLayout:
     def describe_report_metrics(self) -> tuple[MetricColumn, ...]:
         """声明扫描汇总需要的指标列。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回五个指标列，列名与旧扫描汇总一致。
-        失败行为:
-          · 本方法不做 I/O，正常路径不抛异常。
+        输出: 返回五个指标列，列名与旧扫描汇总一致。
+        失败行为: 本方法不做 I/O，正常路径不抛异常。
         """
         return (
             MetricColumn("contact_duration_s", "s", "contact_duration_s", "连续接触时长"),

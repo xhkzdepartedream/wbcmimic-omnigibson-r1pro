@@ -30,12 +30,9 @@ REFRESH_STEPS = 2
 def to_numpy(value):
     """把张量或数组转成 float64 的 NumPy 数组。
 
-    输入:
-      · value: 带 ``detach`` 的张量、带 ``tolist`` 的对象或任意可转换值。
-    输出:
-      · 返回 float64 的 ``np.ndarray``。
-    失败行为:
-      · 输入无法转换为数值数组时抛 ``TypeError`` 或 ``ValueError``。
+    输入: value: 带 ``detach`` 的张量、带 ``tolist`` 的对象或任意可转换值。
+    输出: 返回 float64 的 ``np.ndarray``。
+    失败行为: 输入无法转换为数值数组时抛 ``TypeError`` 或 ``ValueError``。
     """
     if hasattr(value, "detach"):
         return value.detach().cpu().numpy().astype(np.float64)
@@ -55,10 +52,8 @@ def restore_behavior_source_scene(env, source_state, tro_state_path, instance_id
       · robot_name: TRO 中机器人初始位姿的键名。
       · scene_access_factory: 可选的场景接口工厂，离线测试可注入。
       · runtime_factory: 可选的机器人运行时工厂，离线测试可注入。
-    输出:
-      · 返回 ``(scene, robot_runtime, tro)``：场景接口、机器人运行时和已加载的 TRO 字典。
-    失败行为:
-      · TRO 文件缺失、对象缺失、关节名缺失或 OmniGibson 操作失败时异常原样抛出。
+    输出: 返回 ``(scene, robot_runtime, tro)``：场景接口、机器人运行时和已加载的 TRO 字典。
+    失败行为: TRO 文件缺失、对象缺失、关节名缺失或 OmniGibson 操作失败时异常原样抛出。
     """
     import torch
     import omnigibson as og

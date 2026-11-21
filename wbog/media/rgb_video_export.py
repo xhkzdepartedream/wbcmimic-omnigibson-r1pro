@@ -17,10 +17,8 @@ def save_rgb_frame(path: str | Path, rgb: Any) -> Path:
     输入:
       · path: 目标图片路径。
       · rgb: HxWx3 图像，uint8 或浮点值；浮点值按旧语义缩放到 0-255。
-    输出:
-      · 返回写入的文件路径。
-    失败行为:
-      · 图像尺寸非法或写入失败时向上抛出 ``ValueError`` 或 ``OSError``。
+    输出: 返回写入的文件路径。
+    失败行为: 图像尺寸非法或写入失败时向上抛出 ``ValueError`` 或 ``OSError``。
     """
     import numpy as np
     from PIL import Image
@@ -50,10 +48,8 @@ def build_rgb_video_export_command(
       · output: 输出视频路径。
       · fps: 编码帧率；大于 0。
       · capture: 可选采集元数据，含 ``control_dt`` 与 ``frame_stride``。
-    输出:
-      · 返回可直接交给 ffmpeg 的参数列表，帧文件按序号拼接。
-    失败行为:
-      · ``image_files`` 为空、fps 非正或 capture 元数据字段非法时抛 ``ValueError``。
+    输出: 返回可直接交给 ffmpeg 的参数列表，帧文件按序号拼接。
+    失败行为: ``image_files`` 为空、fps 非正或 capture 元数据字段非法时抛 ``ValueError``。
     """
     files = [Path(path) for path in image_files]
     if not files:
@@ -87,12 +83,9 @@ def build_rgb_video_export_command(
 def describe_frame_pattern(directory: str | Path) -> str:
     """返回按序号命名的帧文件 glob 模式。
 
-    输入:
-      · directory: 帧目录。
-    输出:
-      · 返回 ``<directory>/*.png`` 形式的字符串。
-    失败行为:
-      · 本函数不做 I/O，正常路径不抛异常。
+    输入: directory: 帧目录。
+    输出: 返回 ``<directory>/*.png`` 形式的字符串。
+    失败行为: 本函数不做 I/O，正常路径不抛异常。
     """
     return str(Path(directory) / "*.png")
 
@@ -100,12 +93,9 @@ def describe_frame_pattern(directory: str | Path) -> str:
 def encode_fps_from_capture(capture: Mapping[str, object]) -> float:
     """从采集元数据计算编码帧率。
 
-    输入:
-      · capture: 含 ``control_dt`` 与 ``frame_stride`` 的映射。
-    输出:
-      · 返回 ``1 / (control_dt * frame_stride)``。
-    失败行为:
-      · 字段缺失、非正或不可转换时抛 ``ValueError``。
+    输入: capture: 含 ``control_dt`` 与 ``frame_stride`` 的映射。
+    输出: 返回 ``1 / (control_dt * frame_stride)``。
+    失败行为: 字段缺失、非正或不可转换时抛 ``ValueError``。
     """
     try:
         dt = float(capture["control_dt"])

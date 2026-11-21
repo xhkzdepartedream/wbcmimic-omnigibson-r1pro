@@ -71,12 +71,9 @@ _LEGACY_METRIC_FIELDS = (
 def _load_thresholds(acceptance_config: Mapping[str, object]) -> dict[str, float]:
     """从判据配置读取九项阈值。
 
-    输入:
-      · acceptance_config: 任务清单中的判据参数映射。
-    输出:
-      · 返回阈值名到 float 值的字典，顺序与旧实现一致。
-    失败行为:
-      · 任一阈值缺失、非数值或非有限时抛 ``TrajectoryFormatError``。
+    输入: acceptance_config: 任务清单中的判据参数映射。
+    输出: 返回阈值名到 float 值的字典，顺序与旧实现一致。
+    失败行为: 任一阈值缺失、非数值或非有限时抛 ``TrajectoryFormatError``。
     """
     thresholds: dict[str, float] = {}
     for key in _THRESHOLD_KEYS:
@@ -98,10 +95,8 @@ def _trace_array(trace: object, name: str) -> np.ndarray:
     输入:
       · trace: 已解码的任务视图，支持映射式按名取值。
       · name: 数组字段名。
-    输出:
-      · 返回转换后的 NumPy 数组。
-    失败行为:
-      · 字段缺失时抛 ``TrajectoryFormatError``，不用零数组填补。
+    输出: 返回转换后的 NumPy 数组。
+    失败行为: 字段缺失时抛 ``TrajectoryFormatError``，不用零数组填补。
     """
     try:
         return np.asarray(trace[name])  # type: ignore[index]
@@ -112,12 +107,9 @@ def _trace_array(trace: object, name: str) -> np.ndarray:
 def _trace_dt(trace: object) -> float:
     """解析轨迹的控制周期。
 
-    输入:
-      · trace: 任务视图；可含 ``time`` 数组，也可在 ``control_dt`` 键直接给出周期。
-    输出:
-      · 返回 float 控制周期；无时间字段时回退到 1/30 s。
-    失败行为:
-      · 时间数组不足两帧或非有限时抛 ``TrajectoryFormatError``。
+    输入: trace: 任务视图；可含 ``time`` 数组，也可在 ``control_dt`` 键直接给出周期。
+    输出: 返回 float 控制周期；无时间字段时回退到 1/30 s。
+    失败行为: 时间数组不足两帧或非有限时抛 ``TrajectoryFormatError``。
     """
     try:
         values = trace["time"]  # type: ignore[index]
@@ -147,11 +139,8 @@ class CloseDrawerEvaluator:
           · trace: 由任务布局解码出的只读任务视图，含 base/q/cabinet_q/eef/
             drawer_pose/contact/time 等旧字段。
           · acceptance_config: 判据参数，必须含九项阈值。
-        输出:
-          · 返回含旧字段详情的 ``TaskAssessment``，不写文件。
-        失败行为:
-          · 轨迹缺字段、长度不齐、时间周期与窗口不匹配或阈值缺失时抛
-            ``TrajectoryFormatError``。
+        输出: 返回含旧字段详情的 ``TaskAssessment``，不写文件。
+        失败行为: 轨迹缺字段、长度不齐、时间周期与窗口不匹配或阈值缺失时抛 ``TrajectoryFormatError``。
         """
         thresholds = _load_thresholds(acceptance_config)
         base = _trace_array(trace, "base")
@@ -201,10 +190,8 @@ class CloseDrawerEvaluator:
                 输入:
                   · a: 区间首帧。
                   · b: 区间末帧。
-                输出:
-                  · 返回该区间的检查、指标与是否通过的字典。
-                失败行为:
-                  · 本闭包不做 I/O，正常路径不抛异常。
+                输出: 返回该区间的检查、指标与是否通过的字典。
+                失败行为: 本闭包不做 I/O，正常路径不抛异常。
                 """
                 duration = float((b - a) * dt)
                 bd = float(np.linalg.norm(base[b, :2, 3] - base[a, :2, 3]))
@@ -301,10 +288,8 @@ class CloseDrawerEvaluator:
           · reference: 生成侧任务视图。
           · replay: 回放侧任务视图。
           · replay_config: 含底盘位置、朝向与机构关节容差的配置。
-        输出:
-          · 返回可 JSON 序列化的末点误差与检查结果字典。
-        失败行为:
-          · 任一侧缺字段或阈值缺失时抛 ``TrajectoryFormatError``。
+        输出: 返回可 JSON 序列化的末点误差与检查结果字典。
+        失败行为: 任一侧缺字段或阈值缺失时抛 ``TrajectoryFormatError``。
         """
         required_thresholds = (
             "max_base_position_error_m",
@@ -346,12 +331,8 @@ class CloseDrawerEvaluator:
     def describe_report_metrics(self) -> tuple[MetricColumn, ...]:
         """声明扫描汇总需要的指标列。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回五个指标列，列名、单位与旧扫描汇总一致。
-        失败行为:
-          · 本方法不做 I/O，正常路径不抛异常。
+        输出: 返回五个指标列，列名、单位与旧扫描汇总一致。
+        失败行为: 本方法不做 I/O，正常路径不抛异常。
         """
         return (
             MetricColumn("contact_duration_s", "s", "contact_duration_s", "连续接触时长"),

@@ -20,10 +20,8 @@ from wbog.pipelines.source_replay import replay_source_demonstration
 def main():
     """解析参数、装配请求并执行一次源回放。
 
-    输入:
-      · 命令行参数：``--out``、``--episode``、``--steps``、``--snapshot-start``、``--resolution``。
-    输出:
-      · 返回进程退出码：源前缀或整段跑完为 0，其余为 1。
+    输入: 命令行参数：``--out``、``--episode``、``--steps``、``--snapshot-start``、``--resolution``。
+    输出: 返回进程退出码：源前缀或整段跑完为 0，其余为 1。
     失败行为:
       · 参数非法时由 argparse 退出；执行异常由流程记录到摘要并返回 1。
     """

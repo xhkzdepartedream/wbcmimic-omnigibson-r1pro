@@ -23,12 +23,9 @@ class StageTimeout(RuntimeError):
 def list_descendants(pid: int) -> list[int]:
     """通过 ``/proc`` 取出某个进程的直接与间接子进程。
 
-    输入:
-      · pid: 根进程号。
-    输出:
-      · 返回后代进程号列表，顺序为遍历顺序；进程已退出时返回空列表。
-    失败行为:
-      · 读取 ``/proc`` 失败时跳过该项，不抛异常。
+    输入: pid: 根进程号。
+    输出: 返回后代进程号列表，顺序为遍历顺序；进程已退出时返回空列表。
+    失败行为: 读取 ``/proc`` 失败时跳过该项，不抛异常。
     """
     found: list[int] = []
     stack = [pid]
@@ -57,8 +54,6 @@ def terminate_tree(proc: subprocess.Popen, grace_s: float = 5.0) -> None:
     输入:
       · proc: 由本模块启动的进程。
       · grace_s: 每轮等待的宽限秒数。
-    输出:
-      · 无返回值。
     失败行为:
       · 对已退出进程发信号会被忽略；不抛异常。
     """
@@ -73,12 +68,8 @@ def terminate_tree(proc: subprocess.Popen, grace_s: float = 5.0) -> None:
     def signal_all(sig: int) -> None:
         """向已知进程与进程组发送信号。
 
-        输入:
-          · sig: 信号编号。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 单个进程或进程组不存在时忽略。
+        输入: sig: 信号编号。
+        失败行为: 单个进程或进程组不存在时忽略。
         """
         for pid in pids:
             try:
@@ -116,8 +107,7 @@ def run_command(cmd, log_path, timeout_s: float, cwd=None) -> int:
       · log_path: 追加写入的日志文件路径。
       · timeout_s: 该阶段的超时秒数。
       · cwd: 工作目录，通常是工程根；None 表示继承当前进程目录。
-    输出:
-      · 返回进程退出码。
+    输出: 返回进程退出码。
     失败行为:
       · 超时时终止进程树并抛 ``StageTimeout``；启动失败时抛 OSError。
     """

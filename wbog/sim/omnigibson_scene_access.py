@@ -38,12 +38,9 @@ SUPPORTED_PREDICATES = ("Open", "Inside", "OnTop", "Touching", "Overlapping")
 def to_numpy(value):
     """把张量或数组转成 float64 的 NumPy 数组。
 
-    输入:
-      · value: 带 ``detach`` 的张量、带 ``tolist`` 的对象或任意可转换值。
-    输出:
-      · 返回 float64 的 ``np.ndarray``。
-    失败行为:
-      · 输入无法转换为数值数组时抛 ``TypeError`` 或 ``ValueError``。
+    输入: value: 带 ``detach`` 的张量、带 ``tolist`` 的对象或任意可转换值。
+    输出: 返回 float64 的 ``np.ndarray``。
+    失败行为: 输入无法转换为数值数组时抛 ``TypeError`` 或 ``ValueError``。
     """
     if hasattr(value, "detach"):
         return value.detach().cpu().numpy().astype(np.float64)
@@ -53,12 +50,9 @@ def to_numpy(value):
 def _pose_array(values):
     """把位姿分量转成 USD 写入可接受的 float32 张量。
 
-    输入:
-      · values: 一维数值序列。
-    输出:
-      · 返回 float32 ``torch.Tensor``；torch 不可用时返回 float32 NumPy 数组。
-    失败行为:
-      · 值非数值时由底层转换抛错。
+    输入: values: 一维数值序列。
+    输出: 返回 float32 ``torch.Tensor``；torch 不可用时返回 float32 NumPy 数组。
+    失败行为: 值非数值时由底层转换抛错。
     """
     import numpy as np
 
@@ -73,12 +67,9 @@ def _pose_array(values):
 def quaternion_xyzw_to_wxyz(quat):
     """把 (x, y, z, w) 四元数转成 (w, x, y, z) 顺序。
 
-    输入:
-      · quat: 长度为 4 的四元数，顺序为 (x, y, z, w)。
-    输出:
-      · 返回 float64 数组，顺序为 (w, x, y, z)。
-    失败行为:
-      · 输入长度不是 4 时由 NumPy 广播规则抛出异常。
+    输入: quat: 长度为 4 的四元数，顺序为 (x, y, z, w)。
+    输出: 返回 float64 数组，顺序为 (w, x, y, z)。
+    失败行为: 输入长度不是 4 时由 NumPy 广播规则抛出异常。
     """
     q = np.asarray(quat, dtype=np.float64)
     return np.array([q[3], q[0], q[1], q[2]])
@@ -87,12 +78,9 @@ def quaternion_xyzw_to_wxyz(quat):
 def quaternion_wxyz_to_xyzw(quat):
     """把 (w, x, y, z) 四元数转成 (x, y, z, w) 顺序。
 
-    输入:
-      · quat: 长度为 4 的四元数，顺序为 (w, x, y, z)。
-    输出:
-      · 返回 float64 数组，顺序为 (x, y, z, w)。
-    失败行为:
-      · 输入长度不是 4 时由 NumPy 广播规则抛出异常。
+    输入: quat: 长度为 4 的四元数，顺序为 (w, x, y, z)。
+    输出: 返回 float64 数组，顺序为 (x, y, z, w)。
+    失败行为: 输入长度不是 4 时由 NumPy 广播规则抛出异常。
     """
     q = np.asarray(quat, dtype=np.float64)
     return np.array([q[1], q[2], q[3], q[0]])
@@ -104,10 +92,8 @@ def pose_matrix_from_xyzw(position, quat_xyzw):
     输入:
       · position: 长度为 3 的平移，单位 m。
       · quat_xyzw: 长度为 4 的四元数，顺序为 (x, y, z, w)。
-    输出:
-      · 返回 (4, 4) float64 刚体变换矩阵。
-    失败行为:
-      · 四元数零模或输入形状不符时抛出线性代数相关异常。
+    输出: 返回 (4, 4) float64 刚体变换矩阵。
+    失败行为: 四元数零模或输入形状不符时抛出线性代数相关异常。
     """
     w, x, y, z = quaternion_xyzw_to_wxyz(quat_xyzw)
     norm = np.sqrt(w * w + x * x + y * y + z * z)
@@ -128,12 +114,9 @@ def pose_matrix_from_xyzw(position, quat_xyzw):
 def pose_to_quaternion_wxyz(matrix):
     """从 4x4 刚体变换矩阵提取平移与 (w, x, y, z) 四元数。
 
-    输入:
-      · matrix: 形状 (4, 4) 的有限刚体变换。
-    输出:
-      · 返回 ``(position, quaternion_wxyz)``，均为 float64 数组。
-    失败行为:
-      · 矩阵形状不符、迹导致负数开方或旋转退化时抛 ``ValueError``。
+    输入: matrix: 形状 (4, 4) 的有限刚体变换。
+    输出: 返回 ``(position, quaternion_wxyz)``，均为 float64 数组。
+    失败行为: 矩阵形状不符、迹导致负数开方或旋转退化时抛 ``ValueError``。
     """
     matrix = np.asarray(matrix, dtype=np.float64)
     if matrix.shape != (4, 4) or not np.isfinite(matrix).all():
@@ -180,21 +163,6 @@ class OmniGibsonSceneAccess:
     def __init__(self, env=None, og=None, torch=None, *, scene_objects=None,
                  behavior_scopes=None, external_asset_builder=None,
                  overlap_probe=None, contact_probe=None, inside_probe=None):
-        """用 OmniGibson 会话句柄或注入的假后端构造场景访问实现。
-
-        输入:
-          · env / og / torch: 真实会话句柄，离线测试可省略。
-          · scene_objects: 可选的对象名到对象注册表，或按 ``.name`` 建表的对象列表。
-          · behavior_scopes: 可选的作用域映射或作用域映射序列，映射键仅作注入形式保留。
-          · external_asset_builder: 可选的 ``(name, config) -> 对象`` 外部资产构建器。
-          · overlap_probe: 可选的 ``(对象) -> set[(link_path, body)]`` 原始重叠探针。
-          · contact_probe: 可选的 ``(手, 目标集合, current_only) -> 路径对元组`` 接触探针。
-          · inside_probe: 可选的 ``(容器对象, 候选对象) -> bool`` 内部关系探针。
-        输出:
-          · 返回已配置好的场景访问实现。
-        失败行为:
-          · 构造过程不触碰重量级依赖，正常情况下不抛异常。
-        """
         self.env = env
         self.og = og
         self.th = torch
@@ -211,12 +179,9 @@ class OmniGibsonSceneAccess:
     def _normalize_objects(objects):
         """把对象容器归一化为 ``对象名 -> 对象`` 的映射副本。
 
-        输入:
-          · objects: 对象名到对象的映射，或每个对象带 ``.name`` 的序列。
-        输出:
-          · 返回对象名到对象句柄的字典；输入映射返回浅拷贝，输入序列按 ``.name`` 建表。
-        失败行为:
-          · 序列元素缺少 ``.name`` 或名字为空时抛 ``SceneBindingError``，不用 ``str`` 兜底。
+        输入: objects: 对象名到对象的映射，或每个对象带 ``.name`` 的序列。
+        输出: 返回对象名到对象句柄的字典；输入映射返回浅拷贝，输入序列按 ``.name`` 建表。
+        失败行为: 序列元素缺少 ``.name`` 或名字为空时抛 ``SceneBindingError``，不用 ``str`` 兜底。
         """
         if isinstance(objects, Mapping):
             return dict(objects)
@@ -232,12 +197,9 @@ class OmniGibsonSceneAccess:
     def _normalize_scope_mapping(scope):
         """把单个作用域归一化为 ``对象名 -> 对象`` 的映射。
 
-        输入:
-          · scope: 作用域映射，或带 ``.objects`` 属性的作用域对象，``.objects`` 可为映射或对象列表。
-        输出:
-          · 返回作用域映射；带 ``.objects`` 时取其内容，列表按对象 ``.name`` 建表。
-        失败行为:
-          · 作用域既不是映射也没有可用的 ``.objects`` 时抛 ``SceneBindingError``。
+        输入: scope: 作用域映射，或带 ``.objects`` 属性的作用域对象，``.objects`` 可为映射或对象列表。
+        输出: 返回作用域映射；带 ``.objects`` 时取其内容，列表按对象 ``.name`` 建表。
+        失败行为: 作用域既不是映射也没有可用的 ``.objects`` 时抛 ``SceneBindingError``。
         """
         if isinstance(scope, Mapping):
             return scope
@@ -251,12 +213,9 @@ class OmniGibsonSceneAccess:
     def _robot_named(self, name):
         """按实际名字查场景机器人。
 
-        输入:
-          · name: 机器人对象名。
-        输出:
-          · 返回命中的机器人句柄；没有会话或没有同名机器人时返回 None。
-        失败行为:
-          · 机器人容器形态非法时返回 None，不抛错。
+        输入: name: 机器人对象名。
+        输出: 返回命中的机器人句柄；没有会话或没有同名机器人时返回 None。
+        失败行为: 机器人容器形态非法时返回 None，不抛错。
         """
         if self.env is None or not hasattr(self.env, "scene"):
             return None
@@ -271,10 +230,7 @@ class OmniGibsonSceneAccess:
     def _objects(self):
         """取得当前场景归一化的 ``对象名 -> 对象`` 注册表。
 
-        输入:
-          · 无参数。
-        输出:
-          · 返回对象名到对象句柄的映射；没有场景时返回空字典。
+        输出: 返回对象名到对象句柄的映射；没有场景时返回空字典。
         失败行为:
           · 对象列表元素缺少有效名字时抛 ``SceneBindingError``；无场景时返回空字典。
         """
@@ -289,13 +245,8 @@ class OmniGibsonSceneAccess:
     def _scope_mappings(self):
         """取得 BEHAVIOR 任务作用域映射序列。
 
-        输入:
-          · 无参数。
-        输出:
-          · 返回 ``(作用域映射, ...)`` 元组；映射注入取 ``values()``，序列注入保持原顺序，
-            元素带 ``.objects`` 时取其映射；没有任务时返回空元组。
-        失败行为:
-          · 注入形态非法或元素既不是映射也无 ``.objects`` 时抛 ``SceneBindingError``。
+        输出: 返回 ``(作用域映射, ...)`` 元组；映射注入取 ``values()``，序列注入保持原顺序， 元素带 ``.objects`` 时取其映射；没有任务时返回空元组。
+        失败行为: 注入形态非法或元素既不是映射也无 ``.objects`` 时抛 ``SceneBindingError``。
         """
         source = self._behavior_scopes
         if source is None and self.env is not None and hasattr(self.env, "task"):
@@ -310,12 +261,8 @@ class OmniGibsonSceneAccess:
     def _keyed_scope_mappings(self):
         """取得作用域键到归一化作用域映射的字典，供按名称枚举使用。
 
-        输入:
-          · 无参数。
-        输出:
-          · 返回作用域键到作用域映射的字典；序列形态使用 ``scope_0`` 形式的合成键。
-        失败行为:
-          · 作用域元素既不是映射也无 ``.objects`` 时抛 ``SceneBindingError``。
+        输出: 返回作用域键到作用域映射的字典；序列形态使用 ``scope_0`` 形式的合成键。
+        失败行为: 作用域元素既不是映射也无 ``.objects`` 时抛 ``SceneBindingError``。
         """
         source = self._behavior_scopes
         if source is None and self.env is not None and hasattr(self.env, "task"):
@@ -335,10 +282,8 @@ class OmniGibsonSceneAccess:
         输入:
           · obj: 待读取名称的对象句柄或 None。
           · context: 写进错误信息的上下文描述字符串。
-        输出:
-          · 返回对象的非空实际名称字符串。
-        失败行为:
-          · obj 为 None、缺少 ``.name`` 或名称为空时抛 ``SceneBindingError``。
+        输出: 返回对象的非空实际名称字符串。
+        失败行为: obj 为 None、缺少 ``.name`` 或名称为空时抛 ``SceneBindingError``。
         """
         name = getattr(obj, "name", None)
         if not isinstance(name, str) or not name:
@@ -348,12 +293,9 @@ class OmniGibsonSceneAccess:
     def _scope_selector_hits(self, selector):
         """收集所有作用域中 selector 键对应的对象值，而不是键本身。
 
-        输入:
-          · selector: 作用域映射里的键。
-        输出:
-          · 返回命中对象值的列表，顺序沿用作用域映射顺序。
-        失败行为:
-          · 作用域形态非法时由 ``_scope_mappings`` 抛 ``SceneBindingError``。
+        输入: selector: 作用域映射里的键。
+        输出: 返回命中对象值的列表，顺序沿用作用域映射顺序。
+        失败行为: 作用域形态非法时由 ``_scope_mappings`` 抛 ``SceneBindingError``。
         """
         return [scope[selector] for scope in self._scope_mappings()
                 if selector in scope]
@@ -361,12 +303,9 @@ class OmniGibsonSceneAccess:
     def _scope_objects_named(self, name):
         """收集所有作用域里实际名称为 name 的对象句柄。
 
-        输入:
-          · name: 目标实际对象名。
-        输出:
-          · 返回名称等于 name 的对象句柄列表，可含同一句柄的重复项。
-        失败行为:
-          · 作用域形态非法时由 ``_scope_mappings`` 抛 ``SceneBindingError``。
+        输入: name: 目标实际对象名。
+        输出: 返回名称等于 name 的对象句柄列表，可含同一句柄的重复项。
+        失败行为: 作用域形态非法时由 ``_scope_mappings`` 抛 ``SceneBindingError``。
         """
         found = []
         for scope in self._scope_mappings():
@@ -378,12 +317,9 @@ class OmniGibsonSceneAccess:
     def _resolve_object(self, entity):
         """把 ``EntityRef`` 解析成已注册的对象句柄。
 
-        输入:
-          · entity: 已绑定的实体引用，其 ``object_name`` 为对象实际名称。
-        输出:
-          · 返回对应对象句柄；注册表键与实际名称不一致时按对象 ``.name`` 兜底查找。
-        失败行为:
-          · 对象未注册且无同名对象时抛 ``SceneBindingError``。
+        输入: entity: 已绑定的实体引用，其 ``object_name`` 为对象实际名称。
+        输出: 返回对应对象句柄；注册表键与实际名称不一致时按对象 ``.name`` 兜底查找。
+        失败行为: 对象未注册且无同名对象时抛 ``SceneBindingError``。
         """
         name = entity.object_name
         if name in self._external_objects:
@@ -402,12 +338,9 @@ class OmniGibsonSceneAccess:
     def _object_for_frame(self, frame):
         """解析帧所属对象并确认根或 link 可读。
 
-        输入:
-          · frame: 待解析的坐标系。
-        输出:
-          · 返回 ``(对象, link_or_None)``。
-        失败行为:
-          · 实体未绑定或 link 不存在时抛 ``SceneBindingError``。
+        输入: frame: 待解析的坐标系。
+        输出: 返回 ``(对象, link_or_None)``。
+        失败行为: 实体未绑定或 link 不存在时抛 ``SceneBindingError``。
         """
         obj = self._resolve_object(frame.entity)
         link = None
@@ -423,12 +356,9 @@ class OmniGibsonSceneAccess:
     def _as_backend_array(self, values):
         """把数组转成后端可接受的张量或 NumPy 数组。
 
-        输入:
-          · values: 一维数值序列。
-        输出:
-          · 若已注入 torch 则返回张量，否则返回 float32 NumPy 数组。
-        失败行为:
-          · 数值非法时由底层转换抛出异常。
+        输入: values: 一维数值序列。
+        输出: 若已注入 torch 则返回张量，否则返回 float32 NumPy 数组。
+        失败行为: 数值非法时由底层转换抛出异常。
         """
         if self.th is not None:
             return self.th.tensor(values, dtype=self.th.float32)
@@ -438,13 +368,9 @@ class OmniGibsonSceneAccess:
     def resolve_scene_entity(self, description: AssetDescription) -> EntityRef:
         """按资产描述唯一解析出实体。
 
-        输入:
-          · description: 含来源、选择子与外部原生配置的解析请求。
-        输出:
-          · 返回唯一的 ``EntityRef``；其 ``object_name`` 一律取解析到对象的实际 ``.name``，表键与对象名不一致时以对象 ``.name`` 为准。
-        失败行为:
-          · 来源不受支持、作用域内为空或不唯一、对象名不存在、外部资产缺原生配置或重名时
-            抛 ``SceneBindingError``。
+        输入: description: 含来源、选择子与外部原生配置的解析请求。
+        输出: 返回唯一的 ``EntityRef``；其 ``object_name`` 一律取解析到对象的实际 ``.name``，表键与对象名不一致时以对象 ``.name`` 为准。
+        失败行为: 来源不受支持、作用域内为空或不唯一、对象名不存在、外部资产缺原生配置或重名时 抛 ``SceneBindingError``。
         """
         source = description.source
         selector = description.selector
@@ -489,24 +415,18 @@ class OmniGibsonSceneAccess:
     def validate_frame_reference(self, frame: FrameRef) -> None:
         """确认指定根或 link 可读。
 
-        输入:
-          · frame: 待校验的坐标系。
-        输出:
-          · 校验通过时静默返回。
-        失败行为:
-          · 实体未绑定或 link 不存在时抛 ``SceneBindingError``。
+        输入: frame: 待校验的坐标系。
+        输出: 校验通过时静默返回。
+        失败行为: 实体未绑定或 link 不存在时抛 ``SceneBindingError``。
         """
         self._object_for_frame(frame)
 
     def read_frame_pose_world(self, frame: FrameRef) -> np.ndarray:
         """读取坐标系的实际世界位姿。
 
-        输入:
-          · frame: 目标坐标系。
-        输出:
-          · 返回形状 (4, 4) 的 float64 刚体变换。
-        失败行为:
-          · 坐标系不可读时抛 ``SceneBindingError``，不以单位矩阵代替缺失位姿。
+        输入: frame: 目标坐标系。
+        输出: 返回形状 (4, 4) 的 float64 刚体变换。
+        失败行为: 坐标系不可读时抛 ``SceneBindingError``，不以单位矩阵代替缺失位姿。
         """
         obj, link = self._object_for_frame(frame)
         target = link if link is not None else obj
@@ -518,12 +438,9 @@ class OmniGibsonSceneAccess:
     def read_articulated_joint_positions(self, entity: EntityRef) -> np.ndarray:
         """读取一个关节对象按既定顺序排列的关节位置。
 
-        输入:
-          · entity: 关节对象。
-        输出:
-          · 返回一维 float64 关节位置数组。
-        失败行为:
-          · 对象不可读或不是关节对象时抛 ``SceneBindingError``。
+        输入: entity: 关节对象。
+        输出: 返回一维 float64 关节位置数组。
+        失败行为: 对象不可读或不是关节对象时抛 ``SceneBindingError``。
         """
         obj = self._resolve_object(entity)
         if not hasattr(obj, "get_joint_positions"):
@@ -539,10 +456,8 @@ class OmniGibsonSceneAccess:
           · end_effector: ``left`` 或 ``right``。
           · frame: 查询目标；对象根帧表示该对象全部 link。
           · current_only: True 只看当前物理步，False 取自上次非物理步以来的接触。
-        输出:
-          · 返回保留原始粒度的 ``RigidBodyPathPair`` 元组；无接触时为空元组。
-        失败行为:
-          · 手标识非法、目标不可读或后端不支持接触查询时抛 ``SceneBindingError``。
+        输出: 返回保留原始粒度的 ``RigidBodyPathPair`` 元组；无接触时为空元组。
+        失败行为: 手标识非法、目标不可读或后端不支持接触查询时抛 ``SceneBindingError``。
         """
         if end_effector not in ("left", "right"):
             raise SceneBindingError(f"unsupported end effector: {end_effector}")
@@ -559,10 +474,8 @@ class OmniGibsonSceneAccess:
           · end_effector: ``left`` 或 ``right``。
           · target: 对象句柄（根帧）或 link 句柄。
           · current_only: 是否只看当前物理步。
-        输出:
-          · 返回 ``RigidBodyPathPair`` 元组。
-        失败行为:
-          · OG 接触查询不可用时抛 ``SceneBindingError``。
+        输出: 返回 ``RigidBodyPathPair`` 元组。
+        失败行为: OG 接触查询不可用时抛 ``SceneBindingError``。
         """
         from omnigibson.utils.usd_utils import RigidContactAPI
 
@@ -581,12 +494,8 @@ class OmniGibsonSceneAccess:
     def robot_links(self):
         """取得会话中机器人的全部 link。
 
-        输入:
-          · 无参数。
-        输出:
-          · 返回 ``link 名 -> link`` 的字典。
-        失败行为:
-          · 无会话或无机器人时返回空字典。
+        输出: 返回 ``link 名 -> link`` 的字典。
+        失败行为: 无会话或无机器人时返回空字典。
         """
         if self.env is not None and hasattr(self.env, "scene"):
             robots = getattr(self.env.scene, "robots", None)
@@ -597,12 +506,9 @@ class OmniGibsonSceneAccess:
     def query_external_overlaps(self, entity: EntityRef) -> set[RigidBodyPathPair]:
         """查询与指定实体发生外部重叠的刚体路径对。
 
-        输入:
-          · entity: 被检查实体。
-        输出:
-          · 返回剔除自身 link 后、按 ``(link.prim_path, body)`` 去重的路径对集合。
-        失败行为:
-          · 实体没有碰撞几何时抛 ``SceneBindingError``，不返回空集合冒充“已检查”。
+        输入: entity: 被检查实体。
+        输出: 返回剔除自身 link 后、按 ``(link.prim_path, body)`` 去重的路径对集合。
+        失败行为: 实体没有碰撞几何时抛 ``SceneBindingError``，不返回空集合冒充“已检查”。
         """
         obj = self._resolve_object(entity)
         own = {getattr(link, "prim_path", None) for link in getattr(obj, "links", {}).values()}
@@ -616,12 +522,9 @@ class OmniGibsonSceneAccess:
     def _default_overlap_probe(self, obj):
         """用 OG 物理后端枚举对象各 link 碰撞几何的重叠刚体。
 
-        输入:
-          · obj: 被查询对象。
-        输出:
-          · 返回 ``(link_path, body)`` 原始路径对集合。
-        失败行为:
-          · 未查到任何碰撞几何时抛 ``SceneBindingError``。
+        输入: obj: 被查询对象。
+        输出: 返回 ``(link_path, body)`` 原始路径对集合。
+        失败行为: 未查到任何碰撞几何时抛 ``SceneBindingError``。
         """
         import omnigibson as og
         import omnigibson.lazy as lazy
@@ -639,10 +542,8 @@ class OmniGibsonSceneAccess:
                     输入:
                       · hit: OG 后端返回的刚体命中。
                       · link_path: 当前被查询 link 的 prim 路径。
-                    输出:
-                      · 返回 True 以继续后端枚举。
-                    失败行为:
-                      · 命中无刚体时忽略，不抛异常。
+                    输出: 返回 True 以继续后端枚举。
+                    失败行为: 命中无刚体时忽略，不抛异常。
                     """
                     body = str(hit.rigid_body)
                     if body:
@@ -667,10 +568,8 @@ class OmniGibsonSceneAccess:
         输入:
           · entity: 容器实体。
           · candidate_entities: 由任务绑定提供的候选实体序列。
-        输出:
-          · 返回满足 Inside 关系的实体元组，顺序沿用候选顺序。
-        失败行为:
-          · 缺少 Inside 语义能力或实体不可读时抛 ``SceneBindingError``。
+        输出: 返回满足 Inside 关系的实体元组，顺序沿用候选顺序。
+        失败行为: 缺少 Inside 语义能力或实体不可读时抛 ``SceneBindingError``。
         """
         container = self._resolve_object(entity)
         result = []
@@ -690,10 +589,8 @@ class OmniGibsonSceneAccess:
         输入:
           · container: 容器对象。
           · candidate: 候选对象。
-        输出:
-          · 返回布尔值；候选不支持 Inside 时返回 False。
-        失败行为:
-          · Inside 状态不可导入时抛 ``SceneBindingError``。
+        输出: 返回布尔值；候选不支持 Inside 时返回 False。
+        失败行为: Inside 状态不可导入时抛 ``SceneBindingError``。
         """
         try:
             from omnigibson.object_states import Inside
@@ -712,10 +609,8 @@ class OmniGibsonSceneAccess:
         输入:
           · predicate_spec: 谓词名与参与帧。
           · bindings: 当前运行的绑定结果。
-        输出:
-          · 返回布尔值。
-        失败行为:
-          · 谓词未支持、参与帧无法解析或状态能力缺失时抛 ``SceneBindingError``。
+        输出: 返回布尔值。
+        失败行为: 谓词未支持、参与帧无法解析或状态能力缺失时抛 ``SceneBindingError``。
         """
         name = predicate_spec.name
         if name not in SUPPORTED_PREDICATES:
@@ -737,12 +632,9 @@ class OmniGibsonSceneAccess:
     def list_entity_rigid_body_paths(self, entity: EntityRef) -> tuple[str, ...]:
         """列出实体全部 link 的刚体路径。
 
-        输入:
-          · entity: 目标实体。
-        输出:
-          · 返回各 link 的 prim 路径元组；重叠路径对按此集合判为同一实体组。
-        失败行为:
-          · 实体没有 link 或没有可用路径时抛 ``SceneBindingError``。
+        输入: entity: 目标实体。
+        输出: 返回各 link 的 prim 路径元组；重叠路径对按此集合判为同一实体组。
+        失败行为: 实体没有 link 或没有可用路径时抛 ``SceneBindingError``。
         """
         obj = self._resolve_object(entity)
         paths: list[str] = []
@@ -761,12 +653,8 @@ class OmniGibsonSceneAccess:
     def clear_entity_velocities(self, entity: EntityRef) -> None:
         """把实体根线速度、根角速度与关节速度清零。
 
-        输入:
-          · entity: 目标实体。
-        输出:
-          · 无返回值；只清速度，不改位姿与关节位置。
-        失败行为:
-          · 实体未绑定或后端拒绝写入速度时抛 ``SceneBindingError``。
+        输入: entity: 目标实体。
+        失败行为: 实体未绑定或后端拒绝写入速度时抛 ``SceneBindingError``。
         """
         obj = self._resolve_object(entity)
         zeros = self._as_backend_array(np.zeros(3, dtype=np.float64))
@@ -786,12 +674,8 @@ class OmniGibsonSceneAccess:
     def set_entity_pose_world(self, update: EntityPoseUpdate) -> None:
         """把实体根位姿写到指定世界位姿。
 
-        输入:
-          · update: 目标实体与目标 (4, 4) 世界位姿。
-        输出:
-          · 无返回值；只改根位姿，不递归移动内部物体，不改关节。
-        失败行为:
-          · 位姿非有限刚体变换或实体未绑定时抛 ``SceneBindingError``。
+        输入: update: 目标实体与目标 (4, 4) 世界位姿。
+        失败行为: 位姿非有限刚体变换或实体未绑定时抛 ``SceneBindingError``。
         """
         obj = self._resolve_object(update.entity)
         position, quaternion = pose_to_quaternion_wxyz(update.target_pose_world)
@@ -819,8 +703,6 @@ class OmniGibsonSceneAccess:
           · updates: 有序的实体根位姿更新。
           · robot_root_pose_world: 机器人根位姿；None 表示不动机器人。
           · robot_joint_positions: 重播时机器人应有的关节位置；None 表示沿用当前值。
-        输出:
-          · 无返回值；返回时物理处于运行态，实测位姿与关节在容差内等于计划值。
         失败行为:
           · 位姿非有限、实体不可写、或重播后核对超差时抛出 ``SceneBindingError``。
           · 重建失败时向上抛出，调用方必须关闭会话。
@@ -875,12 +757,9 @@ class OmniGibsonSceneAccess:
     def _joint_positions(obj):
         """读取对象关节位置，非关节对象返回 None。
 
-        输入:
-          · obj: 场景对象句柄。
-        输出:
-          · 返回 float64 关节位置数组，或 None。
-        失败行为:
-          · 关节读取本身失败时异常原样抛出。
+        输入: obj: 场景对象句柄。
+        输出: 返回 float64 关节位置数组，或 None。
+        失败行为: 关节读取本身失败时异常原样抛出。
         """
         getter = getattr(obj, "get_joint_positions", None)
         if getter is None or obj.n_joints == 0:
@@ -895,10 +774,7 @@ class OmniGibsonSceneAccess:
         输入:
           · obj: 场景对象句柄。
           · matrix: (4, 4) 世界位姿。
-        输出:
-          · 无返回值。
-        失败行为:
-          · 位姿写入失败时异常原样抛出。
+        失败行为: 位姿写入失败时异常原样抛出。
         """
         from omnigibson.prims.xform_prim import XFormPrim
         from wbog.geometry.rigid_transforms import matrix_to_quaternion_wxyz
@@ -920,10 +796,7 @@ class OmniGibsonSceneAccess:
         输入:
           · obj: 关节对象句柄。
           · values: 与 ``obj.joints`` 顺序对齐的关节位置。
-        输出:
-          · 无返回值；调用方须已处于 ``editing_usd`` 上下文。
-        失败行为:
-          · 关节数量不一致、关节类型不受支持或属性写入失败时抛 ``SceneBindingError``。
+        失败行为: 关节数量不一致、关节类型不受支持或属性写入失败时抛 ``SceneBindingError``。
         """
         from pxr import PhysxSchema
 
@@ -961,11 +834,7 @@ class OmniGibsonSceneAccess:
           · joint_state: 对象到目标关节位置的映射。
           · robot: 机器人句柄或 None。
           · robot_matrix: 机器人目标位姿或 None。
-        输出:
-          · 无返回值；全部在容差内时静默返回。
-        失败行为:
-          · 位置误差超过 2 mm、转角超过 0.0087 rad 或关节误差超过 1e-4 时抛
-            ``SceneBindingError``，消息给出实际误差。
+        失败行为: 位置误差超过 2 mm、转角超过 0.0087 rad 或关节误差超过 1e-4 时抛 ``SceneBindingError``，消息给出实际误差。
         """
         from scipy.spatial.transform import Rotation
 
@@ -1002,12 +871,9 @@ class OmniGibsonSceneAccess:
     ) -> tuple[EntityRef, ...]:
         """按指定范围枚举场景实体。
 
-        输入:
-          · scope: 枚举范围。
-        输出:
-          · 返回实体元组；元素名为对象实际 ``.name``；范围为空时为空元组。
-        失败行为:
-          · 范围类型未支持、作用域键不存在、作用域形态非法或同名对应不同句柄时抛 ``SceneBindingError``。
+        输入: scope: 枚举范围。
+        输出: 返回实体元组；元素名为对象实际 ``.name``；范围为空时为空元组。
+        失败行为: 范围类型未支持、作用域键不存在、作用域形态非法或同名对应不同句柄时抛 ``SceneBindingError``。
         """
         if scope.kind not in SCENE_SCOPES:
             raise SceneBindingError(f"unsupported scene scope: {scope.kind}")

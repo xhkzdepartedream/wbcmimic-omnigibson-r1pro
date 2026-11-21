@@ -16,12 +16,7 @@ def save_scene_snapshots(path, snapshots, **metadata):
       · path: 目标 ``.npz`` 路径。
       · snapshots: 一维序列化状态数组序列，长度在一次运行中可能变化。
       · metadata: 额外写入 NPZ 的元数据，例如 ``frame``。
-    输出:
-      · 无返回值；等长写 ``states`` 二维数组，变长写 ``states`` 扁平数组与
-        ``state_offsets``，格式与旧 ``save_states`` 完全一致。
-    失败行为:
-      · 状态列表为空、任一状态不是一维、或 ``metadata['frame']`` 长度与状态数不符时
-        抛 ``ValueError``。
+    失败行为: 状态列表为空、任一状态不是一维、或 ``metadata['frame']`` 长度与状态数不符时 抛 ``ValueError``。
     """
     values = [np.asarray(state) for state in snapshots]
     if not values or any(value.ndim != 1 for value in values):
@@ -42,12 +37,9 @@ def save_scene_snapshots(path, snapshots, **metadata):
 def count_scene_snapshots(archive) -> int:
     """统计场景帧数，而不是 NPZ 字段数或扁平状态值个数。
 
-    输入:
-      · archive: ``np.load`` 打开的 NPZ 对象，含 ``states`` 或 ``state_offsets``。
-    输出:
-      · 返回帧数整数。
-    失败行为:
-      · 归档既无 ``states`` 又无 ``state_offsets`` 时向上抛 ``KeyError``。
+    输入: archive: ``np.load`` 打开的 NPZ 对象，含 ``states`` 或 ``state_offsets``。
+    输出: 返回帧数整数。
+    失败行为: 归档既无 ``states`` 又无 ``state_offsets`` 时向上抛 ``KeyError``。
     """
     if "state_offsets" in archive:
         return len(archive["state_offsets"]) - 1
@@ -60,8 +52,7 @@ def read_scene_snapshot(archive, index: int) -> np.ndarray:
     输入:
       · archive: ``np.load`` 打开的 NPZ 对象。
       · index: 帧索引，从 0 开始。
-    输出:
-      · 返回一维序列化状态数组；等长布局直接取 ``states[index]``，变长布局按偏移表切片。
+    输出: 返回一维序列化状态数组；等长布局直接取 ``states[index]``，变长布局按偏移表切片。
     失败行为:
       · 索引越界时抛 ``IndexError``；等长布局越界由 NumPy 抛出 ``IndexError``。
     """

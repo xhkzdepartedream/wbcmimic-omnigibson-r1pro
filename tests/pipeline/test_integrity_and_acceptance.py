@@ -25,12 +25,9 @@ class FakeLayout:
     def describe_array_fields(self, run_kind):
         """返回固定字段集合。
 
-        输入:
-          · run_kind: 被忽略的运行种类。
-        输出:
-          · 三个状态字段与四个动作字段的规格元组。
-        失败行为:
-          · 本替身不抛异常。
+        输入: run_kind: 被忽略的运行种类。
+        输出: 三个状态字段与四个动作字段的规格元组。
+        失败行为: 本替身不抛异常。
         """
         return (
             ArrayFieldSpec("base", "float64", (4, 4), "state", ("generation",)),
@@ -47,12 +44,8 @@ class FakeLayout:
 def make_trace():
     """造一段自洽的生成轨迹与种子目标。
 
-    输入:
-      · 无外部输入。
-    输出:
-      · 返回 (TrajectoryArrays, seed_targets 字典, run_summary 字典)。
-    失败行为:
-      · 构造失败时抛 NumPy 错误。
+    输出: 返回 (TrajectoryArrays, seed_targets 字典, run_summary 字典)。
+    失败行为: 构造失败时抛 NumPy 错误。
     """
     n = N
     frames = np.arange(10, 10 + n, dtype=np.int64)
@@ -100,12 +93,9 @@ class IntegrityTest(unittest.TestCase):
     def check(self, trace, seed, summary):
         """跑一次完整性检查。
 
-        输入:
-          · trace / seed / summary: 被检查的输入。
-        输出:
-          · 返回 ``IntegrityReport``。
-        失败行为:
-          · 输入形状非法时抛异常。
+        输入: trace / seed / summary: 被检查的输入。
+        输出: 返回 ``IntegrityReport``。
+        失败行为: 输入形状非法时抛异常。
         """
         return check_trajectory_integrity(
             trace, seed, {"control_dt_s": 1.0 / 30.0}, FakeLayout(),
@@ -115,12 +105,7 @@ class IntegrityTest(unittest.TestCase):
     def test_clean_trace_passes(self):
         """自洽轨迹应通过全部通用检查。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         trace, seed, summary = make_trace()
         self.assertTrue(self.check(trace, seed, summary).passed)
@@ -128,12 +113,7 @@ class IntegrityTest(unittest.TestCase):
     def test_state_length_mismatch_fails(self):
         """状态侧少一帧时判定失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         trace, seed, summary = make_trace()
         arrays = dict(trace.arrays)
@@ -145,12 +125,7 @@ class IntegrityTest(unittest.TestCase):
     def test_non_finite_value_fails(self):
         """出现 NaN 时判定失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         trace, seed, summary = make_trace()
         arrays = dict(trace.arrays)
@@ -163,12 +138,7 @@ class IntegrityTest(unittest.TestCase):
     def test_source_frame_jump_fails(self):
         """源帧跳号时顺序检查失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         trace, seed, summary = make_trace()
         arrays = dict(trace.arrays)
@@ -182,12 +152,7 @@ class IntegrityTest(unittest.TestCase):
     def test_target_sequence_mismatch_fails(self):
         """保存目标与种子文件不一致时判定失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         trace, seed, summary = make_trace()
         arrays = dict(trace.arrays)
@@ -201,12 +166,7 @@ class IntegrityTest(unittest.TestCase):
     def test_relative_pose_drift_fails(self):
         """物体相对位姿在增广前后漂移时判定失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         trace, seed, summary = make_trace()
         drifted = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in seed.items()}
@@ -219,12 +179,7 @@ class IntegrityTest(unittest.TestCase):
     def test_action_mapping_error_fails(self):
         """动作与「实际位置 + 速度×周期」不符时判定失败。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         trace, seed, summary = make_trace()
         arrays = dict(trace.arrays)
@@ -242,12 +197,8 @@ class CombineAcceptanceTest(unittest.TestCase):
     def base_inputs(self):
         """构造一份全部通过的证据。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回可选参数元组，可直接喂给 ``combine_run_acceptance``。
-        失败行为:
-          · 构造失败时抛异常。
+        输出: 返回可选参数元组，可直接喂给 ``combine_run_acceptance``。
+        失败行为: 构造失败时抛异常。
         """
         execution = {
             "stage": "WBC_AUGMENTATION",
@@ -279,12 +230,7 @@ class CombineAcceptanceTest(unittest.TestCase):
     def test_all_checks_pass_yields_pass(self):
         """全部证据通过时总体为 PASS。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         merged = combine_run_acceptance(*self.base_inputs())
         self.assertEqual(merged["overall"], "PASS")
@@ -293,12 +239,9 @@ class CombineAcceptanceTest(unittest.TestCase):
     def test_initialized_pose_change_with_zero_legacy_translation_passes(self):
         """位姿初始化的非零变换能够通过综合验收。
 
-        输入:
-          · 固定实体的平移计划、实体的原地旋转计划以及机器人独立换位计划。
-        输出:
-          · 三种计划分别在旧平移字段为零时通过验收。
-        失败行为:
-          · 位姿变化漏判时抛 AssertionError。
+        输入: 固定实体的平移计划、实体的原地旋转计划以及机器人独立换位计划。
+        输出: 三种计划分别在旧平移字段为零时通过验收。
+        失败行为: 位姿变化漏判时抛 AssertionError。
         """
         origin = np.eye(4)
         shifted = origin.copy()
@@ -317,12 +260,9 @@ class CombineAcceptanceTest(unittest.TestCase):
     def test_zero_plan_does_not_count_as_augmentation(self):
         """未改动的初态保持恒等对照身份。
 
-        输入:
-          · 源位姿与计划位姿相同，旧平移字段为零。
-        输出:
-          · 综合验收中的非恒等检查为 False。
-        失败行为:
-          · 恒等计划被当作增广时抛 AssertionError。
+        输入: 源位姿与计划位姿相同，旧平移字段为零。
+        输出: 综合验收中的非恒等检查为 False。
+        失败行为: 恒等计划被当作增广时抛 AssertionError。
         """
         origin = np.eye(4)
         initial = {"baseline_root_poses_world": {"entity": origin}, "planned_root_poses_world": {"entity": origin}}
@@ -333,12 +273,7 @@ class CombineAcceptanceTest(unittest.TestCase):
     def test_failed_integrity_blocks_pass(self):
         """结构不合格时总体不能 PASS。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         args = list(self.base_inputs())
         args[1] = IntegrityReport(checks={}, passed=False)
@@ -349,12 +284,7 @@ class CombineAcceptanceTest(unittest.TestCase):
     def test_replay_from_other_generation_blocks_pass(self):
         """回放不是本次生成产出的，独立回放检查必须为假。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         args = list(self.base_inputs())
         replay = dict(args[3])
@@ -367,12 +297,7 @@ class CombineAcceptanceTest(unittest.TestCase):
     def test_task_cannot_rewrite_common_conclusion(self):
         """任务层声称通过也无法把通用失败改成 PASS。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言通过即成功。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         args = list(self.base_inputs())
         args[1] = IntegrityReport(checks={}, passed=False)

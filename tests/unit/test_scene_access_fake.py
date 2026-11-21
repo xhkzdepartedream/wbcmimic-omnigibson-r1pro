@@ -27,16 +27,6 @@ class FakeLink:
     """假 link：提供 prim_path、碰撞几何标记与可读写位姿。"""
 
     def __init__(self, prim_path, with_geometry=True):
-        """初始化假 link：保存 prim 路径与碰撞几何标记，并置零位姿。
-
-        输入:
-          · prim_path: link 的 prim 路径，保存为 prim_path 属性。
-          · with_geometry: 为真时放入一个占位碰撞网格，默认 True。
-        输出:
-          · 无返回值；初始化位置、四元数与碰撞网格字段。
-        失败行为:
-          · 无显式失败行为。
-        """
         self.prim_path = prim_path
         self.collision_meshes = {"mesh": object()} if with_geometry else {}
         self._position = np.zeros(3)
@@ -45,12 +35,8 @@ class FakeLink:
     def get_position_orientation(self):
         """返回初始化时给定的位置与四元数副本，不做物理计算。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回内部位置与四元数各自的副本。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回内部位置与四元数各自的副本。
+        失败行为: 无显式失败行为。
         """
         return self._position.copy(), self._quat.copy()
 
@@ -60,10 +46,7 @@ class FakeLink:
         输入:
           · position: 新的位置，转成 float 数组后保存。
           · orientation: 新的四元数，转成 float 数组后保存。
-        输出:
-          · 无返回值；更新写入内部字段供测试读取。
-        失败行为:
-          · 输入无法转成 float 数组时由 np.asarray 抛出转换异常。
+        失败行为: 输入无法转成 float 数组时由 np.asarray 抛出转换异常。
         """
         self._position = np.asarray(position, dtype=float).copy()
         self._quat = np.asarray(orientation, dtype=float).copy()
@@ -73,17 +56,6 @@ class FakeObject:
     """假刚体对象：持有多条 link、根位姿与关节位置。"""
 
     def __init__(self, name, link_paths=(), with_geometry=True):
-        """初始化假对象：按 link 路径建 link 表，并置零位姿与关节位置。
-
-        输入:
-          · name: 对象名称，保存为 name 属性。
-          · link_paths: link 的 prim 路径序列，按末段名称建 FakeLink 表。
-          · with_geometry: 是否给每条 link 放碰撞几何标记，默认 True。
-        输出:
-          · 无返回值；初始化供测试使用的内部字段。
-        失败行为:
-          · 无显式失败行为；路径格式异常时由 rsplit 处理，不额外校验。
-        """
         self.name = name
         self.links = {path.rsplit("/", 1)[-1]: FakeLink(path, with_geometry)
                       for path in link_paths}
@@ -94,12 +66,8 @@ class FakeObject:
     def get_position_orientation(self):
         """返回初始化时给定的根位置与四元数副本，不做物理计算。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回内部位置与四元数各自的副本。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回内部位置与四元数各自的副本。
+        失败行为: 无显式失败行为。
         """
         return self._position.copy(), self._quat.copy()
 
@@ -109,10 +77,7 @@ class FakeObject:
         输入:
           · position: 新的位置，转成 float 数组后保存。
           · orientation: 新的四元数，转成 float 数组后保存。
-        输出:
-          · 无返回值；更新写入内部字段供测试读取。
-        失败行为:
-          · 输入无法转成 float 数组时由 np.asarray 抛出转换异常。
+        失败行为: 输入无法转成 float 数组时由 np.asarray 抛出转换异常。
         """
         self._position = np.asarray(position, dtype=float).copy()
         self._quat = np.asarray(orientation, dtype=float).copy()
@@ -120,12 +85,8 @@ class FakeObject:
     def get_joint_positions(self):
         """返回内部保存的关节位置数组的副本，不做物理计算。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 返回关节位置数组的副本。
-        失败行为:
-          · 无显式失败行为。
+        输出: 返回关节位置数组的副本。
+        失败行为: 无显式失败行为。
         """
         return self._joints.copy()
 
@@ -133,12 +94,8 @@ class FakeObject:
 def wall_object():
     """构造一面墙对象，含两条不同 link，用于重叠粒度测试。
 
-    输入:
-      · 无外部输入。
-    输出:
-      · 返回名为 wall 的 FakeObject，含 lower_wall_link 与 upper_wall_link 两条 link。
-    失败行为:
-      · 无显式失败行为。
+    输出: 返回名为 wall 的 FakeObject，含 lower_wall_link 与 upper_wall_link 两条 link。
+    失败行为: 无显式失败行为。
     """
     return FakeObject("wall", (
         "/World/wall/lower_wall_link",
@@ -149,12 +106,8 @@ def wall_object():
 def semantic_key_access():
     """构造语义键绑定场景：键 cabinet.n.01_1 指向实际名 cabinet_actual_007 的对象。
 
-    输入:
-      · 无外部输入。
-    输出:
-      · 返回含该对象注册表与作用域映射的 OmniGibsonSceneAccess。
-    失败行为:
-      · 无显式失败行为。
+    输出: 返回含该对象注册表与作用域映射的 OmniGibsonSceneAccess。
+    失败行为: 无显式失败行为。
     """
     obj = FakeObject("cabinet_actual_007", ("/World/cab/left_drawer",))
     return OmniGibsonSceneAccess(
@@ -169,12 +122,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_scene_access_protocol_implemented(self):
         """断言 OmniGibsonSceneAccess 实现了 SceneAccess 全部十个方法。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         access = OmniGibsonSceneAccess()
         self.assertIsInstance(access, SceneAccess)
@@ -190,12 +138,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_same_wall_two_links_yields_one_new_path_pair(self):
         """同一面墙两个 link 的重叠应产生 1 条新路径对，压成对象集合后差为 0。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         wall = wall_object()
         subject = FakeObject("subject", ("/World/subject/link_a",))
@@ -223,12 +166,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_three_asset_sources_and_native_config_passthrough(self):
         """三种资产来源都能绑定，外部对象描述完整进入原生构建器。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         scope_object = FakeObject("scope_item", ("/World/scope/link",))
         scene_object = FakeObject("scene_item", ("/World/scene/link",))
@@ -240,8 +178,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
             输入:
               · name: 待构建对象的名称，写入 built 字典供测试断言。
               · config: 原生对象配置，按引用写入 built 字典，不做拷贝或校验。
-            输出:
-              · 返回一个仅含单条 link 的 FakeObject，其名称等于 name。
+            输出: 返回一个仅含单条 link 的 FakeObject，其名称等于 name。
             失败行为:
               · 无显式失败行为；任何异常均由被测试的解析逻辑捕获或透传。
             """
@@ -274,12 +211,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_six_error_paths_are_raisable(self):
         """对象不存在、link 缺失、重名、来源不支持、无碰撞几何、谓词不支持各报一次。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         wall = wall_object()
         duplicate = FakeObject("dup", ("/World/dup/link",))
@@ -314,12 +246,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_scope_enumeration_and_pose_roundtrip(self):
         """枚举范围与位姿读写用假对象也能保持一致行为。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         obj = FakeObject("wall", ("/World/wall/lower_wall_link",))
         access = OmniGibsonSceneAccess(
@@ -339,12 +266,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_objects_as_list_are_normalized(self):
         """列表形态的 env.scene.objects 按 .name 建表后 scene_object 能成功解析。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         obj_a = FakeObject("a", ("/World/a/link",))
         obj_b = FakeObject("b", ("/World/b/link",))
@@ -361,12 +283,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_objects_as_mapping_still_work(self):
         """映射形态的注入对象注册表保持原有解析行为。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         obj_a = FakeObject("a", ("/World/a/link",))
         access = OmniGibsonSceneAccess(scene_objects={"a": obj_a})
@@ -379,12 +296,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_objects_list_without_name_raises(self):
         """对象列表里出现无 .name 的对象时抛 SceneBindingError，不用 str 兜底。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         class Nameless:
             """没有 name 属性的假对象。"""
@@ -397,12 +309,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_scopes_as_list_unique_hit(self):
         """作用域为列表时，behavior_scope selector 在唯一命中下成功解析。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         cabinet = FakeObject("cabinet", ("/World/cab/link",))
         other = FakeObject("other", ("/World/other/link",))
@@ -420,12 +327,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_scope_ambiguous_across_mappings(self):
         """selector 同时出现在两个作用域中时报 ambiguous。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         obj1 = FakeObject("dup", ("/World/one/link",))
         obj2 = FakeObject("dup", ("/World/two/link",))
@@ -442,12 +344,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_scope_zero_hit(self):
         """selector 在所有作用域中都未出现时报 not found。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         env = type("Env", (), {})()
         env.scene = type("Scene", (), {"objects": []})()
@@ -460,12 +357,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_list_scene_entities_with_list_scopes(self):
         """列表形态 scopes 下的 behavior_task_scope 枚举正常返回全部名称。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         obj_a = FakeObject("a", ())
         obj_b = FakeObject("b", ())
@@ -485,12 +377,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_scope_objects_attribute_forms(self):
         """作用域元素带 .objects 属性时按其映射归一化。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言成立即通过。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         obj = FakeObject("inner", ())
         scope = type("Scope", (), {"objects": {"inner": obj}})()
@@ -507,12 +394,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_behavior_scope_returns_actual_object_name(self):
         """语义键解析返回对象实际名而非语义键。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言解析结果与对象实际名相等。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         access = semantic_key_access()
         ref = access.resolve_scene_entity(AssetDescription("behavior_scope", "cabinet.n.01_1"))
@@ -522,12 +404,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_bound_entity_root_pose_is_readable(self):
         """语义键绑定后的实体根坐标系位姿可读，返回 4x4。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言根位姿矩阵形状为 (4, 4)。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         access = semantic_key_access()
         ref = access.resolve_scene_entity(AssetDescription("behavior_scope", "cabinet.n.01_1"))
@@ -537,12 +414,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_bound_entity_link_pose_is_readable(self):
         """语义键绑定后的 link 坐标系位姿可读，返回 4x4。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言 link 位姿矩阵形状为 (4, 4)。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         access = semantic_key_access()
         ref = access.resolve_scene_entity(AssetDescription("behavior_scope", "cabinet.n.01_1"))
@@ -552,12 +424,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_scope_enumeration_returns_actual_names(self):
         """behavior_task_scope 枚举返回实际对象名集合而非语义键。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言枚举结果只含实际对象名。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         access = semantic_key_access()
         listed = access.list_scene_entities(SceneEnumerationScope("behavior_task_scope"))
@@ -567,12 +434,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_scope_hit_none_object_raises(self):
         """语义键命中值为 None 时抛 SceneBindingError。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言解析过程抛 SceneBindingError。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         access = OmniGibsonSceneAccess(behavior_scopes={"s": {"key": None}})
         with self.assertRaises(SceneBindingError):
@@ -581,12 +443,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_scope_hit_empty_name_raises(self):
         """语义键命中对象名为空时抛 SceneBindingError。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言解析过程抛 SceneBindingError。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         empty = FakeObject("", ())
         access = OmniGibsonSceneAccess(behavior_scopes={"s": {"key": empty}})
@@ -596,12 +453,7 @@ class SceneAccessBehaviorTest(unittest.TestCase):
     def test_duplicate_names_across_scopes_raise(self):
         """两个作用域含同名但不同句柄的对象时按歧义报错。
 
-        输入:
-          · 无外部输入。
-        输出:
-          · 无返回值；断言解析与枚举均抛 SceneBindingError。
-        失败行为:
-          · 断言不成立时抛 AssertionError。
+        失败行为: 断言不成立时抛 AssertionError。
         """
         obj1 = FakeObject("dup_name", ())
         obj2 = FakeObject("dup_name", ())
