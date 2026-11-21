@@ -18,7 +18,7 @@ from wbog.contracts.trajectory_records import (
     merge_execution_summary,
 )
 from wbog.pipelines.requests import ActionReplayRequest
-from wbog.pipelines.run_result import RunResult
+from wbog.pipelines.requests import RunResult
 from wbog.robots.r1pro_state import capture_robot_state
 from wbog.sim.omnigibson_session import (
     capture_simulation_snapshot,

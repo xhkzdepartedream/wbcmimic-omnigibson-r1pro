@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""位置扫描入口：解析参数、按顺序驱动 ``wbog.evaluation.sweep`` 的状态机。
+"""位置扫描入口：解析参数、按顺序驱动 ``wbog.batch.position_sweep`` 的状态机。
 
 ``--rebuild`` 只重读磁盘上已有的文件，不启动任何阶段、不重写任何运行目录，
 用于在整理或迁移之后核对保留结果仍然自洽。``--retained-seed`` 必须与它搭配，

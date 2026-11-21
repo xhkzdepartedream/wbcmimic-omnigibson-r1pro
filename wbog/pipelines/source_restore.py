@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from wbog.config.behavior_tro_paths import resolve_tro_state_path
+from wbog.config.seed_manifest import resolve_tro_state_path
 from wbog.pipelines.runtime_factory import PipelineRuntime, ProductionRuntime
 
 

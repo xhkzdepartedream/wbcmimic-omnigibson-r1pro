@@ -89,7 +89,7 @@ $P -m unittest discover -s tests
 ## 位置扫描
 
 `configs/sweeps/ep543_position_sweep.json` 列 8 个候选，`scripts.batch.sweep_positions` 逐点走
-生成 → 离线检查 → 独立回放 → 综合验收，状态机在 `wbog/evaluation/sweep.py`；
+生成 → 离线检查 → 独立回放 → 综合验收，状态机在 `wbog/batch/position_sweep.py`；
 初态被拒的点不计入生成成功率分母。`--rebuild` 只读已有产物重建汇总，不执行任何阶段。
 
 ## 已通过成果
@@ -107,7 +107,7 @@ $P -m unittest discover -s tests
 旧文件名 `hf_ep543`／`hf_ep577`／`hf_meta` 已删除，路径常量在 `wbog/config/project_paths.py`。
 
 场景快照 `sim_states.npz` 支持等长二维 `states` 与变长扁平数组加 `state_offsets` 两种格式，
-统一用 `wbog.state_archive.state_at()` 取帧、`state_count()` 计帧；NPZ 字段数不代表帧数。
+统一用 `wbog.storage.scene_snapshots.read_scene_snapshot()` 取帧、`count_scene_snapshots()` 计帧；NPZ 字段数不代表帧数。
 
 ## 代码分层
 

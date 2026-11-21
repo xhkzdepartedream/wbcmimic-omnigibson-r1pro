@@ -1,5 +1,5 @@
 """阶段自检入口：机器人模型与全身控制台架。
 
 两者都需要启动仿真，但产出的是检查报告而不是轨迹；判定阈值来自
-``configs/robot_model_check.json``，不在代码里另设一套。
+``configs/checks/robot_model_check.json``，不在代码里另设一套。
 """

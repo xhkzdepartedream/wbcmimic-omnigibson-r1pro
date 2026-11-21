@@ -14,7 +14,7 @@ import numpy as np
 
 from wbog.contracts.trajectory_records import RunContext, merge_execution_summary
 from wbog.pipelines.requests import SourceReplayRequest
-from wbog.pipelines.run_result import RunResult
+from wbog.pipelines.requests import RunResult
 from wbog.robots.r1pro_state import END_EFFECTOR_ARMS, capture_robot_state
 from wbog.storage.json_files import write_json
 from wbog.storage.scene_snapshots import save_scene_snapshots

@@ -622,7 +622,7 @@ def write_outputs(sweep_root, cfg, rows, started, log_path, rebuild=False):
     counts = summarize(rows, len(cfg["points"]))
     results = {
         "sweep_id": cfg["sweep_id"],
-        "config": "configs/ep543_position_sweep.json",
+        "config": "configs/sweeps/ep543_position_sweep.json",
         "started_at": started,
         "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "batch_log": rel(log_path),
@@ -637,7 +637,7 @@ def write_outputs(sweep_root, cfg, rows, started, log_path, rebuild=False):
             writer.writerow(row)
 
     lines = [f"# {cfg['sweep_id']}", "",
-             f"批次目录：`{rel(sweep_root)}/`；配置 `configs/ep543_position_sweep.json`。", "",
+             f"批次目录：`{rel(sweep_root)}/`；配置 `configs/sweeps/ep543_position_sweep.json`。", "",
              "## 计数", "",
              f"- 计划 {counts['planned']} 点，尝试 {counts['attempted']}，条件跳过 {counts['condition_skipped']}",
              f"- 初态合法 {counts['initial_valid']}；其中执行完成 {counts['generation_completed_among_valid']}",
