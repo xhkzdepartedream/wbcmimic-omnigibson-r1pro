@@ -459,6 +459,31 @@ class SeedManifestTests(unittest.TestCase):
         paths = sm.load_platform_paths(CONFIGS.parent)
         self.assertEqual(paths["behavior_root"], Path("/home/binjie/BEHAVIOR-1K"))
 
+    def test_alternate_scene_tro_path_uses_seed_identity(self):
+        """备用场景的 TRO 路径必须由该 seed 的场景/活动/实例构造，而非默认场景常量。
+        输入: test_alternate_scene.yaml 与临时 BEHAVIOR 根下的正确 TRO 文件。
+        输出: seed.tro_state_path 指向备用场景文件；默认场景路径不存在。
+        失败行为: 路径仍用默认 scene/task 名时断言失败。
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            alt = sm.load_seed_manifest("configs/seeds/test_alternate_scene.yaml",
+                                        project_root=CONFIGS.parent)
+            behavior = Path(directory)
+            scene = alt.environment["scene_model"]
+            activity = alt.environment["activity_name"]
+            instance = int(alt.environment["activity_instance_id"])
+            rel = (Path(sm.INSTANCE_RELATIVE_ROOT) / scene / "json"
+                   / f"{scene}_task_{activity}_instances"
+                   / f"{scene}_task_{activity}_0_{instance}_template-tro_state.json")
+            correct = behavior / rel
+            correct.parent.mkdir(parents=True)
+            correct.write_text("{}", encoding="utf-8")
+            self.assertEqual(alt.tro_state_path(behavior), correct)
+            wrong = (behavior / Path(sm.INSTANCE_RELATIVE_ROOT) / sm.SCENE_NAME / "json"
+                     / f"{sm.SCENE_NAME}_task_{sm.TASK_NAME}_instances"
+                     / f"{sm.SCENE_NAME}_task_{sm.TASK_NAME}_0_{instance}_template-tro_state.json")
+            self.assertFalse(wrong.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

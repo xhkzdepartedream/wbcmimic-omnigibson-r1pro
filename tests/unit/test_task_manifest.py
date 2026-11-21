@@ -314,5 +314,22 @@ class TaskManifestTests(unittest.TestCase):
             self.assertNotIn(field_name, manifest.task_parameters, field_name)
 
 
+    def test_unsupported_strategy_rejected_at_assembly(self):
+        """任务装配阶段立即拒绝未实现的初始化策略，早于任何仿真对象创建。
+        输入: 仓库 close_drawer_r05.yaml 改坏 strategy_id 后的清单。
+        输出: load_task_components 抛 UnsupportedInitializationStrategy。
+        失败行为: 装配阶段放行、错误推迟到场景创建后时断言失败。
+        """
+        from wbog.contracts.task_hooks import UnsupportedInitializationStrategy
+        from wbog.tasks.task_registry import load_task_components
+
+        data = _valid_manifest_dict()
+        data["initialization"]["strategy_id"] = "typo_strategy"
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = load_task_manifest(_write_manifest(Path(directory), data))
+            with self.assertRaises(UnsupportedInitializationStrategy):
+                load_task_components(manifest)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Mapping, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Mapping, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -130,6 +130,65 @@ class RunContext:
     controller_contract: Mapping[str, object]
     control_dt_s: float
     random_seed: int | None = None
+
+
+def make_run_context(
+    run_kind: str,
+    request: Any,
+    *,
+    control_dt_s: float,
+    initialization: Any = None,
+    generation_context: Mapping[str, Any] | None = None,
+    controller_contract: Mapping[str, Any] | None = None,
+) -> RunContext:
+    """Build one RunContext for source, generation and replay runs alike.
+
+    Inputs:
+      · run_kind: ``source`` / ``generation`` / ``replay``.
+      · request: object carrying ``seed`` and ``task`` (attribute access, no type dependency).
+      · initialization: the request's initialization request, when the kind is generation.
+      · generation_context: saved ``run_context.json`` for replay; its fields take precedence.
+      · controller_contract: the real control contract when known; empty mapping otherwise.
+    Output: a RunContext with every field sourced explicitly.
+    Failure: KeyError on a required generation_context field; AttributeError on a missing request field.
+    """
+    prior = generation_context or {}
+    seed = getattr(request, "seed", None)
+    task = getattr(request, "task", None)
+    seed_id = str(prior.get("seed_id", getattr(seed, "seed_id", "")))
+    task_id = str(prior.get("task_id", getattr(task, "task_id", "")))
+    task_type = str(prior.get("task_type", getattr(task, "task_type", "")))
+    layout_id = str(prior.get("artifact_layout_id", getattr(task, "artifact_layout_id", "")))
+
+    if run_kind == "generation":
+        strategy = str(initialization.strategy_id) if initialization is not None else "identity"
+        parameters = dict(initialization.parameters) if initialization is not None else {}
+        random_seed = initialization.random_seed if initialization is not None else None
+    elif run_kind == "replay":
+        strategy = str(prior.get("initialization_strategy_id", "identity"))
+        parameters = dict(prior.get("initialization_parameters", {}))
+        raw_seed = prior.get("random_seed")
+        random_seed = None if raw_seed is None else int(raw_seed)
+    else:  # source replay always records identity
+        strategy = "identity"
+        parameters = {}
+        random_seed = None
+
+    contract = prior.get("controller_contract", {}) if prior else {}
+    if controller_contract is not None:
+        contract = controller_contract
+    return RunContext(
+        run_kind=run_kind,
+        seed_id=seed_id,
+        task_id=task_id,
+        task_type=task_type,
+        artifact_layout_id=layout_id,
+        initialization_strategy_id=strategy,
+        initialization_parameters=parameters,
+        controller_contract=dict(contract),
+        control_dt_s=float(prior.get("control_dt_s", control_dt_s)),
+        random_seed=random_seed,
+    )
 
 
 #: 通用层独占的摘要字段。任务布局不得通过 ``encode_execution_summary`` 改写这些值。

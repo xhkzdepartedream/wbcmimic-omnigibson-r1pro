@@ -41,6 +41,21 @@ INITIALIZATION_STRATEGIES = (
     "random_task_poses",
 )
 
+
+def validate_initialization_strategy(strategy_id: str) -> str:
+    """Return ``strategy_id`` when it is implemented; reject it before any scene change.
+
+    Input: strategy_id: an initialization strategy name from a manifest or CLI request.
+    Output: the same strategy id, for callers that want a checked value.
+    Failure: raises ``UnsupportedInitializationStrategy`` when the name is not implemented.
+    """
+    if strategy_id not in INITIALIZATION_STRATEGIES:
+        raise UnsupportedInitializationStrategy(
+            f"未实现的初始化策略: {strategy_id!r}；可用: {', '.join(INITIALIZATION_STRATEGIES)}"
+        )
+    return strategy_id
+
+
 #: 轨迹种类，决定任务样本的字段集合与长度归属。
 RUN_KINDS = ("source", "generation", "replay")
 

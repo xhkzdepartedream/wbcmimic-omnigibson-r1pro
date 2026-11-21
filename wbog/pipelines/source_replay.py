@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from wbog.contracts.trajectory_records import RunContext, merge_execution_summary
+from wbog.contracts.trajectory_records import RunContext, make_run_context, merge_execution_summary
 from wbog.pipelines.requests import SourceReplayRequest
 from wbog.pipelines.requests import RunResult
 from wbog.robots.r1pro_state import END_EFFECTOR_ARMS, capture_robot_state
@@ -50,23 +50,12 @@ def _source_controlled_positions(source_state: np.ndarray) -> np.ndarray:
     return np.concatenate([values[a:b] for a, b in SOURCE_CONTROLLED_SLICES])
 
 
-def _build_context(request: SourceReplayRequest) -> RunContext:
-    """从源回放请求构造运行上下文。
-
-    输入: request: 源回放请求，提供任务与种子标识。
-    输出: 返回 ``RunContext``，初始化策略记为 identity。
-    失败行为: 任务字段缺失时抛 ``AttributeError``。
-    """
-    return RunContext(
-        run_kind="source",
-        seed_id=str(getattr(request.seed, "seed_id", "")),
-        task_id=str(getattr(request.task, "task_id", "")),
-        task_type=str(getattr(request.task, "task_type", "")),
-        artifact_layout_id=str(getattr(request.task, "artifact_layout_id", "")),
-        initialization_strategy_id="identity",
-        initialization_parameters={},
-        controller_contract={},
+def _build_context(request: SourceReplayRequest, controller_contract=None) -> RunContext:
+    """从源回放请求构造运行上下文；控制契约来自本次运行的机器人（若可用）。"""
+    return make_run_context(
+        "source", request,
         control_dt_s=float(getattr(request.seed, "control_dt_s", 0.0) or (1.0 / 30.0)),
+        controller_contract=controller_contract,
     )
 
 
@@ -155,6 +144,7 @@ def replay_source_demonstration(request, runtime_factory, demonstration_loader=N
     contact_events: list[dict[str, object]] = []
     loop_error: BaseException | None = None
     source_holder: dict[str, Any] = {"states": None}
+    contract_holder: dict[str, Any] = {"contract": None}
 
     def flush() -> None:
         """把已完成部分写入磁盘。
@@ -167,7 +157,7 @@ def replay_source_demonstration(request, runtime_factory, demonstration_loader=N
             summary["snapshot_state_length_range"] = [min(lengths), max(lengths)]
         summary["wall_seconds"] = time.monotonic() - start
         if recorder is not None:
-            recorder.save_partial_run_artifacts(out_dir, summary, _build_context(request))
+            recorder.save_partial_run_artifacts(out_dir, summary, _build_context(request, contract_holder["contract"]))
         if snapshots:
             save_scene_snapshots(f"{out_dir}/scene_states.npz", snapshots,
                                  frame=np.asarray(snapshot_frames))
@@ -193,6 +183,7 @@ def replay_source_demonstration(request, runtime_factory, demonstration_loader=N
             raise ValueError("Invalid source segment")
         source_holder["states"] = source_states
         runtime = source_restorer(runtime, request.seed, source_states[0])
+        contract_holder["contract"] = getattr(runtime.robot, "controller_contract", None)
 
         task_runtime = components.runtime_factory(request.task)
         bindings = task_runtime.bind_task_entities(runtime.scene, request.task)

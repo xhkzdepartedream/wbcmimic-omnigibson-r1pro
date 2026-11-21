@@ -817,6 +817,37 @@ class ContractTypeTest(unittest.TestCase):
         self.assertEqual(context.artifact_layout_id, "close_drawer_legacy_v1")
         self.assertEqual(context.control_dt_s, 1 / 30)
 
+    def test_make_run_context_persists_controller_contract(self):
+        """生成上下文写入真实控制契约，回放上下文从生成目录沿用，不再写死空字典。
+        输入: 最小 request 替身、初始化请求替身与实际控制契约。
+        输出: 生成与回放两次构造的 controller_contract 一致且非空。
+        失败行为: 任一侧契约为空或与输入不符时断言失败。
+        """
+        class Req:
+            seed = type("S", (), {"seed_id": "ep543"})()
+            task = type("T", (), {
+                "task_id": "t", "task_type": "tt", "artifact_layout_id": "layout",
+            })()
+
+        class Init:
+            strategy_id = "explicit_object_translation"
+            parameters = {"translation_world_m": [0.0, 0.0, 0.0]}
+            random_seed = None
+
+        contract = {"action_dim": 23, "base_command_output_limits": [-1, -1, -1]}
+        gen = tr.make_run_context("generation", Req(), control_dt_s=1 / 30,
+                                  initialization=Init(), controller_contract=contract)
+        self.assertEqual(dict(gen.controller_contract), contract)
+        saved = {"seed_id": gen.seed_id, "task_id": gen.task_id,
+                 "task_type": gen.task_type, "artifact_layout_id": gen.artifact_layout_id,
+                 "initialization_strategy_id": gen.initialization_strategy_id,
+                 "initialization_parameters": dict(gen.initialization_parameters),
+                 "controller_contract": dict(gen.controller_contract),
+                 "control_dt_s": gen.control_dt_s, "random_seed": gen.random_seed}
+        replay = tr.make_run_context("replay", Req(), control_dt_s=1 / 30,
+                                     generation_context=saved)
+        self.assertEqual(dict(replay.controller_contract), contract)
+
 
 class TrajectoryArraysTest(unittest.TestCase):
     """验证只读数组容器的取值与失败语义。"""

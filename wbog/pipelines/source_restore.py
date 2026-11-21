@@ -37,7 +37,10 @@ def restore_source_demonstration_initial_state(
     if behavior_root is None:
         from wbog.config.seed_manifest import load_platform_paths
         behavior_root = str(load_platform_paths()["behavior_root"])
-    tro_path = resolve_tro_state_path(behavior_root, getattr(seed, "instance_id", 188))
+    if hasattr(seed, "tro_state_path"):
+        tro_path = seed.tro_state_path(behavior_root)
+    else:  # lightweight fake seeds in offline tests
+        tro_path = resolve_tro_state_path(behavior_root, getattr(seed, "instance_id", 188))
     scene, robot, _tro = restore_behavior_source_scene(
         env, source_state, str(tro_path),
         instance_id=getattr(seed, "instance_id", 188),

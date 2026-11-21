@@ -88,6 +88,24 @@ class SeedManifest:
     task_config: Path | None = None
     environment: Mapping[str, Any] | None = None
 
+    def tro_state_path(self, behavior_root: str | Path) -> Path:
+        """Resolve this seed's TRO state path from its own scene, activity and instance.
+
+        Input: behavior_root: BEHAVIOR data root.
+        Output: path to the instance's TRO state json.
+        Failure: falls back to the project defaults when ``environment`` is absent
+        (legacy callers), or raises ``BehaviorScenarioError`` when the file is missing.
+        """
+        # Module globals SCENE_NAME/TASK_NAME/resolve_tro_state_path are defined below.
+
+        environment = self.environment if isinstance(self.environment, Mapping) else {}
+        scene_name = str(environment.get("scene_model", SCENE_NAME))
+        task_name = str(environment.get("activity_name", TASK_NAME))
+        return resolve_tro_state_path(
+            behavior_root, int(environment.get("activity_instance_id", self.instance_id)),
+            scene_name=scene_name, task_name=task_name,
+        )
+
 
 class SeedManifestError(ValueError):
     """种子清单缺字段、字段类型错误或环境配置非法时抛出。"""
@@ -350,17 +368,19 @@ class BehaviorScenarioError(FileNotFoundError):
     """TRO 状态文件不存在或场景实例目录缺失时抛出。"""
 
 
-def instance_directory(behavior_root: str | Path) -> Path:
-    """返回当前场景的实例 json 目录。
+def instance_directory(behavior_root: str | Path,
+                       scene_name: str = SCENE_NAME) -> Path:
+    """返回指定场景的实例 json 目录。
 
     输入:
       · behavior_root: BEHAVIOR 数据根目录的绝对路径。
+      · scene_name: 场景名，默认当前工程使用值。
     输出:
-      · 返回 ``<root>/datasets/.../scenes/<SCENE_NAME>/json``。
+      · 返回 ``<root>/datasets/.../scenes/<scene_name>/json``。
     失败行为:
       · 路径不可拼接时抛 ``TypeError``。
     """
-    return Path(behavior_root) / INSTANCE_RELATIVE_ROOT / SCENE_NAME / "json"
+    return Path(behavior_root) / INSTANCE_RELATIVE_ROOT / scene_name / "json"
 
 
 def resolve_tro_state_path(behavior_root: str | Path, instance_id: int,
@@ -378,7 +398,7 @@ def resolve_tro_state_path(behavior_root: str | Path, instance_id: int,
       · 文件不存在时抛 ``BehaviorScenarioError``，消息含期望路径。
     """
     path = (
-        instance_directory(behavior_root) / f"{scene_name}_task_{task_name}_instances"
+        instance_directory(behavior_root, scene_name) / f"{scene_name}_task_{task_name}_instances"
         / f"{scene_name}_task_{task_name}_0_{int(instance_id)}_template-tro_state.json"
     )
     if not path.is_file():
@@ -402,7 +422,7 @@ def resolve_instance_template_path(behavior_root: str | Path, instance_id: int,
       · 文件不存在时抛 ``BehaviorScenarioError``，消息含期望路径。
     """
     path = (
-        instance_directory(behavior_root) / f"{scene_name}_task_{task_name}_instances"
+        instance_directory(behavior_root, scene_name) / f"{scene_name}_task_{task_name}_instances"
         / f"{scene_name}_task_{task_name}_0_{int(instance_id)}_template.json"
     )
     if not path.is_file():

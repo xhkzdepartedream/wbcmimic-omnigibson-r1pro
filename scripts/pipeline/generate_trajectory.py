@@ -17,7 +17,7 @@ from scripts.pipeline import _setup
 from wbog.config.initialization_request import load_initialization_request
 from wbog.config.project_paths import RUN_SOURCE_REPLAY
 from wbog.config.seed_manifest import DEFAULT_SEED_EPISODE
-from wbog.contracts.task_hooks import InitializationRequest
+from wbog.contracts.task_hooks import InitializationRequest, validate_initialization_strategy
 from wbog.pipelines.requests import GenerationRequest
 from wbog.pipelines.runtime_factory import create_production_runtime
 from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
@@ -71,11 +71,18 @@ def main():
             random_seed=request_payload.random_seed,
         )
     else:
+        strategy_id = validate_initialization_strategy(task.initialization.strategy_id)
+        if args.translation is not None and strategy_id != "explicit_object_translation":
+            parser.error(
+                f"--translation 只适用于 explicit_object_translation，当前策略为 {strategy_id}"
+            )
+        if strategy_id == "random_task_poses":
+            parser.error("随机策略必须通过 --initialization-request 提供 random_seed")
         parameters["translation_world_m"] = [
             float(value) for value in (args.translation or [0.0, 0.0, 0.0])
         ]
         initialization_request = InitializationRequest(
-            strategy_id=task.initialization.strategy_id,
+            strategy_id=strategy_id,
             parameters=parameters,
             random_seed=None,
         )

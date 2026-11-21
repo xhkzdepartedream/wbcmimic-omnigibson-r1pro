@@ -15,7 +15,7 @@ import numpy as np
 
 from wbog.augmentation.end_effector_targets import transform_end_effector_targets
 from wbog.contracts.task_hooks import InitializationReport
-from wbog.contracts.trajectory_records import RunContext, merge_execution_summary
+from wbog.contracts.trajectory_records import RunContext, make_run_context, merge_execution_summary
 from wbog.control.whole_body_velocity_qp import solve_whole_body_velocity
 from wbog.pipelines.requests import GenerationRequest
 from wbog.pipelines.requests import RunResult
@@ -128,27 +128,14 @@ def _read_snapshot_at(source_directory: str, source_frame: int) -> np.ndarray:
     raise ValueError("Source run has no scene snapshot archive")
 
 
-def _build_context(request: GenerationRequest, control_dt_s: float) -> RunContext:
-    """从生成请求构造运行上下文。
-
-    输入:
-      · request: 生成请求，提供任务与初始化请求。
-      · control_dt_s: 本次运行控制周期，单位 s。
-    输出: 返回 ``RunContext``。
-    失败行为: 任务字段缺失时抛 ``AttributeError``。
-    """
-    initialization = request.initialization_request
-    return RunContext(
-        run_kind="generation",
-        seed_id=getattr(request.seed, "seed_id", ""),
-        task_id=request.task.task_id,
-        task_type=request.task.task_type,
-        artifact_layout_id=request.task.artifact_layout_id,
-        initialization_strategy_id=initialization.strategy_id,
-        initialization_parameters=dict(initialization.parameters),
-        controller_contract={},
+def _build_context(request: GenerationRequest, control_dt_s: float,
+                   controller_contract=None) -> RunContext:
+    """从生成请求构造运行上下文；控制契约在可用时由调用方传入。"""
+    return make_run_context(
+        "generation", request,
         control_dt_s=control_dt_s,
-        random_seed=initialization.random_seed,
+        initialization=request.initialization_request,
+        controller_contract=controller_contract,
     )
 
 
@@ -323,6 +310,7 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
     runtime = None
     recorder = None
     executed = 0
+    contract_holder: dict[str, Any] = {"contract": None}
     status = "FAILED"
     error: str | None = None
     start_frame, end_frame = int(request.segment[0]), int(request.segment[1])
@@ -447,6 +435,7 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
         from wbog.control.whole_body_velocity_qp import WholeBodyQpConfig
         model = runtime.robot.kinematic_model
         controller_contract = runtime.robot.controller_contract
+        contract_holder["contract"] = controller_contract
         write_json(f"{out_dir}/wbc_config.json", {
             "dt": control_dt_s, "slack_weight_cap": slack_weight_cap,
             "waypoint_position_tolerance_m": position_tolerance,
@@ -487,7 +476,7 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
             summary["wall_seconds"] = time.monotonic() - start
             summary["execution_order"] = list(order)
             if recorder is not None:
-                recorder.save_partial_run_artifacts(out_dir, summary, _build_context(request, control_dt_s))
+                recorder.save_partial_run_artifacts(out_dir, summary, _build_context(request, control_dt_s, contract_holder["contract"]))
             write_json(f"{out_dir}/contact_events.json", contact_events)
 
         image(0)
@@ -575,7 +564,7 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
         summary["wall_seconds"] = time.monotonic() - start
         if recorder is not None:
             try:
-                recorder.save_partial_run_artifacts(out_dir, summary, _build_context(request, control_dt_s))
+                recorder.save_partial_run_artifacts(out_dir, summary, _build_context(request, control_dt_s, contract_holder["contract"]))
                 artifact_paths.update({
                     "trajectory": f"{out_dir}/trajectory.npz",
                     "sim_states": f"{out_dir}/sim_states.npz",

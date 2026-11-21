@@ -13,6 +13,7 @@ import numpy as np
 
 from wbog.contracts.trajectory_records import (
     RunContext,
+    make_run_context,
     TrajectoryArrays,
     TrajectoryFormatError,
     merge_execution_summary,
@@ -97,29 +98,11 @@ def oblique_review_camera(trajectory_path: str, width: int, height: int) -> dict
 
 
 def _build_context(request: ActionReplayRequest, generation_context: Mapping[str, Any]) -> RunContext:
-    """从回放请求与生成运行上下文构造本次运行的 ``RunContext``。
-
-    输入:
-      · request: 动作回放请求。
-      · generation_context: 生成目录的 ``run_context.json`` 内容。
-    输出: 返回 ``RunContext``，run_kind 记为 replay。
-    失败行为: 必需字段缺失时抛 ``KeyError``。
-    """
-    return RunContext(
-        run_kind="replay",
-        seed_id=str(generation_context.get("seed_id", getattr(request.seed, "seed_id", ""))),
-        task_id=str(generation_context.get("task_id", request.task.task_id)),
-        task_type=str(generation_context.get("task_type", request.task.task_type)),
-        artifact_layout_id=str(generation_context.get("artifact_layout_id", request.task.artifact_layout_id)),
-        initialization_strategy_id=str(generation_context.get("initialization_strategy_id", "identity")),
-        initialization_parameters=dict(generation_context.get("initialization_parameters", {})),
-        controller_contract=dict(generation_context.get("controller_contract", {})),
+    """从回放请求与生成上下文构造运行上下文；身份字段沿用生成目录。"""
+    return make_run_context(
+        "replay", request,
         control_dt_s=float(generation_context.get("control_dt_s", 1.0 / 30.0)),
-        # 生成时用的种子必须随回放一起保留；零是合法种子，不用 or 0 顶替。
-        random_seed=(
-            None if generation_context.get("random_seed") is None
-            else int(generation_context["random_seed"])
-        ),
+        generation_context=generation_context,
     )
 
 

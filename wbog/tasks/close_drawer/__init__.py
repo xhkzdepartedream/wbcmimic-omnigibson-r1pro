@@ -9,7 +9,12 @@ from __future__ import annotations
 from typing import Callable
 
 from wbog.contracts.task_configuration import TaskManifestView
-from wbog.contracts.task_hooks import TaskComponents, TaskInitializer, TaskRuntime
+from wbog.contracts.task_hooks import (
+    TaskComponents,
+    TaskInitializer,
+    TaskRuntime,
+    validate_initialization_strategy,
+)
 from wbog.contracts.trajectory_records import TaskArtifactLayout
 
 from .initialization import CloseDrawerInitializer
@@ -24,8 +29,11 @@ def build_close_drawer_components(
 
     输入: task_manifest: 已校验的任务配置清单。
     输出: 返回 ``TaskComponents``：两个延迟工厂、一个离线判定器与一个存档布局。
-    失败行为: 清单为 None 或缺少必要字段时由工厂在调用时抛出，装配阶段不创建仿真对象。
+    失败行为: 策略未实现时在装配阶段立即抛 ``UnsupportedInitializationStrategy``，
+    早于任何仿真对象创建；清单其它字段仍由工厂在调用时校验。
     """
+    validate_initialization_strategy(task_manifest.initialization.strategy_id)
+
     def runtime_factory(manifest: TaskManifestView) -> TaskRuntime:
         """延迟创建场景运行时。
 
