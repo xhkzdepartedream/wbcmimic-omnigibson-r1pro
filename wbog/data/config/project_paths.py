@@ -15,8 +15,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-#: 本文件位于 ``<project>/wbog/data/config/``，向上两级即工程根。
-PROJECT = Path(__file__).resolve().parents[2]
+#: 本文件位于 ``<project>/wbog/data/config/``，向上三级即工程根。
+PROJECT = Path(__file__).resolve().parents[3]
 
 DATA = PROJECT / "data" / "behavior"
 OUTPUTS = PROJECT / "outputs"
