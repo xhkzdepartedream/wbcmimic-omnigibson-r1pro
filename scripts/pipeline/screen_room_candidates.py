@@ -2,7 +2,7 @@
 """候选单会话批筛的薄 CLI：只装配请求、调用编排并返回退出码。
 
 输入是一批明确的初态请求（显式种子或请求目录），执行顺序、快照回载、正式初态
-检查和证据落盘全部在 ``wbog.pipelines.room_candidate_screening``。本入口不创建
+检查和证据落盘全部在 ``wbog.flows.pipelines.room_candidate_screening``。本入口不创建
 仿真、不解释任务专有字段，也不判定候选质量。
 """
 from __future__ import annotations
@@ -14,11 +14,11 @@ import sys
 from pathlib import Path
 
 from scripts.pipeline import _setup
-from wbog.config.initialization_request import load_initialization_request
-from wbog.config.project_paths import RUN_SOURCE_REPLAY
-from wbog.config.seed_manifest import DEFAULT_SEED_EPISODE
-from wbog.contracts.task_hooks import InitializationRequest
-from wbog.pipelines.room_candidate_screening import ScreeningCandidate, RoomScreeningRequest, screen_room_candidates
+from wbog.data.config.initialization_request import load_initialization_request
+from wbog.data.config.project_paths import RUN_SOURCE_REPLAY
+from wbog.data.config.seed_manifest import DEFAULT_SEED_EPISODE
+from wbog.core.contracts.task_hooks import InitializationRequest
+from wbog.flows.pipelines.room_candidate_screening import ScreeningCandidate, RoomScreeningRequest, screen_room_candidates
 
 
 def _candidates_from_seeds(seeds, strategy):

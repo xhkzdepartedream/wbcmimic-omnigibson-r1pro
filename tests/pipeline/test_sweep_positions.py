@@ -23,7 +23,7 @@ PROJECT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT))
 
 from scripts.batch import sweep_positions as sweep_cli  # noqa: E402
-from wbog.batch import position_sweep as sweep  # noqa: E402
+from wbog.flows.batch import position_sweep as sweep  # noqa: E402
 
 BASE = {
     "sweep_id": "test_sweep",

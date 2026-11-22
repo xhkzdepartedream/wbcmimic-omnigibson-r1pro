@@ -8,7 +8,7 @@ import unittest
 
 import numpy as np
 
-from wbog.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
+from wbog.runtime.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
 
 
 def make_contract():

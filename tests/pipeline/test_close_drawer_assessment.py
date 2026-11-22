@@ -13,8 +13,8 @@ import unittest
 
 import numpy as np
 
-from wbog.config.task_manifest import load_task_manifest
-from wbog.contracts.trajectory_records import TrajectoryArrays
+from wbog.data.config.task_manifest import load_task_manifest
+from wbog.core.contracts.trajectory_records import TrajectoryArrays
 from wbog.tasks.close_drawer.scene_binding import CloseDrawerArtifactLayout
 from wbog.tasks.close_drawer.trajectory_assessment import CloseDrawerEvaluator
 
@@ -179,7 +179,7 @@ class CloseDrawerAssessmentTest(unittest.TestCase):
 
         失败行为: 未抛异常或异常类型不符时断言失败。
         """
-        from wbog.contracts.trajectory_records import TrajectoryFormatError
+        from wbog.core.contracts.trajectory_records import TrajectoryFormatError
 
         directory = WORKSPACE / "generation" / RUN_NAMES[0]
         with np.load(directory / "trajectory.npz") as npz:
@@ -211,7 +211,7 @@ class CloseDrawerAssessmentTest(unittest.TestCase):
 
         失败行为: 未抛异常或异常类型不符时断言失败。
         """
-        from wbog.contracts.trajectory_records import TrajectoryFormatError
+        from wbog.core.contracts.trajectory_records import TrajectoryFormatError
 
         task_report = {
             "assessment_criterion": "r05_contact_following_v1",

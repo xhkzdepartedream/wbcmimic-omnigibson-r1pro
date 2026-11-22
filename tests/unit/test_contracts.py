@@ -1,6 +1,6 @@
 """接口契约测试：验证类型可装配、失败语义明确、依赖方向正确。
 
-这些测试只依赖 ``wbog.contracts``，不加载 OmniGibson、torch 或任何任务实现。它们检查的是
+这些测试只依赖 ``wbog.core.contracts``，不加载 OmniGibson、torch 或任何任务实现。它们检查的是
 接口层面的约束：假实现能否满足 Protocol、冻结类型是否可哈希、缺字段时的异常类型是否为
 调用方可捕获的那一类、接触与重叠是否保留刚体路径对，以及契约包有没有反向依赖上层。
 """
@@ -10,10 +10,10 @@ import unittest
 
 import numpy as np
 
-from wbog.contracts import scene_entities as se
-from wbog.contracts import task_configuration as tc
-from wbog.contracts import task_hooks as th
-from wbog.contracts import trajectory_records as tr
+from wbog.core.contracts import scene_entities as se
+from wbog.core.contracts import task_configuration as tc
+from wbog.core.contracts import task_hooks as th
+from wbog.core.contracts import trajectory_records as tr
 
 
 class FakeScene:
@@ -912,11 +912,11 @@ class DependencyDirectionTest(unittest.TestCase):
         "torch",
         "osqp",
         "argparse",
-        "wbog.sim",
+        "wbog.runtime.sim",
         "wbog.tasks",
-        "wbog.pipelines",
-        "wbog.batch",
-        "wbog.config",
+        "wbog.flows.pipelines",
+        "wbog.flows.batch",
+        "wbog.data.config",
     )
 
     def contract_sources(self):

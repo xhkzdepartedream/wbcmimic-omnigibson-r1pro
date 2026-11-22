@@ -8,7 +8,7 @@ import unittest
 
 import numpy as np
 
-from wbog.augmentation.end_effector_targets import (
+from wbog.core.geometry.end_effector_targets import (
     compute_object_pose_transform,
     transform_end_effector_targets,
 )

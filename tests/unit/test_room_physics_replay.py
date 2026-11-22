@@ -8,8 +8,8 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from wbog.contracts.scene_entities import SceneBindingError
-from wbog.sim.omnigibson_scene_access import OmniGibsonSceneAccess
+from wbog.core.contracts.scene_entities import SceneBindingError
+from wbog.runtime.sim.omnigibson_scene_access import OmniGibsonSceneAccess
 
 
 class RoomPhysicsReplayStateTest(unittest.TestCase):

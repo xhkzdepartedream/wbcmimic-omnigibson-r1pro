@@ -5,8 +5,8 @@
 ``drawer_pose``、``cabinet_pose``、``contact``）产出任务样本，并把判定结果与报告
 编码成旧 CLI 要求的 JSON 结构。
 
-依赖方向：只依赖 ``wbog.contracts`` 与 NumPy；本模块不导入 OmniGibson、torch 或
-``wbog.sim``，场景操作全部经 ``SceneAccess`` 协议完成。固定对象语义只从任务清单的
+依赖方向：只依赖 ``wbog.core.contracts`` 与 NumPy；本模块不导入 OmniGibson、torch 或
+``wbog.runtime.sim``，场景操作全部经 ``SceneAccess`` 协议完成。固定对象语义只从任务清单的
 角色解析，通用层看不到这里的具体名字。
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from wbog.contracts.scene_entities import (
+from wbog.core.contracts.scene_entities import (
     AssetDescription,
     EntityRef,
     FrameRef,
@@ -25,14 +25,14 @@ from wbog.contracts.scene_entities import (
     SceneBindingError,
     TaskBindings,
 )
-from wbog.contracts.task_configuration import FrameBindingSpec, TaskManifestView
-from wbog.contracts.task_hooks import (
+from wbog.core.contracts.task_configuration import FrameBindingSpec, TaskManifestView
+from wbog.core.contracts.task_hooks import (
     RUN_KINDS,
     MetricColumn,
     TaskAssessment,
     TaskSample,
 )
-from wbog.contracts.trajectory_records import (
+from wbog.core.contracts.trajectory_records import (
     ArrayFieldSpec,
     TrajectoryArrays,
     TrajectoryFormatError,

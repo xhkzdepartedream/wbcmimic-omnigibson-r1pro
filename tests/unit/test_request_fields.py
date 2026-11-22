@@ -6,7 +6,7 @@
 import unittest
 from dataclasses import fields
 
-from wbog.pipelines.requests import (
+from wbog.flows.pipelines.requests import (
     ActionReplayRequest,
     GenerationRequest,
     SourceReplayRequest,

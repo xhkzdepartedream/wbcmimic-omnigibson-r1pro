@@ -15,8 +15,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from wbog.contracts.task_hooks import InitializationRequest
-from wbog.pipelines.room_candidate_screening import (
+from wbog.core.contracts.task_hooks import InitializationRequest
+from wbog.flows.pipelines.room_candidate_screening import (
     RoomScreeningRequest,
     ScreeningCandidate,
     screen_room_candidates,
@@ -343,7 +343,7 @@ class TestScreeningLifecycle(unittest.TestCase):
 
     def test_generation_archive_contract_unchanged(self):
         """共用初态报告仍从生成入口导出，字段口径未被批筛改写。"""
-        from wbog.pipelines.trajectory_generation import _initialization_archive
+        from wbog.flows.pipelines.trajectory_generation import _initialization_archive
 
         report = SimpleNamespace(
             valid=False, reason="NEW_EXTERNAL_OVERLAP", failure_stage=None,

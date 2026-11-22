@@ -11,10 +11,10 @@ import sys
 from pathlib import Path
 
 from scripts.pipeline import _setup
-from wbog.config.seed_manifest import load_seed_manifest
-from wbog.pipelines.requests import SourceReplayRequest
-from wbog.pipelines.runtime_factory import create_production_runtime
-from wbog.pipelines.source_replay import replay_source_demonstration
+from wbog.data.config.seed_manifest import load_seed_manifest
+from wbog.flows.pipelines.requests import SourceReplayRequest
+from wbog.flows.pipelines.runtime_factory import create_production_runtime
+from wbog.flows.pipelines.source_replay import replay_source_demonstration
 
 
 def main():
@@ -39,7 +39,7 @@ def main():
 
     seed = load_seed_manifest(args.episode)
     task, components = _setup.load_task_components(seed)
-    from wbog.storage.behavior_r1pro_demonstrations import load_behavior_demonstration_arrays
+    from wbog.data.storage.behavior_r1pro_demonstrations import load_behavior_demonstration_arrays
 
     actions, _states = load_behavior_demonstration_arrays(seed)
     length = min(args.steps, len(actions))

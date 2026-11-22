@@ -9,8 +9,8 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from wbog.storage import behavior_r1pro_demonstrations as bd
-from wbog.config.seed_manifest import SeedManifest
+from wbog.data.storage import behavior_r1pro_demonstrations as bd
+from wbog.data.config.seed_manifest import SeedManifest
 
 
 def source_rows(episode):

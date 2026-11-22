@@ -12,8 +12,8 @@ from pathlib import Path
 
 import yaml
 
-from wbog.config import seed_manifest as sm
-from wbog.config.project_paths import CONFIGS
+from wbog.data.config import seed_manifest as sm
+from wbog.data.config.project_paths import CONFIGS
 
 SOURCE_FORMAT = "behavior_r1pro_23_action_61_state"
 CONTROL_DT = 0.03333333333333333

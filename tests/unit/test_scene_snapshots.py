@@ -8,8 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
-from wbog.pipelines.action_replay import validate_replay_input
-from wbog.storage.scene_snapshots import (
+from wbog.flows.pipelines.action_replay import validate_replay_input
+from wbog.data.storage.scene_snapshots import (
     count_scene_snapshots,
     read_scene_snapshot,
     read_snapshot_at,

@@ -9,7 +9,7 @@ import unittest
 
 import numpy as np
 
-from wbog.contracts.scene_entities import (
+from wbog.core.contracts.scene_entities import (
     ASSET_SOURCES,
     AssetDescription,
     EntityPoseUpdate,
@@ -20,7 +20,7 @@ from wbog.contracts.scene_entities import (
     SceneBindingError,
     SceneEnumerationScope,
 )
-from wbog.sim.omnigibson_scene_access import OmniGibsonSceneAccess
+from wbog.runtime.sim.omnigibson_scene_access import OmniGibsonSceneAccess
 
 
 class FakeLink:

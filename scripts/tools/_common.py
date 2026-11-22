@@ -94,7 +94,7 @@ def ensure_detach_allowed(path=None, mountinfo=None):
 
 
 def project_root():
-    from wbog.config.project_paths import PROJECT
+    from wbog.data.config.project_paths import PROJECT
 
     return PROJECT
 
@@ -103,7 +103,7 @@ def runs_root():
     override = os.environ.get(ENV_RUNS_ROOT)
     if override:
         return Path(override).expanduser().resolve()
-    from wbog.config.project_paths import RUNS
+    from wbog.data.config.project_paths import RUNS
 
     return RUNS
 

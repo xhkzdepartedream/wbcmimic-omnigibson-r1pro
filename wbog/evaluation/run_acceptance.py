@@ -17,7 +17,7 @@ from typing import Mapping
 
 import numpy as np
 
-from wbog.contracts.trajectory_records import IntegrityReport, TrajectoryFormatError
+from wbog.core.contracts.trajectory_records import IntegrityReport, TrajectoryFormatError
 from wbog.evaluation.trajectory_integrity import load_trace_arrays
 
 #: 摘要里表示"动作都跑完了"的状态。``COMPLETED`` 只表示执行完成，不含质量结论；

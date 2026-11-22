@@ -8,8 +8,8 @@ import unittest
 
 import numpy as np
 
-from wbog.robots import r1pro_kinematics as new
-from wbog.geometry.rigid_transforms import pose_to_matrix_xyzw as pose_to_mat_xyzw
+from wbog.runtime.robots import r1pro_kinematics as new
+from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw as pose_to_mat_xyzw
 
 URDF = "/home/binjie/BEHAVIOR-1K/datasets/omnigibson-robot-assets/models/r1pro/urdf/r1pro.urdf"
 A3 = "/home/binjie/yyl/wbcmimic_og/outputs/retained/checks/robot_model/A3_fk.json"

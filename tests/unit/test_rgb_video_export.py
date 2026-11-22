@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from wbog.media.rgb_video_export import (
+from wbog.data.media.rgb_video_export import (
     build_rgb_video_export_command,
     describe_frame_pattern,
     encode_fps_from_capture,

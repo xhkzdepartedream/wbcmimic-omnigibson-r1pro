@@ -11,13 +11,13 @@ from pathlib import Path
 
 import yaml
 
-from wbog.contracts.scene_entities import AssetDescription
-from wbog.contracts.task_configuration import (
+from wbog.core.contracts.scene_entities import AssetDescription
+from wbog.core.contracts.task_configuration import (
     FrameBindingSpec,
     InitializationStrategySpec,
     TaskManifestView,
 )
-from wbog.config.task_manifest import TaskManifestError, load_task_manifest
+from wbog.data.config.task_manifest import TaskManifestError, load_task_manifest
 
 
 def _valid_manifest_dict() -> dict:
@@ -239,7 +239,7 @@ class TaskManifestTests(unittest.TestCase):
         输出: 九项阈值等于旧 THRESHOLDS；settle_steps==6、两个容差==0.002、 translation_world_m==[0,0,0]；回放三项为 0.02 / 0.05235987755982989 / 0.01。
         失败行为: 任一数值与旧实现不一致或 YAML 字段名漂移时断言失败。
         """
-        from wbog.config.project_paths import CONFIGS
+        from wbog.data.config.project_paths import CONFIGS
 
         # 九项 R05 阈值是已验收的固定数值，直接写在测试里作为独立基线，
         # 不再从被测实现或旧算法导入。
@@ -305,7 +305,7 @@ class TaskManifestTests(unittest.TestCase):
         输出: 断言五个种子/媒体字段均不在 task_parameters 中。
         失败行为: 任一字段被复制进 task_parameters 时断言失败。
         """
-        from wbog.config.project_paths import CONFIGS
+        from wbog.data.config.project_paths import CONFIGS
 
         path = CONFIGS / "tasks" / "close_drawer_r05.yaml"
         manifest = load_task_manifest(path)
@@ -320,7 +320,7 @@ class TaskManifestTests(unittest.TestCase):
         输出: load_task_components 抛 UnsupportedInitializationStrategy。
         失败行为: 装配阶段放行、错误推迟到场景创建后时断言失败。
         """
-        from wbog.contracts.task_hooks import UnsupportedInitializationStrategy
+        from wbog.core.contracts.task_hooks import UnsupportedInitializationStrategy
         from wbog.tasks.task_registry import load_task_components
 
         data = _valid_manifest_dict()

@@ -11,7 +11,7 @@ import json
 import sys
 from pathlib import Path
 
-from wbog.config.task_manifest import load_task_manifest
+from wbog.data.config.task_manifest import load_task_manifest
 from wbog.evaluation.trajectory_integrity import load_trace_arrays
 from wbog.tasks.task_registry import load_task_components
 

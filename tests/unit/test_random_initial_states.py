@@ -12,27 +12,27 @@ from pathlib import Path
 
 import numpy as np
 
-from wbog.config.initialization_request import build_initialization_request
-from wbog.contracts.scene_entities import (
+from wbog.data.config.initialization_request import build_initialization_request
+from wbog.core.contracts.scene_entities import (
     EntityRef,
     FrameRef,
     TaskBindings,
 )
-from wbog.contracts.task_configuration import FrameBindingSpec, InitializationStrategySpec
-from wbog.contracts.task_hooks import (
+from wbog.core.contracts.task_configuration import FrameBindingSpec, InitializationStrategySpec
+from wbog.core.contracts.task_hooks import (
     InitializationRequest,
     UnsupportedInitializationStrategy,
 )
-from wbog.config.task_manifest import TaskManifest
-from wbog.geometry.entity_group_transforms import (
+from wbog.data.config.task_manifest import TaskManifest
+from wbog.core.geometry.entity_group_transforms import (
     planar_pose,
     pose_difference,
     relative_pose_world,
     rigid_delta,
     transform_group_poses,
 )
-from wbog.pipelines.trajectory_generation import _initialization_archive
-from wbog.sim.initial_state_updates import execute_initial_state_plan
+from wbog.flows.pipelines.trajectory_generation import _initialization_archive
+from wbog.runtime.sim.initial_state_updates import execute_initial_state_plan
 from wbog.tasks.close_drawer.initialization import CloseDrawerInitializer
 
 #: 假场景里柜体、机器人、成员的对象名。
@@ -312,7 +312,7 @@ def make_manifest(strategy, parameters):
     输出: 返回 ``TaskManifest``。
     失败行为: 无显式失败行为。
     """
-    from wbog.contracts.scene_entities import AssetDescription
+    from wbog.core.contracts.scene_entities import AssetDescription
 
     base = {
         "settle_steps": 6,
@@ -1108,7 +1108,7 @@ class TaskConfigTest(unittest.TestCase):
 
         失败行为: 加载或断言失败时抛错。
         """
-        from wbog.config.task_manifest import load_task_manifest
+        from wbog.data.config.task_manifest import load_task_manifest
         from wbog.tasks.close_drawer import build_close_drawer_components
 
         manifest = load_task_manifest("configs/tasks/close_drawer_random_placement.yaml")
@@ -1130,7 +1130,7 @@ class ReplayWiringTest(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.pipelines.action_replay import _build_context
+        from wbog.flows.pipelines.action_replay import _build_context
 
         request = type("R", (), {
             "seed": type("S", (), {"seed_id": "ep543_inst188"})(),

@@ -9,8 +9,8 @@ import unittest
 
 import numpy as np
 
-from wbog.robots import urdf_kinematics as new
-from wbog.robots.r1pro_kinematics import Q21_NAMES
+from wbog.runtime.robots import urdf_kinematics as new
+from wbog.runtime.robots.r1pro_kinematics import Q21_NAMES
 
 URDF = "/home/binjie/BEHAVIOR-1K/datasets/omnigibson-robot-assets/models/r1pro/urdf/r1pro.urdf"
 A3 = "/home/binjie/yyl/wbcmimic_og/outputs/retained/checks/robot_model/A3_fk.json"
@@ -24,7 +24,7 @@ def load_state():
     data = json.load(open(A3))["data"]["configs"][2]["actual"]
     q = np.asarray(data["q21"], dtype=np.float64)
     quat_xyzw = np.asarray(data["base_quat_xyzw"], dtype=np.float64)
-    from wbog.geometry.rigid_transforms import pose_to_matrix_xyzw as pose_to_mat_xyzw
+    from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw as pose_to_mat_xyzw
     base = pose_to_mat_xyzw(np.asarray(data["base_pos"], dtype=np.float64), quat_xyzw)
     return base, q
 

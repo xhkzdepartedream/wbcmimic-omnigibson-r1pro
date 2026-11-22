@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from wbog.storage.json_files import (
+from wbog.data.storage.json_files import (
     json_fallback,
     read_json,
     to_numpy_array,

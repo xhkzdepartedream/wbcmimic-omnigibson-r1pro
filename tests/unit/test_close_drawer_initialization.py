@@ -10,18 +10,18 @@ import unittest
 
 import numpy as np
 
-from wbog.contracts.scene_entities import (
+from wbog.core.contracts.scene_entities import (
     AssetDescription,
     EntityRef,
     FrameRef,
     SceneAccess,
     TaskBindings,
 )
-from wbog.contracts.task_hooks import (
+from wbog.core.contracts.task_hooks import (
     InitializationRequest,
     UnsupportedInitializationStrategy,
 )
-from wbog.config.task_manifest import TaskManifest
+from wbog.data.config.task_manifest import TaskManifest
 from wbog.tasks.close_drawer.initialization import CloseDrawerInitializer
 from wbog.tasks.close_drawer import build_close_drawer_components
 
@@ -162,8 +162,8 @@ def make_manifest(strategy="explicit_object_translation", **overrides):
     输出: 返回 ``TaskManifest`` 实例。
     失败行为: 无显式失败行为。
     """
-    from wbog.contracts.scene_entities import AssetDescription as AD
-    from wbog.contracts.task_configuration import (
+    from wbog.core.contracts.scene_entities import AssetDescription as AD
+    from wbog.core.contracts.task_configuration import (
         FrameBindingSpec,
         InitializationStrategySpec,
     )

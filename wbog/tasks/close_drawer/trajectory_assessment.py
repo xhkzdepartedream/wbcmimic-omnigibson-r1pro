@@ -5,7 +5,7 @@
 默认边界比较、迭代顺序、首个接受窗口选择逐字保持一致，九项阈值全部从
 ``acceptance_config`` 读取，本模块不写死任何数值阈值。
 
-本模块只依赖标准库与 NumPy，不导入 OmniGibson、torch、``wbog.sim`` 或具体任务实现；
+本模块只依赖标准库与 NumPy，不导入 OmniGibson、torch、``wbog.runtime.sim`` 或具体任务实现；
 输入是已解码的只读任务视图，判定过程不做任何 I/O。
 """
 from __future__ import annotations
@@ -14,11 +14,11 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from wbog.contracts.task_hooks import (
+from wbog.core.contracts.task_hooks import (
     MetricColumn,
     TaskAssessment,
 )
-from wbog.contracts.trajectory_records import TrajectoryFormatError
+from wbog.core.contracts.trajectory_records import TrajectoryFormatError
 
 #: 与旧实现一致的判据标识。
 CRITERION = "r05_contact_following_v1"

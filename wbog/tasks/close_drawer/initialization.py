@@ -10,7 +10,7 @@
 
 它只产生计划与检查结果，不写场景、不推进仿真；执行顺序由通用层
 ``sim/initial_state_updates.py`` 负责。初始化参数中的容差、稳定步数与偏移全部来自任务
-清单或请求，本模块不写死数值、不读 YAML，也不导入 OmniGibson、torch 或 ``wbog.sim``。
+清单或请求，本模块不写死数值、不读 YAML，也不导入 OmniGibson、torch 或 ``wbog.runtime.sim``。
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from typing import Mapping
 
 import numpy as np
 
-from wbog.contracts.scene_entities import (
+from wbog.core.contracts.scene_entities import (
     EntityPoseUpdate,
     EntityRef,
     FrameRef,
@@ -27,7 +27,7 @@ from wbog.contracts.scene_entities import (
     SceneEnumerationScope,
     TaskBindings,
 )
-from wbog.contracts.task_hooks import (
+from wbog.core.contracts.task_hooks import (
     INITIALIZATION_STRATEGIES,
     InitializationBaseline,
     InitializationCheck,
@@ -35,8 +35,8 @@ from wbog.contracts.task_hooks import (
     InitializationRequest,
     UnsupportedInitializationStrategy,
 )
-from wbog.contracts.task_configuration import TaskManifestView
-from wbog.geometry.entity_group_transforms import (
+from wbog.core.contracts.task_configuration import TaskManifestView
+from wbog.core.geometry.entity_group_transforms import (
     planar_pose,
     pose_difference,
     relative_pose_world,

@@ -2,7 +2,7 @@
 """在一个指定的、已复原的关抽屉场景里跑 WBCMimic 目标重放。
 
 目标是源示范里关节位置指令的正运动学结果，绝不拿源观测位姿当目标。入口只做参数解析与
-装配，执行顺序、求解与记录都在 ``wbog.pipelines.trajectory_generation``。本入口保存 N 个
+装配，执行顺序、求解与记录都在 ``wbog.flows.pipelines.trajectory_generation``。本入口保存 N 个
 动作与 N+1 个实际状态，含接触事件与可回放的序列化仿真状态。``COMPLETED`` 只表示所有目标
 都执行完、记录已落盘，不含质量结论。
 """
@@ -14,13 +14,13 @@ from pathlib import Path
 import numpy as np
 
 from scripts.pipeline import _setup
-from wbog.config.initialization_request import load_initialization_request
-from wbog.config.project_paths import RUN_SOURCE_REPLAY
-from wbog.config.seed_manifest import DEFAULT_SEED_EPISODE
-from wbog.contracts.task_hooks import InitializationRequest, validate_initialization_strategy
-from wbog.pipelines.requests import GenerationRequest
-from wbog.pipelines.runtime_factory import create_production_runtime
-from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
+from wbog.data.config.initialization_request import load_initialization_request
+from wbog.data.config.project_paths import RUN_SOURCE_REPLAY
+from wbog.data.config.seed_manifest import DEFAULT_SEED_EPISODE
+from wbog.core.contracts.task_hooks import InitializationRequest, validate_initialization_strategy
+from wbog.flows.pipelines.requests import GenerationRequest
+from wbog.flows.pipelines.runtime_factory import create_production_runtime
+from wbog.flows.pipelines.trajectory_generation import generate_augmented_trajectory
 
 
 def main():

@@ -15,7 +15,7 @@ from typing import Mapping
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from wbog.contracts.trajectory_records import (
+from wbog.core.contracts.trajectory_records import (
     IntegrityReport,
     TrajectoryArrays,
     TrajectoryFormatError,

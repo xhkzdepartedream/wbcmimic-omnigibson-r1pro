@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import unittest
 
-from wbog.contracts.task_hooks import TaskSample
-from wbog.contracts.trajectory_records import (
+from wbog.core.contracts.task_hooks import TaskSample
+from wbog.core.contracts.trajectory_records import (
     COMMON_EXECUTION_FIELDS,
     TrajectoryFormatError,
     merge_execution_summary,

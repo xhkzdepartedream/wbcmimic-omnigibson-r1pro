@@ -8,14 +8,14 @@ from __future__ import annotations
 
 from typing import Callable
 
-from wbog.contracts.task_configuration import TaskManifestView
-from wbog.contracts.task_hooks import (
+from wbog.core.contracts.task_configuration import TaskManifestView
+from wbog.core.contracts.task_hooks import (
     TaskComponents,
     TaskInitializer,
     TaskRuntime,
     validate_initialization_strategy,
 )
-from wbog.contracts.trajectory_records import TaskArtifactLayout
+from wbog.core.contracts.trajectory_records import TaskArtifactLayout
 
 from .initialization import CloseDrawerInitializer
 from .scene_binding import CloseDrawerArtifactLayout, CloseDrawerRuntime

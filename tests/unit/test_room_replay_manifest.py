@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import unittest
 
-from wbog.config.task_manifest import load_task_manifest
-from wbog.contracts.task_hooks import INITIALIZATION_STRATEGIES
+from wbog.data.config.task_manifest import load_task_manifest
+from wbog.core.contracts.task_hooks import INITIALIZATION_STRATEGIES
 from wbog.tasks.close_drawer import build_close_drawer_components
 
 #: 退役的房间级清单身份；``outputs/retained/ep543/room_seed61027`` 等历史运行的 run_context 值。

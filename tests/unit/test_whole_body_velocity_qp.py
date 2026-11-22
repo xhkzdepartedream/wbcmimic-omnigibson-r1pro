@@ -11,8 +11,8 @@ from dataclasses import fields
 
 import numpy as np
 
-from wbog.control import whole_body_velocity_qp as new
-from wbog.robots.r1pro_kinematics import R1ProKinematicModel
+from wbog.core.control import whole_body_velocity_qp as new
+from wbog.runtime.robots.r1pro_kinematics import R1ProKinematicModel
 
 BASE = "/home/binjie/yyl/wbcmimic_og/outputs/runs/wbog_package_refactor/baseline"
 CASES = BASE + "/cases.json"
@@ -44,14 +44,14 @@ class SelfCheckTests(unittest.TestCase):
     """新代码的依赖方向自查。"""
 
     def test_dependency_direction(self):
-        """新包不得 import 仿真/任务/脚本，geometry 与 robots 不得 import omnigibson/torch/osqp。
-        输入: 遍历四个新包源文件，抽取 import 的根模块名。
+        """新包不得 import 仿真/任务/脚本，core/geometry 与 runtime/robots 不得 import omnigibson/torch/osqp。
+        输入: 遍历 core/geometry、runtime/robots、core/control 源文件，抽取 import 的根模块名。
         输出: 断言依赖方向符合任务书边界。
         失败行为: 引入禁止依赖时断言失败。
         """
         import pathlib
-        root = pathlib.Path("/home/binjie/yyl/wbcmimic_og/wbog")
-        packages = ("geometry", "robots", "control", "augmentation")
+        root = pathlib.Path(__file__).resolve().parents[2] / "wbog"
+        packages = ("core/geometry", "runtime/robots", "core/control")
         banned_all = {"omnigibson", "torch"}
         banned_light = banned_all | {"osqp"}
         for pkg in packages:
@@ -65,9 +65,9 @@ class SelfCheckTests(unittest.TestCase):
                         roots.add(node.module.split(".")[0])
                 self.assertFalse(roots & {"scripts"}, f"{path}: scripts import")
                 src = path.read_text(encoding="utf-8")
-                self.assertNotIn("wbog.sim", src)
+                self.assertNotIn("wbog.runtime.sim", src)
                 self.assertNotIn("wbog.tasks", src)
-                allowed = banned_light if pkg in ("geometry", "robots") else banned_all
+                allowed = banned_light if pkg in ("core/geometry", "runtime/robots") else banned_all
                 self.assertFalse(roots & allowed, f"{path}: {roots & allowed}")
 
 

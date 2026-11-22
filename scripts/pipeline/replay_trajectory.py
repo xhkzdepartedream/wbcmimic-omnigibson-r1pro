@@ -11,11 +11,11 @@ import sys
 from pathlib import Path
 
 from scripts.pipeline import _setup
-from wbog.config.seed_manifest import load_seed_manifest
-from wbog.pipelines.action_replay import replay_saved_environment_actions
-from wbog.pipelines.requests import ActionReplayRequest
-from wbog.pipelines.runtime_factory import create_production_runtime
-from wbog.storage.json_files import read_json
+from wbog.data.config.seed_manifest import load_seed_manifest
+from wbog.flows.pipelines.action_replay import replay_saved_environment_actions
+from wbog.flows.pipelines.requests import ActionReplayRequest
+from wbog.flows.pipelines.runtime_factory import create_production_runtime
+from wbog.data.storage.json_files import read_json
 
 
 def main():

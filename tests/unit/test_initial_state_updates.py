@@ -9,15 +9,15 @@ import unittest
 
 import numpy as np
 
-from wbog.contracts.scene_entities import EntityPoseUpdate, EntityRef
-from wbog.contracts.task_hooks import (
+from wbog.core.contracts.scene_entities import EntityPoseUpdate, EntityRef
+from wbog.core.contracts.task_hooks import (
     InitializationBaseline,
     InitializationCheck,
     InitializationPlan,
     InitializationRequest,
     TaskBindings,
 )
-from wbog.sim.initial_state_updates import (
+from wbog.runtime.sim.initial_state_updates import (
     apply_entity_pose_updates,
     apply_robot_root_pose,
     execute_initial_state_plan,
@@ -514,7 +514,7 @@ def _bare_runtime():
     输出: 返回 ``(runtime, robot, torch, events)``。
     失败行为: 无显式失败行为。
     """
-    from wbog.sim.r1pro_robot_runtime import R1ProRobotRuntime
+    from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
 
     runtime = R1ProRobotRuntime.__new__(R1ProRobotRuntime)
     robot = _RecordingRobot()
@@ -595,7 +595,7 @@ class InitializationEventOrderTest(unittest.TestCase):
         输出: 返回 ``(scene, runtime, initializer, bindings, baseline, events)``。
         失败行为: 无显式失败行为。
         """
-        from wbog.contracts.task_hooks import InitializationBaseline, InitializationCheck
+        from wbog.core.contracts.task_hooks import InitializationBaseline, InitializationCheck
 
         events = []
 
@@ -734,8 +734,8 @@ class InitializationEventOrderTest(unittest.TestCase):
                 events.append(("after", None))
                 return InitializationCheck(valid=True, reason="ok", details={})
 
-        from wbog.contracts.scene_entities import EntityPoseUpdate, EntityRef
-        from wbog.contracts.task_hooks import InitializationPlan, InitializationRequest
+        from wbog.core.contracts.scene_entities import EntityPoseUpdate, EntityRef
+        from wbog.core.contracts.task_hooks import InitializationPlan, InitializationRequest
 
         plan = InitializationPlan(
             entity_pose_updates=(
@@ -759,7 +759,7 @@ class InitializationEventOrderTest(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.sim.initial_state_updates import execute_initial_state_plan
+        from wbog.runtime.sim.initial_state_updates import execute_initial_state_plan
 
         (scene, runtime, initializer, bindings, baseline, events), request, plan = \
             self._ordered_pieces()
@@ -779,7 +779,7 @@ class InitializationEventOrderTest(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.sim.initial_state_updates import execute_initial_state_plan
+        from wbog.runtime.sim.initial_state_updates import execute_initial_state_plan
 
         (scene, runtime, initializer, bindings, baseline, events), request, plan = \
             self._ordered_pieces(reject_before=True)
@@ -938,8 +938,8 @@ class ReplayTeleportTest(unittest.TestCase):
         输出: 返回 ``InitializationPlan``。
         失败行为: 无显式失败行为。
         """
-        from wbog.contracts.scene_entities import EntityPoseUpdate, EntityRef
-        from wbog.contracts.task_hooks import InitializationPlan
+        from wbog.core.contracts.scene_entities import EntityPoseUpdate, EntityRef
+        from wbog.core.contracts.task_hooks import InitializationPlan
 
         target = np.eye(4)
         target[:3, 3] = [1.0, 2.0, 0.0]
@@ -959,8 +959,8 @@ class ReplayTeleportTest(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.contracts.task_hooks import InitializationCheck, InitializationRequest
-        from wbog.sim.initial_state_updates import execute_initial_state_plan
+        from wbog.core.contracts.task_hooks import InitializationCheck, InitializationRequest
+        from wbog.runtime.sim.initial_state_updates import execute_initial_state_plan
 
         events = []
         plan, target = self._plan(replay=True)
@@ -983,8 +983,8 @@ class ReplayTeleportTest(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.contracts.task_hooks import InitializationRequest
-        from wbog.sim.initial_state_updates import execute_initial_state_plan
+        from wbog.core.contracts.task_hooks import InitializationRequest
+        from wbog.runtime.sim.initial_state_updates import execute_initial_state_plan
 
         events = []
         plan, _ = self._plan(replay=False)
@@ -1003,8 +1003,8 @@ class ReplayTeleportTest(unittest.TestCase):
 
         失败行为: 未抛错时断言失败。
         """
-        from wbog.contracts.task_hooks import InitializationRequest
-        from wbog.sim.initial_state_updates import execute_initial_state_plan
+        from wbog.core.contracts.task_hooks import InitializationRequest
+        from wbog.runtime.sim.initial_state_updates import execute_initial_state_plan
 
         class NoTeleport:
             """缺少停播重播能力的假场景，其余接口沿用记录型替身。"""
@@ -1041,7 +1041,7 @@ class _OrderedInitializer:
         输出: ``InitializationCheck``。
         失败行为: 无显式失败行为。
         """
-        from wbog.contracts.task_hooks import InitializationCheck
+        from wbog.core.contracts.task_hooks import InitializationCheck
 
         self.events.append(("before", None))
         return InitializationCheck(valid=True, reason="ok", details={})
@@ -1053,7 +1053,7 @@ class _OrderedInitializer:
         输出: ``InitializationCheck``。
         失败行为: 无显式失败行为。
         """
-        from wbog.contracts.task_hooks import InitializationCheck
+        from wbog.core.contracts.task_hooks import InitializationCheck
 
         self.events.append(("after", None))
         return InitializationCheck(valid=True, reason="ok", details={})
@@ -1065,8 +1065,8 @@ def _empty_baseline():
     输出: ``InitializationBaseline``。
     失败行为: 无显式失败行为。
     """
-    from wbog.contracts.scene_entities import EntityRef
-    from wbog.contracts.task_hooks import InitializationBaseline
+    from wbog.core.contracts.scene_entities import EntityRef
+    from wbog.core.contracts.task_hooks import InitializationBaseline
 
     return InitializationBaseline(
         root_poses_world={}, joint_positions={}, contained_entities={},

@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from scripts.tools import _common
-from wbog.config.project_paths import RUN_SOURCE_REPLAY
+from wbog.data.config.project_paths import RUN_SOURCE_REPLAY
 
 
 def main():

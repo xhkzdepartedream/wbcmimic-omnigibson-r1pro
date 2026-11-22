@@ -10,19 +10,19 @@ from pathlib import Path
 
 import numpy as np
 
-from wbog.contracts.trajectory_records import (
+from wbog.core.contracts.trajectory_records import (
     ArrayFieldSpec,
     RobotState,
     RunContext,
     TrajectoryArrays,
     TrajectoryFormatError,
 )
-from wbog.storage.trajectory_arrays import (
+from wbog.data.storage.trajectory_arrays import (
     LayoutDrivenTrajectoryRecorder,
     load_trajectory_arrays,
     make_trajectory_recorder,
 )
-from wbog.storage.scene_snapshots import (
+from wbog.data.storage.scene_snapshots import (
     count_scene_snapshots,
     read_scene_snapshot,
 )
@@ -126,7 +126,7 @@ class TrajectoryArraysTests(unittest.TestCase):
         输出: 断言成立即通过或有返回值。
         失败行为: 断言不成立或输入非法时抛异常。
         """
-        from wbog.storage.json_files import write_json
+        from wbog.data.storage.json_files import write_json
 
         with tempfile.TemporaryDirectory() as directory:
             write_legacy_npz(directory, 2)
@@ -220,7 +220,7 @@ class TrajectoryArraysTests(unittest.TestCase):
         输出: 断言成立即通过或有返回值。
         失败行为: 断言不成立或输入非法时抛异常。
         """
-        from wbog.contracts.trajectory_records import TrajectoryRecorder
+        from wbog.core.contracts.trajectory_records import TrajectoryRecorder
 
         self.assertIsInstance(
             LayoutDrivenTrajectoryRecorder(FakeLayout(), "generation"), TrajectoryRecorder

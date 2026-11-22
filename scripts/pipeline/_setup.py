@@ -21,7 +21,7 @@ def load_source_seed(source_directory: str | Path, episode: int | None = None):
     """
     import json
 
-    from wbog.config.seed_manifest import load_seed_manifest
+    from wbog.data.config.seed_manifest import load_seed_manifest
 
     directory = Path(source_directory)
     summary = json.loads((directory / "summary.json").read_text())
@@ -46,7 +46,7 @@ def load_task_components(seed, task_config=None):
     失败行为:
       · 任务清单缺失或字段非法时抛 ``TaskManifestError``；未知任务类型抛 ``UnknownTaskTypeError``。
     """
-    from wbog.config.task_manifest import load_task_manifest
+    from wbog.data.config.task_manifest import load_task_manifest
     from wbog.tasks.task_registry import load_task_components as build_components
 
     path = task_config or seed.task_config or DEFAULT_TASK_CONFIG
@@ -63,7 +63,7 @@ def environment_config(seed, resolution: int = 256):
     输出: 返回可直接交给运行时工厂的配置字典。
     失败行为: 平台路径缺失或清单字段非法时抛 ``SeedManifestError``。
     """
-    from wbog.config.seed_manifest import build_behavior_environment_config
+    from wbog.data.config.seed_manifest import build_behavior_environment_config
 
     return build_behavior_environment_config(
         resolution=resolution, instance_id=seed.instance_id, manifest=seed,

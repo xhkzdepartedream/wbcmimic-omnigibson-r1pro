@@ -12,16 +12,16 @@ class BehaviorSceneRestoreImportsTest(unittest.TestCase):
     """验证关节常量导入路径已迁移。"""
 
     def test_imports_joint_constants_from_new_module(self):
-        """恢复模块从 wbog.robots.r1pro_kinematics 导入两个关节常量。
+        """恢复模块从 wbog.runtime.robots.r1pro_kinematics 导入两个关节常量。
 
         失败行为: 断言不成立时抛 AssertionError。
         """
         root = pathlib.Path(__file__).resolve().parents[2]
-        source = (root / "wbog" / "sim" / "behavior_scene_restore.py").read_text(
+        source = (root / "wbog" / "runtime" / "sim" / "behavior_scene_restore.py").read_text(
             encoding="utf-8"
         )
         self.assertIn(
-            "from wbog.robots.r1pro_kinematics import "
+            "from wbog.runtime.robots.r1pro_kinematics import "
             "ARM_JOINT_NAMES, TRUNK_JOINT_NAMES",
             source,
         )
@@ -32,7 +32,7 @@ class BehaviorSceneRestoreImportsTest(unittest.TestCase):
         失败行为: 断言不成立时抛 AssertionError。
         """
         root = pathlib.Path(__file__).resolve().parents[2]
-        source = (root / "wbog" / "sim" / "behavior_scene_restore.py").read_text(
+        source = (root / "wbog" / "runtime" / "sim" / "behavior_scene_restore.py").read_text(
             encoding="utf-8"
         )
         self.assertNotIn("from wbog.robot_model", source)

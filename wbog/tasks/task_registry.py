@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from typing import Callable, Mapping
 
-from wbog.contracts.task_configuration import TaskManifestView
-from wbog.contracts.task_hooks import TaskComponents
+from wbog.core.contracts.task_configuration import TaskManifestView
+from wbog.core.contracts.task_hooks import TaskComponents
 
 
 class UnknownTaskTypeError(RuntimeError):

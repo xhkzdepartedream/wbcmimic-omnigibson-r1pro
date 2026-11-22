@@ -7,8 +7,8 @@ import unittest
 
 import numpy as np
 
-from wbog.contracts.task_hooks import TaskAssessment
-from wbog.contracts.trajectory_records import (
+from wbog.core.contracts.task_hooks import TaskAssessment
+from wbog.core.contracts.trajectory_records import (
     ArrayFieldSpec,
     IntegrityReport,
     TrajectoryArrays,

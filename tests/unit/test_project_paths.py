@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import wbog.config.project_paths as pp
+import wbog.data.config.project_paths as pp
 
 
 class ProjectPathsTests(unittest.TestCase):

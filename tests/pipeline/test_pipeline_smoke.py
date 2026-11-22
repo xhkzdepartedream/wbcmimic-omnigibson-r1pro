@@ -14,7 +14,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from wbog.contracts.task_hooks import (
+from wbog.core.contracts.task_hooks import (
     InitializationBaseline,
     InitializationCheck,
     InitializationPlan,
@@ -22,9 +22,9 @@ from wbog.contracts.task_hooks import (
     TaskComponents,
     TaskSample,
 )
-from wbog.contracts.trajectory_records import ArrayFieldSpec, TrajectoryFormatError
-from wbog.pipelines.action_replay import replay_saved_environment_actions
-from wbog.pipelines.requests import ActionReplayRequest, GenerationRequest, SourceReplayRequest
+from wbog.core.contracts.trajectory_records import ArrayFieldSpec, TrajectoryFormatError
+from wbog.flows.pipelines.action_replay import replay_saved_environment_actions
+from wbog.flows.pipelines.requests import ActionReplayRequest, GenerationRequest, SourceReplayRequest
 
 N_ACTIONS = 4
 START_FRAME = 3
@@ -640,7 +640,7 @@ class PipelineSmokeTests(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
+        from wbog.flows.pipelines.trajectory_generation import generate_augmented_trajectory
 
         factory = FakeFactory()
         request = self._generation_request()
@@ -663,7 +663,7 @@ class PipelineSmokeTests(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
+        from wbog.flows.pipelines.trajectory_generation import generate_augmented_trajectory
 
         request = self._generation_request()
         request = type(request)(**{
@@ -693,7 +693,7 @@ class PipelineSmokeTests(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
+        from wbog.flows.pipelines.trajectory_generation import generate_augmented_trajectory
 
         factory = FakeFactory()
         result = generate_augmented_trajectory(
@@ -710,7 +710,7 @@ class PipelineSmokeTests(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
+        from wbog.flows.pipelines.trajectory_generation import generate_augmented_trajectory
 
         result = generate_augmented_trajectory(
             self._generation_request(), FakeFactory(), velocity_solver=_solver_fail,
@@ -725,7 +725,7 @@ class PipelineSmokeTests(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
+        from wbog.flows.pipelines.trajectory_generation import generate_augmented_trajectory
 
         result = generate_augmented_trajectory(
             self._generation_request(), FakeFactory(terminate_at=1), velocity_solver=_solver_ok,
@@ -740,7 +740,7 @@ class PipelineSmokeTests(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.pipelines.source_replay import replay_source_demonstration
+        from wbog.flows.pipelines.source_replay import replay_source_demonstration
 
         factory = FakeFactory()
         actions = np.zeros((END_FRAME, 23))
@@ -766,7 +766,7 @@ class PipelineSmokeTests(unittest.TestCase):
 
         失败行为: 断言不成立时抛 ``AssertionError``。
         """
-        from wbog.pipelines.trajectory_generation import generate_augmented_trajectory
+        from wbog.flows.pipelines.trajectory_generation import generate_augmented_trajectory
 
         factory = FakeFactory()
         generated = generate_augmented_trajectory(
@@ -799,7 +799,7 @@ class RealSampleRuntime:
         输出: 返回带柜体角色与两个帧的绑定。
         失败行为: 本方法不抛异常。
         """
-        from wbog.contracts.scene_entities import EntityRef, FrameRef, TaskBindings
+        from wbog.core.contracts.scene_entities import EntityRef, FrameRef, TaskBindings
 
         entity = EntityRef(object_name="cabinet_actual_007")
         return TaskBindings(
@@ -817,7 +817,7 @@ class RealSampleRuntime:
         输出: 返回 ``TaskSample``，含任务字段与 ``Open`` 谓词。
         失败行为: 本方法不抛异常。
         """
-        from wbog.contracts.task_hooks import TaskSample
+        from wbog.core.contracts.task_hooks import TaskSample
 
         self.samples += 1
         x = float(robot_state.base_pose_world[0, 3])
@@ -864,7 +864,7 @@ def _write_real_layout_generation(directory: Path, steps: int = 3) -> None:
     """
     import json
 
-    from wbog.storage.scene_snapshots import save_scene_snapshots
+    from wbog.data.storage.scene_snapshots import save_scene_snapshots
 
     directory.mkdir(parents=True, exist_ok=True)
     n = steps + 1
@@ -906,9 +906,9 @@ class ReplayJudgementInputTests(unittest.TestCase):
         """
         import tempfile
 
-        from wbog.config.task_manifest import load_task_manifest
-        from wbog.pipelines.action_replay import replay_saved_environment_actions
-        from wbog.pipelines.requests import ActionReplayRequest
+        from wbog.data.config.task_manifest import load_task_manifest
+        from wbog.flows.pipelines.action_replay import replay_saved_environment_actions
+        from wbog.flows.pipelines.requests import ActionReplayRequest
         from wbog.tasks.close_drawer import build_close_drawer_components
 
         root = Path(tempfile.mkdtemp(prefix="wbog_replay_judgement_"))
@@ -916,7 +916,7 @@ class ReplayJudgementInputTests(unittest.TestCase):
         _write_real_layout_generation(generation)
         manifest = load_task_manifest("configs/tasks/close_drawer_r05.yaml")
         real = build_close_drawer_components(manifest)
-        from wbog.contracts.task_hooks import TaskComponents
+        from wbog.core.contracts.task_hooks import TaskComponents
 
         components = TaskComponents(
             runtime_factory=lambda task: RealSampleRuntime(),

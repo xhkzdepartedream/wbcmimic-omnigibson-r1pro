@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""位置扫描入口：解析参数、按顺序驱动 ``wbog.batch.position_sweep`` 的状态机。
+"""位置扫描入口：解析参数、按顺序驱动 ``wbog.flows.batch.position_sweep`` 的状态机。
 
 ``--rebuild`` 只重读磁盘上已有的文件，不启动任何阶段、不重写任何运行目录，
 用于在整理或迁移之后核对保留结果仍然自洽。``--retained-seed`` 必须与它搭配，
@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from wbog.batch.position_sweep import (
+from wbog.flows.batch.position_sweep import (
     INFRASTRUCTURE_PREFIX,
     load_json,
     rebuild_rows,
@@ -23,7 +23,7 @@ from wbog.batch.position_sweep import (
     scan_one,
     write_outputs,
 )
-from wbog.config.project_paths import RUNS
+from wbog.data.config.project_paths import RUNS
 
 
 def main():
