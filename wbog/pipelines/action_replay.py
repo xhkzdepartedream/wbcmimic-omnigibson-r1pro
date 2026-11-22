@@ -20,10 +20,10 @@ from wbog.contracts.trajectory_records import (
 )
 from wbog.pipelines.requests import ActionReplayRequest
 from wbog.pipelines.requests import RunResult
+from wbog.pipelines.runtime_factory import close_pipeline_runtime
 from wbog.robots.r1pro_state import capture_robot_state
 from wbog.sim.omnigibson_session import (
     capture_simulation_snapshot,
-    close_simulation_session,
     restore_simulation_snapshot,
     step_environment_action,
 )
@@ -120,20 +120,6 @@ def _validate_identity(request: ActionReplayRequest, generation_context: Mapping
             f"{generation_context.get('artifact_layout_id')} "
             f"request.task.artifact_layout_id={request.task.artifact_layout_id}"
         )
-
-
-def _close_runtime(runtime) -> None:
-    """关闭一次运行持有的会话，兼容测试假会话的 ``close`` 方法。
-
-    输入: runtime: 带 ``session`` 属性的运行对象。
-    失败行为: 会话关闭失败时异常原样抛出。
-    """
-    session = getattr(runtime, "session", runtime)
-    close = getattr(session, "close", None)
-    if callable(close):
-        close()
-    else:
-        close_simulation_session(session)
 
 
 def validate_replay_input(original, saved_states) -> np.ndarray:
@@ -335,7 +321,7 @@ def replay_saved_environment_actions(request, runtime_factory):
         else:
             write_json(f"{out_dir}/summary.json", summary)
         if runtime is not None:
-            _close_runtime(runtime)
+            close_pipeline_runtime(runtime)
     if loop_error is not None:
         raise loop_error
     return RunResult(

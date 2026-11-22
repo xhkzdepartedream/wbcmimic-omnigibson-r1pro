@@ -16,6 +16,7 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 
 from wbog.contracts.task_hooks import InitializationRequest
+from wbog.storage.behavior_r1pro_demonstrations import source_controlled_positions
 from wbog.storage.json_files import write_json
 
 #: 位姿/关节回读与首个基线比较的默认容差，沿用生成链路源刷新校验口径。
@@ -223,22 +224,9 @@ def _default_close_runtime(runtime):
     输入: runtime: 批筛运行时。
     失败行为: 关闭失败时异常原样抛出。
     """
-    from wbog.pipelines.trajectory_generation import _close_runtime
+    from wbog.pipelines.runtime_factory import close_pipeline_runtime
 
-    return _close_runtime(runtime)
-
-
-def _controlled_positions(source_state):
-    """从 61 维源状态取 18 维受控关节位置。
-
-    输入: source_state: 源状态向量。
-    输出: 形状 (18,) 的浮点数组。
-    失败行为: 维度不足时抛 ``IndexError``。
-    """
-    values = np.asarray(source_state, dtype=np.float64)
-    return np.concatenate([
-        values[53:57], values[3:10], values[28:35],
-    ])
+    return close_pipeline_runtime(runtime)
 
 
 def _safe_candidate_id(raw_id: str, used: set[str]) -> str:
@@ -439,7 +427,7 @@ def screen_room_candidates(request: RoomScreeningRequest, **dependencies):
                 ))
                 joint_error = float(np.max(np.abs(
                     np.asarray(state.controlled_joint_positions, dtype=np.float64).reshape(-1)
-                    - _controlled_positions(source_states[start_frame])
+                    - source_controlled_positions(source_states[start_frame])
                 )))
                 anchor = np.asarray(
                     task_runtime.read_augmentation_anchor_world(runtime.scene, bindings),

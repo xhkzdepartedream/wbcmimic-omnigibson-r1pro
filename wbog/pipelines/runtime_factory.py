@@ -110,3 +110,19 @@ def create_production_runtime(*, environment_config: Mapping[str, Any],
         close_simulation_session(session)
         raise
     return ProductionRuntime(scene=scene, robot=robot, session=session)
+
+
+def close_pipeline_runtime(runtime) -> None:
+    """关闭一次运行持有的会话，兼容测试假会话的 ``close`` 方法。
+
+    输入: runtime: 带 ``session`` 属性的运行对象；``session`` 可为会话或替身。
+    失败行为: 关闭过程抛出的异常向上传播。
+    """
+    from wbog.sim.omnigibson_session import close_simulation_session
+
+    session = getattr(runtime, "session", runtime)
+    close = getattr(session, "close", None)
+    if callable(close):
+        close()
+    else:
+        close_simulation_session(session)

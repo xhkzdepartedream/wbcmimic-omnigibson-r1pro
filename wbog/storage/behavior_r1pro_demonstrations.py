@@ -83,3 +83,18 @@ def select_seed_for_episode(
     失败行为: episode 不受支持或清单非法时抛 ``SeedManifestError``。
     """
     return load_seed_manifest(episode, project_root=project_root)
+
+
+#: 61 维源状态里 18 个受控关节的分段，顺序为躯干 4 + 左臂 7 + 右臂 7。
+SOURCE_CONTROLLED_SLICES = ((53, 57), (3, 10), (28, 35))
+
+
+def source_controlled_positions(source_state) -> np.ndarray:
+    """从 61 维源状态里取出 18 维受控关节位置。
+
+    输入: source_state: 形状 (61,) 的源状态。
+    输出: 返回形状 (18,) 的受控关节位置，顺序为躯干 4 + 左臂 7 + 右臂 7。
+    失败行为: 数组维度不足时抛 ``IndexError``。
+    """
+    values = np.asarray(source_state, dtype=np.float64)
+    return np.concatenate([values[a:b] for a, b in SOURCE_CONTROLLED_SLICES])

@@ -13,6 +13,7 @@ import json
 import numpy as np
 
 from wbog.robots.r1pro_kinematics import ARM_JOINT_NAMES, TRUNK_JOINT_NAMES
+from wbog.storage.json_files import to_numpy_array as to_numpy
 
 from .omnigibson_scene_access import OmniGibsonSceneAccess
 from .r1pro_robot_runtime import R1ProRobotRuntime
@@ -25,18 +26,6 @@ ROBOT_POSES_KEY = "robot_poses"
 
 #: 恢复后用于刷新空间状态缓存的仿真步数，与成功恢复的那次运行保持一致。
 REFRESH_STEPS = 2
-
-
-def to_numpy(value):
-    """把张量或数组转成 float64 的 NumPy 数组。
-
-    输入: value: 带 ``detach`` 的张量、带 ``tolist`` 的对象或任意可转换值。
-    输出: 返回 float64 的 ``np.ndarray``。
-    失败行为: 输入无法转换为数值数组时抛 ``TypeError`` 或 ``ValueError``。
-    """
-    if hasattr(value, "detach"):
-        return value.detach().cpu().numpy().astype(np.float64)
-    return np.asarray(value, dtype=np.float64)
 
 
 def restore_behavior_source_scene(env, source_state, tro_state_path, instance_id=188,

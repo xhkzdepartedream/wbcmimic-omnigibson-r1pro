@@ -15,14 +15,13 @@ import numpy as np
 from wbog.contracts.trajectory_records import RunContext, make_run_context, merge_execution_summary
 from wbog.pipelines.requests import SourceReplayRequest
 from wbog.pipelines.requests import RunResult
+from wbog.pipelines.runtime_factory import close_pipeline_runtime
 from wbog.robots.r1pro_state import END_EFFECTOR_ARMS, capture_robot_state
 from wbog.media.rgb_video_export import save_rgb_frame
+from wbog.storage.behavior_r1pro_demonstrations import source_controlled_positions
 from wbog.storage.json_files import write_json
 from wbog.storage.scene_snapshots import save_scene_snapshots
 from wbog.storage.trajectory_arrays import make_trajectory_recorder
-
-#: 源状态数组里 18 个受控关节的分段，顺序与 ``RobotState.controlled_joint_positions`` 一致。
-SOURCE_CONTROLLED_SLICES = ((53, 57), (3, 10), (28, 35))
 
 #: 源状态数组里左右末端相对位置的起点。
 SOURCE_RELATIVE_EEF_OFFSETS = (17, 42)
@@ -40,17 +39,6 @@ DIVERGENCE_WINDOW = 600
 DIVERGENCE_TOLERANCE_M = 0.10
 
 
-def _source_controlled_positions(source_state: np.ndarray) -> np.ndarray:
-    """从 61 维源状态里取出 18 维受控关节位置。
-
-    输入: source_state: 形状 (61,) 的源状态。
-    输出: 返回形状 (18,) 的受控关节位置，顺序为躯干 4 + 左臂 7 + 右臂 7。
-    失败行为: 数组维度不足时抛 ``IndexError``。
-    """
-    values = np.asarray(source_state, dtype=np.float64)
-    return np.concatenate([values[a:b] for a, b in SOURCE_CONTROLLED_SLICES])
-
-
 def _build_context(request: SourceReplayRequest, controller_contract=None) -> RunContext:
     """从源回放请求构造运行上下文；控制契约来自本次运行的机器人（若可用）。"""
     return make_run_context(
@@ -58,22 +46,6 @@ def _build_context(request: SourceReplayRequest, controller_contract=None) -> Ru
         control_dt_s=float(getattr(request.seed, "control_dt_s", 0.0) or (1.0 / 30.0)),
         controller_contract=controller_contract,
     )
-
-
-def _close_runtime(runtime) -> None:
-    """关闭一次运行持有的会话，兼容测试假会话的 ``close`` 方法。
-
-    输入: runtime: 运行时对象，``session`` 可为会话或替身。
-    失败行为: 关闭过程抛出的异常向上传播。
-    """
-    from wbog.sim.omnigibson_session import close_simulation_session
-
-    session = getattr(runtime, "session", runtime)
-    close = getattr(session, "close", None)
-    if callable(close):
-        close()
-    else:
-        close_simulation_session(session)
 
 
 def _head_camera(robot):
@@ -197,7 +169,7 @@ def replay_source_demonstration(request, runtime_factory, demonstration_loader=N
         first_state = capture_robot_state(runtime.robot)
         first_sample = task_runtime.capture_task_sample(runtime.scene, first_state, bindings)
         recorder.append_initial_state(first_state, first_sample, None)
-        expected = _source_controlled_positions(source_states[0])
+        expected = source_controlled_positions(source_states[0])
         summary["initial_actual_joint_max_error_rad"] = float(np.max(
             np.abs(first_state.controlled_joint_positions - expected)
         ))
@@ -354,7 +326,7 @@ def replay_source_demonstration(request, runtime_factory, demonstration_loader=N
         else:
             write_json(f"{out_dir}/summary.json", summary)
         if runtime is not None:
-            _close_runtime(runtime)
+            close_pipeline_runtime(runtime)
     if loop_error is not None:
         raise loop_error
     return RunResult(

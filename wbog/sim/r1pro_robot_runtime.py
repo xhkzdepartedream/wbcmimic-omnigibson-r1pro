@@ -14,66 +14,13 @@ from typing import Mapping
 import numpy as np
 
 from wbog.robots.r1pro_kinematics import ARM_JOINT_NAMES, BASE_JOINT_NAMES, TRUNK_JOINT_NAMES
-from wbog.geometry.rigid_transforms import matrix_to_quaternion_wxyz
-
-
-def to_numpy(value):
-    """把张量或数组转成 float64 的 NumPy 数组。
-
-    输入: value: 带 ``detach`` 的张量、带 ``tolist`` 的对象或任意可转换值。
-    输出: 返回 float64 的 ``np.ndarray``。
-    失败行为: 输入无法转换为数值数组时抛 ``TypeError`` 或 ``ValueError``。
-    """
-    if hasattr(value, "detach"):
-        return value.detach().cpu().numpy().astype(np.float64)
-    return np.asarray(value, dtype=np.float64)
-
-
-def quaternion_xyzw_to_wxyz(quat):
-    """把 OmniGibson 的 (x, y, z, w) 四元数转成 (w, x, y, z) 顺序。
-
-    输入: quat: 长度为 4 的四元数，顺序为 (x, y, z, w)。
-    输出: 返回 float64 数组，顺序为 (w, x, y, z)。
-    失败行为: 输入长度不是 4 时由 NumPy 广播规则抛出异常。
-    """
-    q = np.asarray(quat, dtype=np.float64)
-    return np.array([q[3], q[0], q[1], q[2]])
-
-
-def quaternion_wxyz_to_xyzw(quat):
-    """把 (w, x, y, z) 四元数转成 OmniGibson 的 (x, y, z, w) 顺序。
-
-    输入: quat: 长度为 4 的四元数，顺序为 (w, x, y, z)。
-    输出: 返回 float64 数组，顺序为 (x, y, z, w)。
-    失败行为: 输入长度不是 4 时由 NumPy 广播规则抛出异常。
-    """
-    q = np.asarray(quat, dtype=np.float64)
-    return np.array([q[1], q[2], q[3], q[0]])
-
-
-def pose_matrix_from_xyzw(position, quat_xyzw):
-    """用平移加 (x, y, z, w) 四元数构造 4x4 世界位姿矩阵。
-
-    输入:
-      · position: 长度为 3 的平移，单位 m。
-      · quat_xyzw: 长度为 4 的四元数，顺序为 (x, y, z, w)。
-    输出: 返回 (4, 4) float64 刚体变换矩阵。
-    失败行为: 四元数零模或输入形状不符时抛出线性代数相关异常。
-    """
-    w, x, y, z = quaternion_xyzw_to_wxyz(quat_xyzw)
-    norm = np.sqrt(w * w + x * x + y * y + z * z)
-    if norm == 0:
-        raise ValueError("zero quaternion")
-    w, x, y, z = w / norm, x / norm, y / norm, z / norm
-    rotation = np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-    ], dtype=np.float64)
-    matrix = np.eye(4, dtype=np.float64)
-    matrix[:3, :3] = rotation
-    matrix[:3, 3] = np.asarray(position, dtype=np.float64)
-    return matrix
+from wbog.geometry.rigid_transforms import (
+    matrix_to_quaternion_wxyz,
+    pose_to_matrix_xyzw,
+    quaternion_wxyz_to_xyzw,
+    quaternion_xyzw_to_wxyz,
+)
+from wbog.storage.json_files import to_numpy_array as to_numpy
 
 
 def to_jsonable(value, depth=0):
@@ -238,11 +185,11 @@ class R1ProRobotRuntime:
         grip = {}
         for arm in ("left", "right"):
             p, o = self.robot.eef_links[arm].get_position_orientation()
-            eef[arm] = pose_matrix_from_xyzw(to_numpy(p), to_numpy(o))
+            eef[arm] = pose_to_matrix_xyzw(to_numpy(p), to_numpy(o))
             link_position, link_orientation = self.robot.links[f"{arm}_gripper_link"].get_position_orientation()
-            grip[arm] = pose_matrix_from_xyzw(to_numpy(link_position), to_numpy(link_orientation))
+            grip[arm] = pose_to_matrix_xyzw(to_numpy(link_position), to_numpy(link_orientation))
         return {
-            "T_world_base": pose_matrix_from_xyzw(base_pos, base_quat),
+            "T_world_base": pose_to_matrix_xyzw(base_pos, base_quat),
             "base_pos": base_pos,
             "base_quat_xyzw": base_quat,
             "base_quat_wxyz": quaternion_xyzw_to_wxyz(base_quat),
@@ -423,7 +370,7 @@ class R1ProRobotRuntime:
         失败行为: 机器人缺少该方法或臂名非法时异常原样抛出，不回退世界系位姿。
         """
         position, orientation = self.robot.get_relative_eef_pose(arm)
-        return pose_matrix_from_xyzw(to_numpy(position), to_numpy(orientation))
+        return pose_to_matrix_xyzw(to_numpy(position), to_numpy(orientation))
 
     def contact_pairs(self, other_objects, current_only=True):
         """读取双手夹爪 link 与给定物体之间的接触对。

@@ -19,6 +19,7 @@ from wbog.contracts.trajectory_records import RunContext, make_run_context, merg
 from wbog.control.whole_body_velocity_qp import solve_whole_body_velocity
 from wbog.pipelines.requests import GenerationRequest
 from wbog.pipelines.requests import RunResult
+from wbog.pipelines.runtime_factory import close_pipeline_runtime
 from wbog.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
 from wbog.robots.r1pro_state import (
     END_EFFECTOR_ARMS,
@@ -29,33 +30,19 @@ from wbog.media.rgb_video_export import save_rgb_frame
 from wbog.sim.initial_state_updates import execute_initial_state_plan
 from wbog.sim.omnigibson_session import (
     capture_simulation_snapshot,
-    close_simulation_session,
     restore_simulation_snapshot,
     step_environment_action,
 )
+from wbog.storage.behavior_r1pro_demonstrations import source_controlled_positions
 from wbog.storage.json_files import write_json
 from wbog.storage.scene_snapshots import read_snapshot_at
 from wbog.storage.trajectory_arrays import make_trajectory_recorder
-
-#: 源状态数组里 18 个受控关节的分段，顺序与 ``RobotState.controlled_joint_positions`` 一致。
-SOURCE_CONTROLLED_SLICES = ((53, 57), (3, 10), (28, 35))
 
 #: 每多少控制步打印进度并落盘一次。
 FLUSH_INTERVAL = 150
 
 #: 每多少控制步写一张进度图。
 IMAGE_INTERVAL = 15
-
-
-def _source_controlled_positions(source_state: np.ndarray) -> np.ndarray:
-    """从 61 维源状态里取出 18 维受控关节位置。
-
-    输入: source_state: 形状 (61,) 的源状态。
-    输出: 返回形状 (18,) 的受控关节位置。
-    失败行为: 数组维度不足时抛 ``IndexError``。
-    """
-    values = np.asarray(source_state, dtype=np.float64)
-    return np.concatenate([values[a:b] for a, b in SOURCE_CONTROLLED_SLICES])
 
 
 def end_effector_error(actual: np.ndarray, target: np.ndarray) -> tuple[float, float]:
@@ -238,20 +225,6 @@ def _initial_geometry(report: InitializationReport, translation, source_anchor,
     }
 
 
-def _close_runtime(runtime) -> None:
-    """关闭一次运行持有的会话，兼容测试假会话的 ``close`` 方法。
-
-    输入: runtime: 带 ``session`` 属性的运行对象。
-    失败行为: 会话关闭失败时异常原样抛出。
-    """
-    session = getattr(runtime, "session", runtime)
-    close = getattr(session, "close", None)
-    if callable(close):
-        close()
-    else:
-        close_simulation_session(session)
-
-
 def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solve_whole_body_velocity,
                                   source_restorer=None):
     """执行目标增广生成并保存轨迹、变换与执行摘要，不调用质量判定器。
@@ -358,7 +331,7 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
             first_state.base_pose_world[:3, 3] - np.asarray(source_base[start_frame])[:3, 3]
         ))
         joint_error = float(np.max(np.abs(
-            first_state.controlled_joint_positions - _source_controlled_positions(source_states[start_frame])
+            first_state.controlled_joint_positions - source_controlled_positions(source_states[start_frame])
         )))
         summary["restored_after_refresh_error"] = {"base_m": base_error, "joint_rad": joint_error}
         if base_error > 0.02 or joint_error > 0.03:
@@ -572,7 +545,7 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
         else:
             write_json(f"{out_dir}/summary.json", summary)
         if runtime is not None:
-            _close_runtime(runtime)
+            close_pipeline_runtime(runtime)
     return RunResult(
         status=status,
         run_directory=out_dir,
