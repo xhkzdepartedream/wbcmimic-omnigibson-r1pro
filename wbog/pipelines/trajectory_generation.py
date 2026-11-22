@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 import traceback
+from dataclasses import dataclass
 from typing import Any, Mapping
 
 import numpy as np
@@ -225,6 +226,365 @@ def _initial_geometry(report: InitializationReport, translation, source_anchor,
     }
 
 
+@dataclass(frozen=True)
+class _GenerationConfig:
+    """一次生成运行所需的区间、步数预算与求解阈值。"""
+
+    start_frame: int
+    end_frame: int
+    waypoint_count: int
+    position_tolerance: float
+    rotation_tolerance: float
+    max_waypoint_steps: int
+    slack_weight_cap: float
+    control_dt_s: float
+    max_steps: int
+
+
+@dataclass(frozen=True)
+class _SourceContext:
+    """阶段 1-2 产出的源侧上下文。"""
+
+    runtime: Any
+    recorder: Any
+    actions: Any
+    targets: Any
+    source_states: Any
+    source_base: Any
+    restored_state: Any
+    source_anchor: Any
+    stable_grippers: dict
+    bindings: Any
+
+
+@dataclass(frozen=True)
+class _InitContext:
+    """阶段 3-5 产出的初始化后上下文。"""
+
+    transformed: Any
+    first_state: Any
+    first_sample: Any
+    initial_snapshot: Any
+    t_init_done: float
+
+
+def _resolve_generation_config(request) -> _GenerationConfig:
+    """从请求解析区间、阈值与步数预算。
+
+    输入: request: ``GenerationRequest``。
+    输出: 返回 ``_GenerationConfig``。
+    失败行为: 段区间或路点配置非法时由 ``int``/``float`` 抛错。
+    """
+    waypoint_config = dict(request.waypoint_config or {})
+    start_frame, end_frame = int(request.segment[0]), int(request.segment[1])
+    waypoint_count = max(0, end_frame - start_frame)
+    # 旧入口的总步数预算：按源时长给 3 倍余量，下限 60 s、上限 600 s，再换成控制步。
+    budget_s = min(600.0, max(60.0, 3.0 * waypoint_count / 30.0 + 30.0))
+    return _GenerationConfig(
+        start_frame=start_frame,
+        end_frame=end_frame,
+        waypoint_count=waypoint_count,
+        position_tolerance=float(waypoint_config.get("waypoint_position_tolerance", 0.010)),
+        rotation_tolerance=float(waypoint_config.get("waypoint_rotation_tolerance", np.deg2rad(3.0))),
+        max_waypoint_steps=int(waypoint_config.get("max_waypoint_steps", 150)),
+        slack_weight_cap=float(waypoint_config.get("slack_weight_cap", 1000.0)),
+        control_dt_s=float(waypoint_config.get("control_dt_s", 1.0 / 30.0)),
+        max_steps=int(waypoint_config.get("max_steps", budget_s * 30.0)),
+    )
+
+
+def _initial_summary(request, cfg: _GenerationConfig) -> dict[str, object]:
+    """构造运行的初始摘要。
+
+    输入: request: 生成请求；cfg: 解析后的运行配置。
+    输出: 返回初始摘要字典；非恒等增广时 stage 记为 ``WBC_AUGMENTATION``。
+    失败行为: 不抛异常。
+    """
+    translation = [
+        float(value) for value in request.initialization_request.parameters.get(
+            "translation_world_m", (0.0, 0.0, 0.0)
+        )
+    ]
+    summary: dict[str, object] = {
+        "stage": "WBC_IDENTITY",
+        "status": "RUNNING",
+        "source": request.source_run_directory,
+        "source_episode": int(request.seed.episode),
+        "source_instance": int(request.seed.instance_id),
+        "segment": list(request.segment),
+        "target_semantics": "FK of source joint-position command at measured source base",
+        "whole_task_success": False,
+        "executed_actions": 0,
+        "completed_waypoints": 0,
+        "scope": "complete close-drawer subtask, not the complete BEHAVIOR episode",
+        "source_start_frame": cfg.start_frame,
+        "source_end_frame": cfg.end_frame,
+        "source_waypoints": cfg.waypoint_count,
+        "waypoint_position_tolerance_m": cfg.position_tolerance,
+        "translation": translation,
+        "max_steps": cfg.max_steps,
+    }
+    if (float(np.linalg.norm(translation)) > 0
+            or request.initialization_request.strategy_id != "identity"):
+        summary["stage"] = "WBC_AUGMENTATION"
+    return summary
+
+
+def _capture_state_and_q21(robot) -> tuple[Any, np.ndarray]:
+    """一次读取量测，返回机器人状态与 QP 用的 21 维 q，避免每步重复 read。
+
+    输入: robot: 提供 ``read`` / ``q21`` 的机器人运行时。
+    输出: 返回 ``(RobotState, q21)``，两者来自同一次 ``read``。
+    失败行为: 读取或整理失败时异常原样抛出。
+    """
+    reading = robot.read()
+    state = capture_robot_state(robot, reading=reading)
+    return state, np.asarray(robot.q21(reading), dtype=np.float64)
+
+
+def _restore_source(request, cfg, runtime, task_runtime, layout, out_dir, order, summary,
+                    source_restorer) -> _SourceContext:
+    """阶段 1-2：恢复源初态、加载起点快照刷新、校验并读取源锚点。
+
+    输入: 请求、配置、运行时、任务运行时、存档布局、输出目录、阶段顺序表、摘要、源恢复步骤。
+    输出: 返回恢复后的 ``_SourceContext``（含记录器与恢复后的运行时）。
+    失败行为: 区间非法、目标非有限、恢复偏差超限时抛 ``ValueError``/``RuntimeError``。
+    """
+    order.append("restore_source_initial_state")
+    actions, targets, source_states, source_base = _read_source_archive(request.source_run_directory)
+    if not 0 <= cfg.start_frame < cfg.end_frame <= min(len(actions), len(targets)):
+        raise ValueError("Invalid source segment")
+    targets = targets[cfg.start_frame:cfg.end_frame]
+    if not np.isfinite(targets).all():
+        raise ValueError("Bad source target range")
+    runtime = source_restorer(runtime, request.seed, source_states[0])
+    bindings = task_runtime.bind_task_entities(runtime.scene, request.task)
+    recorder = make_trajectory_recorder(layout, "generation")
+    write_json(f"{out_dir}/config.json", dict(request.environment_config))
+    order.append("load_source_snapshot")
+    restore_simulation_snapshot(runtime.session, _read_snapshot_at(
+        request.source_run_directory, cfg.start_frame), serialized=True)
+    # load_state 之后必须走一步仿真，OG 的空间状态缓存才会刷新；用紧邻的上一条源指令。
+    step_environment_action(runtime.session, np.asarray(actions[max(0, cfg.start_frame - 1)]), 1)
+
+    order.append("verify_source_refresh")
+    first_state = capture_robot_state(runtime.robot)
+    base_error = float(np.linalg.norm(
+        first_state.base_pose_world[:3, 3] - np.asarray(source_base[cfg.start_frame])[:3, 3]
+    ))
+    joint_error = float(np.max(np.abs(
+        first_state.controlled_joint_positions
+        - source_controlled_positions(source_states[cfg.start_frame])
+    )))
+    summary["restored_after_refresh_error"] = {"base_m": base_error, "joint_rad": joint_error}
+    if base_error > 0.02 or joint_error > 0.03:
+        raise RuntimeError("Snapshot restoration mismatch")
+    order.append("read_source_anchor")
+    source_anchor = np.asarray(
+        task_runtime.read_augmentation_anchor_world(runtime.scene, bindings), dtype=float
+    )
+    stable_grippers = {
+        arm: finger_command_from_action(actions[cfg.start_frame], runtime.robot, arm)
+        for arm in END_EFFECTOR_ARMS
+    }
+    return _SourceContext(
+        runtime=runtime, recorder=recorder, actions=actions, targets=targets,
+        source_states=source_states, source_base=source_base, restored_state=first_state,
+        source_anchor=source_anchor, stable_grippers=stable_grippers, bindings=bindings,
+    )
+
+
+def _initialize_and_transform(request, cfg, runtime, task_runtime, initializer, source, recorder,
+                              out_dir, order, summary, phase_wall, t_restore_done) -> _InitContext:
+    """阶段 3-5：任务初始化、重读锚点、目标变换、记录初始化后首状态与首快照。
+
+    输入: 请求、配置、运行时、任务运行时、初始化器、源上下文、记录器、输出目录、阶段顺序表、
+          摘要、分阶段墙钟、恢复完成时间。
+    输出: 返回 ``_InitContext``。
+    失败行为: 初始化被拒时抛 ``RuntimeError``。
+    """
+    order.append("task_initialization")
+    baseline = initializer.capture_initialization_baseline(runtime.scene, source.bindings)
+    # 零是合法种子；随机策略缺种子时由初始化器在写入场景前抛出，这里不静默补 0。
+    seed = request.initialization_request.random_seed
+    generator = np.random.default_rng(0 if seed is None else seed)
+    plan = initializer.plan_initial_state_updates(baseline, request.initialization_request, generator)
+    report = execute_initial_state_plan(
+        runtime.scene, runtime.robot, request.initialization_request, plan, initializer,
+        source.bindings, baseline, source.stable_grippers,
+    )
+    write_json(f"{out_dir}/initialization.json", _initialization_archive(
+        report, plan, baseline, request.initialization_request, source.restored_state.base_pose_world))
+    summary["initialization"] = {"valid": bool(report.valid), "reason": report.reason}
+    t_init_done = time.monotonic()
+    if t_restore_done is not None:
+        phase_wall["initialization_s"] = t_init_done - t_restore_done
+    if not report.valid:
+        raise RuntimeError(f"Initialization rejected: {report.reason}")
+
+    order.append("reread_actual_anchor")
+    target_anchor = np.asarray(
+        task_runtime.read_augmentation_anchor_world(runtime.scene, source.bindings), dtype=float
+    )
+    transformed = np.stack([
+        transform_end_effector_targets(source.targets[:, arm], source.source_anchor, target_anchor)
+        for arm in range(2)
+    ], axis=1)
+    write_json(f"{out_dir}/initial_geometry.json", _initial_geometry(
+        report, summary["translation"], source.source_anchor, target_anchor, source.stable_grippers))
+    np.savez_compressed(
+        f"{out_dir}/seed_targets.npz",
+        source_targets=source.targets,
+        transformed_targets=transformed,
+        source_object_world=source.source_anchor,
+        target_object_world=target_anchor,
+    )
+
+    order.append("record_initial_state")
+    first_state = capture_robot_state(runtime.robot)
+    first_sample = task_runtime.capture_task_sample(runtime.scene, first_state, source.bindings)
+    initial_snapshot = np.asarray(capture_simulation_snapshot(runtime.session, serialized=True))
+    recorder.append_initial_state(first_state, first_sample, initial_snapshot)
+    return _InitContext(
+        transformed=transformed, first_state=first_state, first_sample=first_sample,
+        initial_snapshot=initial_snapshot, t_init_done=t_init_done,
+    )
+
+
+def _solve_waypoints(request, cfg, runtime, task_runtime, recorder, source, init, velocity_solver,
+                     out_dir, order, summary, phase_wall, contract_holder, contact_events, start):
+    """阶段 6：逐路点求解、执行、记录，直到全部路点收敛或命中步数上限。
+
+    输入: 请求、配置、运行时、任务运行时、记录器、源/初始化上下文、求解器、输出目录、
+          阶段顺序表、摘要、分阶段墙钟、契约持有器、接触事件表、开始时间。
+    输出: 无返回值；成功时把 ``summary`` 标记为 ``COMPLETED``。
+    失败行为: 求解失败、超步数、超路点步数或环境终止时抛 ``RuntimeError``。
+    """
+    from wbog.control.whole_body_velocity_qp import WholeBodyQpConfig
+
+    model = runtime.robot.kinematic_model
+    controller_contract = runtime.robot.controller_contract
+    contract_holder["contract"] = controller_contract
+    write_json(f"{out_dir}/wbc_config.json", {
+        "dt": cfg.control_dt_s, "slack_weight_cap": cfg.slack_weight_cap,
+        "waypoint_position_tolerance_m": cfg.position_tolerance,
+        "waypoint_rotation_tolerance_rad": cfg.rotation_tolerance,
+        "max_waypoint_steps": cfg.max_waypoint_steps, "max_steps": cfg.max_steps,
+    })
+    qp_config = WholeBodyQpConfig(dt=cfg.control_dt_s, slack_weight_cap=cfg.slack_weight_cap)
+    contact_events.append({
+        "step": 0, "contacts": [dict(event) for event in (init.first_sample.contact_events or ())],
+    })
+    head = next(
+        (sensor for name, sensor in runtime.session.robot.sensors.items() if "zed_link" in name), None
+    )
+    max_equality = max_bound = 0.0
+    executed = int(summary.get("executed_actions", 0))
+
+    def image(step: int) -> None:
+        """写一张头部相机进度图。
+
+        输入: step: 已执行动作数，用作文件名。
+        失败行为: 相机取值或写文件失败时异常向上抛出。
+        """
+        if not request.save_frames or head is None:
+            return
+        observation, _ = head.get_obs()
+        save_rgb_frame(
+            f"{out_dir}/frames/{step:06d}.png",
+            np.asarray(observation["rgb"])[..., :3],
+        )
+
+    def flush() -> None:
+        """把已完成部分写入磁盘。
+
+        失败行为: 记录器或 JSON 写入失败时异常向上抛出。
+        """
+        summary["executed_actions"] = int(executed)
+        summary["wall_seconds"] = time.monotonic() - start
+        summary["execution_order"] = list(order)
+        if recorder is not None:
+            recorder.save_partial_run_artifacts(
+                out_dir, summary,
+                _build_context(request, cfg.control_dt_s, contract_holder["contract"]))
+        write_json(f"{out_dir}/contact_events.json", contact_events)
+
+    last_sample = init.first_sample
+    image(0)
+    order.append("solve_waypoints")
+    for waypoint_index, pair in enumerate(init.transformed):
+        goals = {arm: pair[index] for index, arm in enumerate(END_EFFECTOR_ARMS)}
+        source_frame = cfg.start_frame + waypoint_index
+        grippers = {
+            arm: finger_command_from_action(source.actions[source_frame], runtime.robot, arm)
+            for arm in END_EFFECTOR_ARMS
+        }
+        for _attempt in range(cfg.max_waypoint_steps):
+            if executed >= cfg.max_steps:
+                raise RuntimeError("EPISODE_TIME_LIMIT")
+            state, q21 = _capture_state_and_q21(runtime.robot)
+            solution = velocity_solver(model, qp_config, state.base_pose_world, q21, goals)
+            if solution.get("status") != "SOLVED" or solution.get("u") is None:
+                summary["solver_failure"] = dict(solution)
+                raise RuntimeError(f"SOLVER_{solution.get('status')}")
+            action = map_body_velocity_to_environment_action(
+                state, solution["u"], controller_contract, cfg.control_dt_s, grippers,
+            )
+            terminated, truncated = runtime.robot.act(action)
+            next_state = capture_robot_state(runtime.robot)
+            next_sample = task_runtime.capture_task_sample(runtime.scene, next_state, source.bindings)
+            snapshot = np.asarray(capture_simulation_snapshot(runtime.session, serialized=True))
+            recorder.append_executed_step(
+                action, next_state, next_sample, snapshot, {
+                    "targets": np.asarray(pair),
+                    "u": np.asarray(solution["u"]),
+                    "source_frame": np.asarray(source_frame),
+                },
+            )
+            contact_events.append({
+                "step": executed + 1,
+                "contacts": [dict(event) for event in (next_sample.contact_events or ())],
+            })
+            executed += 1
+            summary["executed_actions"] = executed
+            max_equality = max(max_equality, float(solution.get("eq_residual", 0.0)))
+            max_bound = max(max_bound, float(solution.get("bound_violation", 0.0)))
+            errors = [
+                end_effector_error(next_state.eef_poses_world[index], pair[index])
+                for index in range(2)
+            ]
+            if executed % IMAGE_INTERVAL == 0:
+                image(executed)
+            last_sample = next_sample
+            if executed % FLUSH_INTERVAL == 0:
+                summary["completed_waypoints"] = waypoint_index
+                flush()
+            if terminated or truncated:
+                raise RuntimeError("ENVIRONMENT_TERMINATED")
+            if all(
+                position <= cfg.position_tolerance and rotation <= cfg.rotation_tolerance
+                for position, rotation in errors
+            ):
+                break
+        else:
+            summary["failed_waypoint"] = {
+                "source_frame": source_frame,
+                "errors": [[float(a), float(b)] for a, b in errors],
+            }
+            raise RuntimeError("WAYPOINT_TIME_LIMIT")
+        summary["completed_waypoints"] = waypoint_index + 1
+    image(executed)
+    merge_execution_summary(
+        summary, request.components.artifact_layout.encode_execution_summary(last_sample))
+    summary.update(
+        status="COMPLETED",
+        max_qp_equality_residual=max_equality,
+        max_qp_bound_violation=max_bound,
+    )
+    if init.t_init_done is not None:
+        phase_wall["generation_s"] = time.monotonic() - init.t_init_done
+
+
 def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solve_whole_body_velocity,
                                   source_restorer=None):
     """执行目标增广生成并保存轨迹、变换与执行摘要，不调用质量判定器。
@@ -241,293 +601,62 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
         from wbog.pipelines.source_restore import restore_source_demonstration_initial_state
         source_restorer = restore_source_demonstration_initial_state
 
+    cfg = _resolve_generation_config(request)
     out_dir = request.output_directory
     if request.save_frames:
         import os
         os.makedirs(f"{out_dir}/frames", exist_ok=True)
     order: list[str] = []
-    summary: dict[str, object] = {
-        "stage": "WBC_IDENTITY",
-        "status": "RUNNING",
-        "source": request.source_run_directory,
-        "source_episode": int(request.seed.episode),
-        "source_instance": int(request.seed.instance_id),
-        "segment": list(request.segment),
-        "target_semantics": "FK of source joint-position command at measured source base",
-        "whole_task_success": False,
-        "executed_actions": 0,
-        "completed_waypoints": 0,
-        "scope": "complete close-drawer subtask, not the complete BEHAVIOR episode",
-    }
+    summary = _initial_summary(request, cfg)
     artifact_paths: dict[str, str] = {}
-    waypoint_config = dict(request.waypoint_config or {})
-    position_tolerance = float(waypoint_config.get("waypoint_position_tolerance", 0.010))
-    rotation_tolerance = float(waypoint_config.get("waypoint_rotation_tolerance", np.deg2rad(3.0)))
-    max_waypoint_steps = int(waypoint_config.get("max_waypoint_steps", 150))
-    slack_weight_cap = float(waypoint_config.get("slack_weight_cap", 1000.0))
-    control_dt_s = float(waypoint_config.get("control_dt_s", 1.0 / 30.0))
     start = time.monotonic()
     phase_wall: dict[str, float] = {}
-    t_restore_done: float | None = None
-    t_init_done: float | None = None
     runtime = None
     recorder = None
-    executed = 0
     contract_holder: dict[str, Any] = {"contract": None}
+    contact_events: list[dict[str, object]] = []
     status = "FAILED"
     error: str | None = None
-    start_frame, end_frame = int(request.segment[0]), int(request.segment[1])
-    waypoint_count = max(0, end_frame - start_frame)
-    # 旧入口的总步数预算：按源时长给 3 倍余量，下限 60 s、上限 600 s，再换成控制步。
-    budget_s = min(600.0, max(60.0, 3.0 * waypoint_count / 30.0 + 30.0))
-    max_steps = int(waypoint_config.get("max_steps", budget_s * 30.0))
-    summary.update(
-        source_start_frame=start_frame,
-        source_end_frame=end_frame,
-        source_waypoints=waypoint_count,
-        waypoint_position_tolerance_m=position_tolerance,
-        translation=[float(value) for value in request.initialization_request.parameters.get(
-            "translation_world_m", (0.0, 0.0, 0.0)
-        )],
-        max_steps=max_steps,
-    )
-    if (float(np.linalg.norm(summary["translation"])) > 0
-            or request.initialization_request.strategy_id != "identity"):
-        summary["stage"] = "WBC_AUGMENTATION"
 
     try:
         components = request.components
-        asset_descriptions = tuple(request.task.roles.values())
         runtime = runtime_factory(
             environment_config=request.environment_config,
-            asset_descriptions=asset_descriptions,
+            asset_descriptions=tuple(request.task.roles.values()),
         )
         task_runtime = components.runtime_factory(request.task)
         initializer = components.initializer_factory(request.task)
 
-        # 阶段 1：恢复源初态，加载源起点快照并用源上一动作刷新。
-        order.append("restore_source_initial_state")
-        actions, targets, source_states, source_base = _read_source_archive(
-            request.source_run_directory)
-        if not 0 <= start_frame < end_frame <= min(len(actions), len(targets)):
-            raise ValueError("Invalid source segment")
-        targets = targets[start_frame:end_frame]
-        if not np.isfinite(targets).all():
-            raise ValueError("Bad source target range")
-        runtime = source_restorer(runtime, request.seed, source_states[0])
-        bindings = task_runtime.bind_task_entities(runtime.scene, request.task)
-        recorder = make_trajectory_recorder(components.artifact_layout, "generation")
-        write_json(f"{out_dir}/config.json", dict(request.environment_config))
-        order.append("load_source_snapshot")
-        restore_simulation_snapshot(runtime.session, _read_snapshot_at(
-            request.source_run_directory, start_frame), serialized=True)
-        # load_state 之后必须走一步仿真，OG 的空间状态缓存才会刷新；用紧邻的上一条源指令。
-        step_environment_action(runtime.session, np.asarray(actions[max(0, start_frame - 1)]), 1)
-
-        # 阶段 2：刷新后误差校验；通过后才读源锚点。
-        order.append("verify_source_refresh")
-        first_state = capture_robot_state(runtime.robot)
-        base_error = float(np.linalg.norm(
-            first_state.base_pose_world[:3, 3] - np.asarray(source_base[start_frame])[:3, 3]
-        ))
-        joint_error = float(np.max(np.abs(
-            first_state.controlled_joint_positions - source_controlled_positions(source_states[start_frame])
-        )))
-        summary["restored_after_refresh_error"] = {"base_m": base_error, "joint_rad": joint_error}
-        if base_error > 0.02 or joint_error > 0.03:
-            raise RuntimeError("Snapshot restoration mismatch")
-        order.append("read_source_anchor")
-        source_anchor = np.asarray(
-            task_runtime.read_augmentation_anchor_world(runtime.scene, bindings), dtype=float
+        source = _restore_source(
+            request, cfg, runtime, task_runtime, components.artifact_layout,
+            out_dir, order, summary, source_restorer,
         )
-        stable_grippers = {
-            arm: finger_command_from_action(actions[start_frame], runtime.robot, arm)
-            for arm in END_EFFECTOR_ARMS
-        }
-
-        # 阶段 3：任务初始化，稳定期用源区间起点夹爪指令。
-        order.append("task_initialization")
+        runtime = source.runtime
+        recorder = source.recorder
         t_restore_done = time.monotonic()
         phase_wall["restore_source_s"] = t_restore_done - start
-        baseline = initializer.capture_initialization_baseline(runtime.scene, bindings)
-        # 零是合法种子；随机策略缺种子时由初始化器在写入场景前抛出，这里不静默补 0。
-        seed = request.initialization_request.random_seed
-        generator = np.random.default_rng(0 if seed is None else seed)
-        plan = initializer.plan_initial_state_updates(
-            baseline, request.initialization_request, generator
+
+        init = _initialize_and_transform(
+            request, cfg, runtime, task_runtime, initializer, source, recorder,
+            out_dir, order, summary, phase_wall, t_restore_done,
         )
-        report = execute_initial_state_plan(
-            runtime.scene, runtime.robot, request.initialization_request, plan, initializer,
-            bindings, baseline, stable_grippers,
+        _solve_waypoints(
+            request, cfg, runtime, task_runtime, recorder, source, init, velocity_solver,
+            out_dir, order, summary, phase_wall, contract_holder, contact_events, start,
         )
-        write_json(f"{out_dir}/initialization.json", _initialization_archive(
-            report, plan, baseline, request.initialization_request, first_state.base_pose_world))
-        summary["initialization"] = {"valid": bool(report.valid), "reason": report.reason}
-        t_init_done = time.monotonic()
-        if t_restore_done is not None:
-            phase_wall["initialization_s"] = t_init_done - t_restore_done
-        if not report.valid:
-            raise RuntimeError(f"Initialization rejected: {report.reason}")
-
-        # 阶段 4：初始化完成后读实际锚点、写初态几何并变换目标。
-        order.append("reread_actual_anchor")
-        target_anchor = np.asarray(
-            task_runtime.read_augmentation_anchor_world(runtime.scene, bindings), dtype=float
-        )
-        transformed = np.stack([
-            transform_end_effector_targets(targets[:, arm], source_anchor, target_anchor)
-            for arm in range(2)
-        ], axis=1)
-        write_json(f"{out_dir}/initial_geometry.json", _initial_geometry(
-            report, summary["translation"], source_anchor, target_anchor, stable_grippers))
-        np.savez_compressed(
-            f"{out_dir}/seed_targets.npz",
-            source_targets=targets,
-            transformed_targets=transformed,
-            source_object_world=source_anchor,
-            target_object_world=target_anchor,
-        )
-
-        # 阶段 5：记录初始化完成后的真实首状态与首快照。
-        order.append("record_initial_state")
-        first_state = capture_robot_state(runtime.robot)
-        first_sample = task_runtime.capture_task_sample(runtime.scene, first_state, bindings)
-        initial_snapshot = np.asarray(capture_simulation_snapshot(runtime.session, serialized=True))
-        recorder.append_initial_state(first_state, first_sample, initial_snapshot)
-
-        from wbog.control.whole_body_velocity_qp import WholeBodyQpConfig
-        model = runtime.robot.kinematic_model
-        controller_contract = runtime.robot.controller_contract
-        contract_holder["contract"] = controller_contract
-        write_json(f"{out_dir}/wbc_config.json", {
-            "dt": control_dt_s, "slack_weight_cap": slack_weight_cap,
-            "waypoint_position_tolerance_m": position_tolerance,
-            "waypoint_rotation_tolerance_rad": rotation_tolerance,
-            "max_waypoint_steps": max_waypoint_steps, "max_steps": max_steps,
-        })
-        qp_config = WholeBodyQpConfig(dt=control_dt_s, slack_weight_cap=slack_weight_cap)
-        contact_events: list[dict[str, object]] = [{
-            "step": 0, "contacts": [dict(event) for event in (first_sample.contact_events or ())],
-        }]
-        head = next(
-            (sensor for name, sensor in runtime.session.robot.sensors.items() if "zed_link" in name), None
-        )
-        max_equality = max_bound = 0.0
-
-        def image(step: int) -> None:
-            """写一张头部相机进度图。
-
-            输入: step: 已执行动作数，用作文件名。
-            失败行为: 相机取值或写文件失败时异常向上抛出。
-            """
-            if not request.save_frames or head is None:
-                return
-            observation, _ = head.get_obs()
-            save_rgb_frame(
-                f"{out_dir}/frames/{step:06d}.png",
-                np.asarray(observation["rgb"])[..., :3],
-            )
-
-        last_sample = first_sample
-
-        def flush() -> None:
-            """把已完成部分写入磁盘。
-
-            失败行为: 记录器或 JSON 写入失败时异常向上抛出。
-            """
-            summary["executed_actions"] = int(executed)
-            summary["wall_seconds"] = time.monotonic() - start
-            summary["execution_order"] = list(order)
-            if recorder is not None:
-                recorder.save_partial_run_artifacts(out_dir, summary, _build_context(request, control_dt_s, contract_holder["contract"]))
-            write_json(f"{out_dir}/contact_events.json", contact_events)
-
-        image(0)
-        order.append("solve_waypoints")
-        for waypoint_index, pair in enumerate(transformed):
-            goals = {arm: pair[index] for index, arm in enumerate(END_EFFECTOR_ARMS)}
-            source_frame = start_frame + waypoint_index
-            grippers = {
-                arm: finger_command_from_action(actions[source_frame], runtime.robot, arm)
-                for arm in END_EFFECTOR_ARMS
-            }
-            for _attempt in range(max_waypoint_steps):
-                if executed >= max_steps:
-                    raise RuntimeError("EPISODE_TIME_LIMIT")
-                state = capture_robot_state(runtime.robot)
-                q21 = np.asarray(runtime.robot.q21(runtime.robot.read()), dtype=np.float64)
-                solution = velocity_solver(model, qp_config, state.base_pose_world, q21, goals)
-                if solution.get("status") != "SOLVED" or solution.get("u") is None:
-                    summary["solver_failure"] = dict(solution)
-                    raise RuntimeError(f"SOLVER_{solution.get('status')}")
-                action = map_body_velocity_to_environment_action(
-                    state, solution["u"], controller_contract, control_dt_s, grippers,
-                )
-                terminated, truncated = runtime.robot.act(action)
-                next_state = capture_robot_state(runtime.robot)
-                next_sample = task_runtime.capture_task_sample(runtime.scene, next_state, bindings)
-                snapshot = np.asarray(capture_simulation_snapshot(runtime.session, serialized=True))
-                
-                recorder.append_executed_step(
-                    action, next_state, next_sample, snapshot, {
-                        "targets": np.asarray(pair),
-                        "u": np.asarray(solution["u"]),
-                        "source_frame": np.asarray(source_frame),
-                    },
-                )
-                contact_events.append({
-                    "step": executed + 1,
-                    "contacts": [dict(event) for event in (next_sample.contact_events or ())],
-                })
-                executed += 1
-                summary["executed_actions"] = executed
-                max_equality = max(max_equality, float(solution.get("eq_residual", 0.0)))
-                max_bound = max(max_bound, float(solution.get("bound_violation", 0.0)))
-                errors = [
-                    end_effector_error(next_state.eef_poses_world[index], pair[index])
-                    for index in range(2)
-                ]
-                if executed % IMAGE_INTERVAL == 0:
-                    image(executed)
-                last_sample = next_sample
-                if executed % FLUSH_INTERVAL == 0:
-                    summary["completed_waypoints"] = waypoint_index
-                    flush()
-                if terminated or truncated:
-                    raise RuntimeError("ENVIRONMENT_TERMINATED")
-                if all(
-                    position <= position_tolerance and rotation <= rotation_tolerance
-                    for position, rotation in errors
-                ):
-                    break
-            else:
-                summary["failed_waypoint"] = {
-                    "source_frame": source_frame,
-                    "errors": [[float(a), float(b)] for a, b in errors],
-                }
-                raise RuntimeError("WAYPOINT_TIME_LIMIT")
-            summary["completed_waypoints"] = waypoint_index + 1
-        image(executed)
-        merge_execution_summary(summary, components.artifact_layout.encode_execution_summary(last_sample))
-        summary.update(
-            status="COMPLETED",
-            max_qp_equality_residual=max_equality,
-            max_qp_bound_violation=max_bound,
-        )
-        if t_init_done is not None:
-            phase_wall["generation_s"] = time.monotonic() - t_init_done
         status = "COMPLETED"
     except BaseException as exc:  # noqa: BLE001  失败仍保存已完成部分
         error = repr(exc)
         summary.update(status="FAILED", error=error, traceback=traceback.format_exc())
-        status = "PARTIAL" if recorder is not None and executed > 0 else "FAILED"
+        status = "PARTIAL" if recorder is not None and int(summary.get("executed_actions", 0)) > 0 else "FAILED"
     finally:
         summary["execution_order"] = list(order)
         summary["phase_wall_seconds"] = dict(phase_wall)
         summary["wall_seconds"] = time.monotonic() - start
         if recorder is not None:
             try:
-                recorder.save_partial_run_artifacts(out_dir, summary, _build_context(request, control_dt_s, contract_holder["contract"]))
+                recorder.save_partial_run_artifacts(out_dir, summary, _build_context(
+                    request, cfg.control_dt_s, contract_holder["contract"]))
                 artifact_paths.update({
                     "trajectory": f"{out_dir}/trajectory.npz",
                     "sim_states": f"{out_dir}/sim_states.npz",
@@ -549,7 +678,7 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
     return RunResult(
         status=status,
         run_directory=out_dir,
-        executed_actions=executed,
+        executed_actions=int(summary.get("executed_actions", 0)),
         error=error,
         artifact_paths=artifact_paths,
     )

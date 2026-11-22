@@ -71,14 +71,16 @@ def finger_command_from_action(action, runtime, arm: str) -> float:
     return float(array[index])
 
 
-def capture_robot_state(runtime) -> RobotState:
+def capture_robot_state(runtime, reading=None) -> RobotState:
     """读取一次实测状态并整理成契约对象。
 
-    输入: runtime: 提供 ``read`` 与 ``relative_eef`` 的机器人运行时。
+    输入:
+      · runtime: 提供 ``read`` 与 ``relative_eef`` 的机器人运行时。
+      · reading: 可选的已读取量测字典；给出时不再重复调用 ``runtime.read``。
     输出: 返回 ``RobotState``；``eef_poses_relative`` 直接来自 ``get_relative_eef_pose``。
     失败行为: 读数失败或相对末端不可用时异常原样抛出，不用世界系末端顶替。
     """
-    reading = dict(runtime.read())
+    reading = dict(runtime.read() if reading is None else reading)
     all_joints = np.asarray(reading["q"], dtype=np.float64)
     controlled = all_joints[controlled_joint_indices(runtime)]
     world = np.stack([
