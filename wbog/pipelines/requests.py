@@ -24,7 +24,6 @@ class SourceReplayRequest:
       · segment: 回放区间 ``(start_frame, end_frame)``，end 不含。
       · output_directory: 本次运行的输出目录。
       · environment_config: 交给会话工厂的完整环境配置。
-      · video_config: 可选的相机与抽帧配置；None 时由调用方使用默认。
       · components: 已装配的任务组件，由 CLI 注册器显式注入。
 
     本类型只描述请求，不负责加载示范数据或创建环境。
@@ -36,7 +35,6 @@ class SourceReplayRequest:
     output_directory: str
     environment_config: Mapping[str, object]
     components: TaskComponents
-    video_config: Mapping[str, object] | None = None
     #: 从第几个动作之后开始保存场景快照；旧入口默认 4400。
     snapshot_start: int = 4400
     #: 是否为进度帧写出 PNG；旧入口默认写出。
@@ -57,7 +55,6 @@ class GenerationRequest:
       · environment_config: 交给会话工厂的完整环境配置。
       · components: 已装配的任务组件，由 CLI 注册器显式注入。
       · waypoint_config: 可选的路点与求解器参数。
-      · video_config: 可选的相机与抽帧配置。
 
     生成请求不含质量判定配置；质量判定是下游离线步骤。
     """
@@ -71,7 +68,6 @@ class GenerationRequest:
     environment_config: Mapping[str, object]
     components: TaskComponents
     waypoint_config: Mapping[str, object] | None = None
-    video_config: Mapping[str, object] | None = None
     #: 是否为进度帧写出 PNG；旧入口默认写出。
     save_frames: bool = True
 
@@ -86,7 +82,6 @@ class ActionReplayRequest:
       · output_directory: 本次回放的输出目录。
       · environment_config: 交给会话工厂的完整环境配置。
       · components: 已装配的任务组件，由 CLI 注册器显式注入。
-      · video_config: 可选的相机与抽帧配置。
 
     回放请求只引用生成产物与初始快照，不携带任何源示范或求解器配置。
     """
@@ -97,7 +92,6 @@ class ActionReplayRequest:
     output_directory: str
     environment_config: Mapping[str, object]
     components: TaskComponents
-    video_config: Mapping[str, object] | None = None
     #: 每多少控制步保存一张真实图像；1 表示逐控制步，30 表示 1 fps。
     frame_stride: int = 1
     video_width: int = 1024

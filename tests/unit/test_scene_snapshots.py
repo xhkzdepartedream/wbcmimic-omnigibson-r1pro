@@ -12,6 +12,7 @@ from wbog.pipelines.action_replay import validate_replay_input
 from wbog.storage.scene_snapshots import (
     count_scene_snapshots,
     read_scene_snapshot,
+    read_snapshot_at,
     save_scene_snapshots,
 )
 
@@ -82,6 +83,58 @@ class SceneSnapshotsTests(unittest.TestCase):
                 save_scene_snapshots(path, [np.ones((2, 2))])
             with self.assertRaises(ValueError):
                 save_scene_snapshots(path, [np.ones(3)] * 2, frame=np.arange(3))
+
+
+
+class ReadSnapshotAtTests(unittest.TestCase):
+    """按帧号从运行目录读快照的统一入口测试。"""
+
+    def test_reads_by_frame_from_either_archive_name(self):
+        """scene_states.npz 与 sim_states.npz 都能按 frame 字段取到对应快照。
+        输入: 临时目录，分别写入两种文件名的 3 帧等长归档，frame 为 100/200/300。
+        输出: read_snapshot_at 按帧号返回对应的一维状态。
+        失败行为: 取错帧或找不到文件时断言失败。
+        """
+        values = [np.arange(5) + i * 10 for i in range(3)]
+        for name in ("scene_states.npz", "sim_states.npz"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                save_scene_snapshots(
+                    str(Path(directory) / name), values, frame=[100, 200, 300]
+                )
+                np.testing.assert_array_equal(read_snapshot_at(directory, 200), values[1])
+                np.testing.assert_array_equal(read_snapshot_at(directory, 300), values[2])
+
+    def test_variable_length_layout_and_implicit_frame_index(self):
+        """变长布局按偏移表还原；无 frame 字段时按 0 起索引当帧号。
+        输入: 变长归档（长度 2/4/3），不写 frame 字段。
+        输出: read_snapshot_at(directory, 1) 返回第二段变长状态。
+        失败行为: 变长切片错位或索引解释错误时断言失败。
+        """
+        values = [np.arange(n) + i * 100 for i, n in enumerate((2, 4, 3))]
+        with tempfile.TemporaryDirectory() as directory:
+            save_scene_snapshots(str(Path(directory) / "sim_states.npz"), values)
+            np.testing.assert_array_equal(read_snapshot_at(directory, 1), values[1])
+            np.testing.assert_array_equal(read_snapshot_at(directory, 2), values[2])
+
+    def test_missing_ambiguous_and_no_archive_rejected(self):
+        """帧号缺失、重复或目录无归档时抛 ValueError，不静默回退。
+        输入: 含 frame=[0,0,1] 的归档；以及空目录。
+        输出: 前者的 frame=2 与 frame=0、后者的任意帧均抛 ValueError。
+        失败行为: 未抛异常或返回错误状态时断言失败。
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            save_scene_snapshots(
+                str(Path(directory) / "sim_states.npz"),
+                [np.ones(2), np.ones(2) * 2, np.ones(2) * 3],
+                frame=[0, 0, 1],
+            )
+            with self.assertRaises(ValueError):
+                read_snapshot_at(directory, 0)  # 重复帧
+            with self.assertRaises(ValueError):
+                read_snapshot_at(directory, 2)  # 缺失帧
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError):
+                read_snapshot_at(directory, 0)  # 无归档
 
 
 class ReplayPreflightTests(unittest.TestCase):

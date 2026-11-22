@@ -16,6 +16,7 @@ from wbog.contracts.trajectory_records import RunContext, make_run_context, merg
 from wbog.pipelines.requests import SourceReplayRequest
 from wbog.pipelines.requests import RunResult
 from wbog.robots.r1pro_state import END_EFFECTOR_ARMS, capture_robot_state
+from wbog.media.rgb_video_export import save_rgb_frame
 from wbog.storage.json_files import write_json
 from wbog.storage.scene_snapshots import save_scene_snapshots
 from wbog.storage.trajectory_arrays import make_trajectory_recorder
@@ -226,8 +227,7 @@ def replay_source_demonstration(request, runtime_factory, demonstration_loader=N
             observation, _ = head.get_obs()
             rgb = np.asarray(observation["rgb"])[..., :3].astype(np.uint8)
             if request.save_frames:
-                from PIL import Image
-                Image.fromarray(rgb).save(f"{frames_dir}/{frame:06d}.png")
+                save_rgb_frame(f"{frames_dir}/{frame:06d}.png", rgb)
             return rgb
 
         rgb = image(0)

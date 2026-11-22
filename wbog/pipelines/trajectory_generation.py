@@ -25,6 +25,7 @@ from wbog.robots.r1pro_state import (
     capture_robot_state,
     finger_command_from_action,
 )
+from wbog.media.rgb_video_export import save_rgb_frame
 from wbog.sim.initial_state_updates import execute_initial_state_plan
 from wbog.sim.omnigibson_session import (
     capture_simulation_snapshot,
@@ -33,7 +34,7 @@ from wbog.sim.omnigibson_session import (
     step_environment_action,
 )
 from wbog.storage.json_files import write_json
-from wbog.storage.scene_snapshots import count_scene_snapshots, read_scene_snapshot
+from wbog.storage.scene_snapshots import read_snapshot_at
 from wbog.storage.trajectory_arrays import make_trajectory_recorder
 
 #: 源状态数组里 18 个受控关节的分段，顺序与 ``RobotState.controlled_joint_positions`` 一致。
@@ -109,23 +110,12 @@ def _read_snapshot_at(source_directory: str, source_frame: int) -> np.ndarray:
     """按源帧号读取一个序列化场景快照。
 
     输入:
-      · source_directory: 源回放目录，含 ``scene_states.npz`` 或 ``sim_states.npz``。
+      · source_directory: 源回放目录。
       · source_frame: 源帧号。
     输出: 返回一维序列化状态数组。
     失败行为: 快照缺失、帧号重复或不存在时抛 ``ValueError``。
     """
-    import os
-    for name in ("scene_states.npz", "sim_states.npz"):
-        path = f"{source_directory}/{name}"
-        if os.path.isfile(path):
-            with np.load(path, allow_pickle=False) as archive:
-                count = count_scene_snapshots(archive)
-                frames = np.asarray(archive["frame"]) if "frame" in archive else np.arange(count)
-                matches = np.flatnonzero(frames == source_frame)
-                if len(matches) != 1:
-                    raise ValueError("The exact source start snapshot is missing or ambiguous")
-                return read_scene_snapshot(archive, int(matches[0]))
-    raise ValueError("Source run has no scene snapshot archive")
+    return read_snapshot_at(source_directory, source_frame)
 
 
 def _build_context(request: GenerationRequest, control_dt_s: float,
@@ -460,9 +450,9 @@ def generate_augmented_trajectory(request, runtime_factory, velocity_solver=solv
             if not request.save_frames or head is None:
                 return
             observation, _ = head.get_obs()
-            from PIL import Image
-            Image.fromarray(np.asarray(observation["rgb"])[..., :3].astype(np.uint8)).save(
-                f"{out_dir}/frames/{step:06d}.png"
+            save_rgb_frame(
+                f"{out_dir}/frames/{step:06d}.png",
+                np.asarray(observation["rgb"])[..., :3],
             )
 
         last_sample = first_sample

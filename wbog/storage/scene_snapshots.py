@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 
@@ -62,3 +64,31 @@ def read_scene_snapshot(archive, index: int) -> np.ndarray:
     if not 0 <= index < len(offsets) - 1:
         raise IndexError(index)
     return archive["states"][offsets[index] : offsets[index + 1]]
+
+
+def read_snapshot_at(directory: str, frame: int,
+                     names=("scene_states.npz", "sim_states.npz")) -> np.ndarray:
+    """从运行目录按帧号读取一个序列化场景快照。
+
+    输入:
+      · directory: 运行目录，含 ``scene_states.npz`` 或 ``sim_states.npz``。
+      · frame: 源帧号，按 NPZ 的 ``frame`` 字段精确匹配；无 ``frame`` 字段时按 0 起索引。
+      · names: 候选归档文件名，按优先级排列；存在多个时只取第一个。
+    输出: 返回一维序列化状态数组。
+    失败行为: 目录无候选归档、帧号不唯一或不存在时抛 ``ValueError``。
+    """
+    frame = int(frame)
+    for name in names:
+        path = os.path.join(directory, name)
+        if not os.path.isfile(path):
+            continue
+        with np.load(path, allow_pickle=False) as archive:
+            count = count_scene_snapshots(archive)
+            frames = np.asarray(archive["frame"]) if "frame" in archive else np.arange(count)
+            matches = np.flatnonzero(frames == frame)
+            if len(matches) != 1:
+                raise ValueError(
+                    f"Scene snapshot for frame {frame} in {path} is missing or ambiguous"
+                )
+            return read_scene_snapshot(archive, int(matches[0]))
+    raise ValueError(f"No scene snapshot archive in {directory}")

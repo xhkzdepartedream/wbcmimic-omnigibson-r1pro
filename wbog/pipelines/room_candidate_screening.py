@@ -113,9 +113,9 @@ def _default_snapshot_reader(source_directory, source_frame):
     输出: 返回一维序列化数组。
     失败行为: 快照缺失或不唯一时抛 ``ValueError``。
     """
-    from wbog.pipelines.trajectory_generation import _read_snapshot_at
+    from wbog.storage.scene_snapshots import read_snapshot_at
 
-    return _read_snapshot_at(source_directory, source_frame)
+    return read_snapshot_at(source_directory, source_frame)
 
 
 def _default_restore_snapshot(session, state, serialized=True):

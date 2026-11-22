@@ -27,8 +27,9 @@ from wbog.sim.omnigibson_session import (
     restore_simulation_snapshot,
     step_environment_action,
 )
+from wbog.media.rgb_video_export import save_rgb_frame
 from wbog.storage.json_files import read_json, write_json
-from wbog.storage.scene_snapshots import count_scene_snapshots, read_scene_snapshot
+from wbog.storage.scene_snapshots import count_scene_snapshots, read_snapshot_at
 from wbog.storage.trajectory_arrays import make_trajectory_recorder
 
 #: 采集阶段显式设定的底盘质量，单位 kg。
@@ -39,19 +40,13 @@ PROGRESS_INTERVAL = 150
 
 
 def _read_initial_snapshot(generation_directory: str) -> np.ndarray:
-    """读取生成运行的第一个场景快照。
+    """读取生成运行的第 0 帧场景快照。
 
     输入: generation_directory: 生成运行目录。
     输出: 返回一维序列化初始状态数组。
-    失败行为: 快照文件缺失或第 0 帧不可读时抛 ``ValueError`` 或 ``IndexError``。
+    失败行为: 快照缺失或第 0 帧不唯一时抛 ``ValueError``。
     """
-    with np.load(f"{generation_directory}/sim_states.npz", allow_pickle=False) as archive:
-        count = count_scene_snapshots(archive)
-        frames = np.asarray(archive["frame"]) if "frame" in archive else np.arange(count)
-        matches = np.flatnonzero(frames == 0)
-        if len(matches) != 1:
-            raise ValueError("Initial scene snapshot is missing or ambiguous")
-        return read_scene_snapshot(archive, int(matches[0]))
+    return read_snapshot_at(generation_directory, 0, names=("sim_states.npz",))
 
 
 def oblique_review_camera(trajectory_path: str, width: int, height: int) -> dict[str, Any]:
@@ -249,9 +244,9 @@ def replay_saved_environment_actions(request, runtime_factory):
             if review is None:
                 return
             observation, _ = review.get_obs()
-            from PIL import Image
-            Image.fromarray(np.asarray(observation["rgb"])[..., :3].astype(np.uint8)).save(
-                f"{out_dir}/frames/{step:06d}.png"
+            save_rgb_frame(
+                f"{out_dir}/frames/{step:06d}.png",
+                np.asarray(observation["rgb"])[..., :3],
             )
 
         image(0)
