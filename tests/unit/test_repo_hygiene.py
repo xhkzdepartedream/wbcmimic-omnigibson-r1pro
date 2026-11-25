@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import unittest
 from pathlib import Path
 
 import yaml
@@ -10,9 +11,35 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ALLOWED_SCRIPT_DIRS = {"pipeline", "eval", "batch", "tools"}
+FORBIDDEN_IMPORT_PREFIXES = ("wbog.flows", "scripts")
 
 
-class TestRepoHygiene:
+def forbidden_imports_in_source(source: str) -> list[str]:
+    """返回源码中指向禁用前缀的绝对导入模块名。
+
+    输入:
+      · source: 待解析的 Python 源码字符串。
+    过程:
+      · 用 ast.walk 遍历 Import 与 ImportFrom，仅检查绝对导入（node.level == 0），
+        保留完整模块名，按前缀全段匹配（name == prefix 或 name.startswith(prefix + ".")）。
+    输出:
+      · 命中的完整模块名列表；相对导入与无关模块不命中。
+    """
+    names: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            candidates = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            candidates = [node.module or ""]
+        else:
+            continue
+        for name in candidates:
+            if any(name == prefix or name.startswith(prefix + ".") for prefix in FORBIDDEN_IMPORT_PREFIXES):
+                names.append(name)
+    return names
+
+
+class TestRepoHygiene(unittest.TestCase):
     """以纯静态检查守护仓库分层与测试文件命名。"""
 
     def test_scripts_has_only_task_agnostic_subdirs(self):
@@ -36,21 +63,25 @@ class TestRepoHygiene:
 
         输入:
           · wbog/tasks/ 下全部 .py 文件。
+        过程:
+          · 先自测检查器：确认 from wbog.flows.pipelines 与 import wbog.flows 均能命中，
+            再遍历任务包源码，逐文件收集违规模块名。
         输出:
           · 无返回值；发现 wbog.flows 或 scripts 导入时断言失败。
         """
+        self.assertEqual(
+            sorted(set(forbidden_imports_in_source("from wbog.flows.pipelines import x"))),
+            ["wbog.flows.pipelines"],
+        )
+        self.assertEqual(
+            sorted(set(forbidden_imports_in_source("import wbog.flows"))),
+            ["wbog.flows"],
+        )
+
         violations: list[str] = []
         for path in (REPO_ROOT / "wbog" / "tasks").rglob("*.py"):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    roots = [alias.name.split(".", 1)[0] for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    roots = [(node.module or "").split(".", 1)[0]]
-                else:
-                    continue
-                if any(root in {"wbog.flows", "scripts"} or root.startswith("scripts.") for root in roots):
-                    violations.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
+            for name in forbidden_imports_in_source(path.read_text(encoding="utf-8")):
+                violations.append(f"{path.relative_to(REPO_ROOT)}: {name}")
 
         assert not violations, f"forbidden imports in wbog/tasks/: {violations}"
 
