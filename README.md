@@ -107,7 +107,8 @@ $P -m unittest discover -s tests
 
 ## 代码分层与逐文件职责清单
 
-依赖方向单向：`contracts → config/storage/robots → sim/control → tasks → pipelines → scripts`。
+依赖方向单向：`core → data → runtime → flows`；`evaluation/` 与 `tasks/` 只消费 `core/` 契约，`scripts/` 是入口薄壳，不承载业务逻辑。
+任务级实验实现放在 `wbog/tasks/<任务名>/`，通用化后再升入 `wbog/flows/` 与 `scripts/`。
 
 任务与初态初始化由配置驱动：任务清单绑定资产角色与帧（`configs/tasks/`），
 初态策略族为 `identity`、`explicit_object_translation`、`explicit_task_poses`、`random_task_poses`；
@@ -124,7 +125,7 @@ $P -m unittest discover -s tests
 | `wbog/data/config/` | `wbog/data/config/task_manifest.py` | 读取 `configs/tasks/*.yaml`，校验 `roles`、`frames`、`initialization`、`acceptance_config` 等必填块结构。 | 不用改（平时只改 yaml） |
 | `wbog/data/config/` | `wbog/data/config/initialization_request.py` | 解析命令行传入的 `--translation` 或 `--initialization-request xxx.json`，打包成统一的 `InitializationRequest`。 | 不用改 |
 | `wbog/data/storage/` | `wbog/data/storage/behavior_r1pro_demonstrations.py` | 读取官方 `.parquet` 表格，抽出 `(N, 23)` 源动作与 `(N, 61)` 源状态，校验帧连续性与 `1/30 s` 采样间隔。 | 接入新遥操作格式时才看 |
-| `wbog/data/storage/` | `wbog/data/storage/behavior_hdf5_demonstrations.py` | 读取 BEHAVIOR HDF5 episode 的帧区间：23 维源动作、23 维状态与起始序列化状态（自带 config / scene_file）。 | 接入新 HDF5 数据源时才看 |
+| `wbog/data/storage/` | `wbog/data/storage/behavior_hdf5_demonstrations.py` | 读取 BEHAVIOR HDF5 episode 的帧区间：23 维源动作与起始序列化状态（自带 config / scene_file）。 | 接入新 HDF5 数据源时才看 |
 | `wbog/data/storage/` | `wbog/data/storage/scene_snapshots.py` | 读写 `sim_states.npz` 里的 3D 场景物理快照（兼容固定长度二维 `states` 与变长扁平数组 + `state_offsets`）。 | 不用改 |
 | `wbog/data/storage/` | `wbog/data/storage/trajectory_arrays.py` | 轨迹记录器：在仿真每走一步时追加动作（$N$ 步）与状态（$N+1$ 帧），落盘为 `trajectory.npz`。 | 不用改 |
 | `wbog/data/storage/` | `wbog/data/storage/json_files.py` | 把含 NumPy 数值的字典安全序列化写入 `.json` 报告文件。 | 不用改 |
