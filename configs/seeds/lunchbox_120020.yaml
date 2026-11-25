@@ -1,0 +1,24 @@
+# PnP 源种子清单：BEHAVIOR 2026 Challenge task-0012 episode 00120020。
+#
+# HDF5 自包含 config / scene_file / 逐步 serialized state；
+# 增广回放入口见 wbog/tasks/pnp_lunchbox/README.md。
+
+seed:
+  seed_id: lunchbox_120020
+  episode_index: 120020
+  task_name: preparing_lunch_box
+  task_id: 12
+  scene_model: house_single_floor
+  source_format: behavior_r1pro_hdf5_serialized_state
+  control_dt_s: 0.03333333333333333
+  source_data: data/behavior/ep120020/episode_00120020.hdf5
+  source_hf_repo: behavior-1k/2026-challenge-rawdata
+  source_hf_file: task-0012/episode_00120020.hdf5
+  source_sha256: 2db4ec876f9230400bbd2b16a5a16398959de29422c076fe10f3c74fdaf91c62
+  source_bytes: 38950510
+  skill_segment:
+    pick: [1191, 1539]
+    place: [1539, 1843]
+  manipulated_object: club_sandwich_209
+  placement_target: packing_box_210
+  task_config: configs/tasks/pnp_lunchbox_v1.yaml

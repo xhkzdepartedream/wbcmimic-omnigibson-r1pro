@@ -1,0 +1,53 @@
+# 单臂桌面 PnP 任务配置：从开阔台面抓起三明治，放入固定打包盒。
+#
+# 实验专用配置，暂不接 task_registry / TaskHooks：本文件当前只被
+# python -m wbog.tasks.pnp_lunchbox.run_augmented 读取相机机位与角色选择，
+# 任务组件由 wbog/tasks/pnp_lunchbox/ 内部直接装配。
+# 只用于 2026 Challenge preparing_lunch_box 的 L2 初始位姿增广对照；
+# 被抓物与放置目标在此声明，不写进通用层。
+task_id: pnp_lunchbox_v1
+task_type: single_arm_pick_place
+roles:
+  manipulated_object:
+    source: scene_object
+    selector: club_sandwich_209
+  placement_target:
+    source: scene_object
+    selector: packing_box_210
+frames:
+  pick_source: {role: manipulated_object, frame: root}
+  place_target: {role: placement_target, frame: root}
+task_parameters:
+  # 源示范由右臂抓取：左夹爪通道恒为闭合，右夹爪通道在抓取段变化。
+  active_end_effector: right
+  # 2026 Challenge 采集使用 assisted 抓取；回放保留同一模式。
+  grasping_mode: assisted
+  skill_boundaries:
+    pick: [1191, 1539]
+    place: [1539, 1843]
+initialization:
+  strategy_id: explicit_object_pose
+  parameters:
+    # 只改被抓物初始位姿；放置目标与其余场景不变。
+    object_translation_world_m: [0.0, 0.0, 0.0]
+    object_yaw_offset_rad: 0.0
+
+# 随底盘回放相机：相对 R1Pro base_link 的机位，取参考片 external_sensor1 的机位与方形画幅。
+# 投影沿用 OmniGibson VisionSensor 默认值，不在此重复写孔径或焦距。
+base_follow_camera:
+  name: pnp_base_follow
+  mount: base_link
+  position: [-0.2, 0.6, 2.0]
+  orientation_xyzw: [-0.193, 0.4163, 0.8062, -0.3734]
+  image_width: 540
+  image_height: 540
+
+# 固定世界系展示相机：固化源回放帧 1791（视频第 20 s）基座相机的真实世界位姿，
+# 该时刻画面能完整看到机器人抓取与放入，且不随底盘移动穿模。用 --camera world 显式选择。
+review_camera:
+  name: pnp_review
+  position: [5.226, -0.893, 2.005]
+  orientation_xyzw: [0.4040, 0.2175, 0.4210, 0.7824]
+  image_width: 640
+  image_height: 480
+  horizontal_aperture: 60.0

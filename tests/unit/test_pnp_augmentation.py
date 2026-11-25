@@ -1,0 +1,185 @@
+"""PnP 阶段等待与 PnP QP 配置的纯逻辑测试。
+
+用假运行时和注入的 QP/动作映射验证：首路点与释放前路点各最多等待 wait_steps 步，
+等待步记录源帧索引，wait_steps=0 时恢复逐帧推进；不启动 OmniGibson。
+"""
+import json
+import tempfile
+import unittest
+
+import numpy as np
+
+import wbog.tasks.pnp_lunchbox.controller as flow
+from wbog.tasks.pnp_lunchbox import PnpSourcePath, run_controller_trajectory
+
+
+class _Object:
+    """最小物体替身：固定世界位姿。"""
+
+    def __init__(self, name, position):
+        self.name = name
+        self._position = np.asarray(position, dtype=float)
+        self._orientation = np.array([0., 0., 0., 1.])
+
+    def get_position(self):
+        return self._position.copy()
+
+    def get_orientation(self):
+        return self._orientation.copy()
+
+
+class _Scene:
+    """最小场景：一个机器人、被抓物和盒。"""
+
+    def __init__(self, robot, objects):
+        self.robots = [robot]
+        self.objects = objects
+
+
+class _Env:
+    """最小环境容器。"""
+
+    def __init__(self, scene):
+        self.scene = scene
+
+
+class _Robot:
+    """最小机器人：无抓取，只暴露流程会读的字段。"""
+
+    _ag_obj_in_hand = {}
+
+
+class _Runtime:
+    """最小运行时：读数固定，动作空转，便于精确计算等待步数。"""
+
+    trunk_idx = [0, 1, 2, 3]
+    arm_idx = {"left": list(range(4, 11)), "right": list(range(11, 18))}
+    finger_idx = {"left": [18], "right": [19]}
+    kinematic_model = None
+    controller_contract = {}
+
+    def read(self):
+        return {
+            "T_world_base": np.eye(4),
+            "eef": {"left": np.eye(4), "right": np.eye(4)},
+            "q": np.zeros(20),
+        }
+
+    def q21(self, reading):
+        return np.zeros(21)
+
+    def act(self, action):
+        return False, False
+
+    def relative_eef(self, arm):
+        return np.eye(4)
+
+
+def _source(count=7, release_step=5):
+    """构造一条右手目标始终偏离实测 1 m 的源路径。"""
+    targets = np.repeat(np.eye(4)[None, None], count, axis=0).repeat(2, axis=1)
+    targets[:, 1, 0, 3] = 1.0
+    return PnpSourcePath(
+        actions=np.zeros((count, 23)),
+        targets=targets,
+        targets_before=targets.copy(),
+        targets_after=targets.copy(),
+        measured_eef=np.repeat(np.eye(4)[None, None], count, axis=0).repeat(2, axis=1),
+        object_pose=np.repeat(np.eye(4)[None], count, axis=0),
+        box_pose=np.repeat(np.eye(4)[None], count, axis=0),
+        base_pose=np.repeat(np.eye(4)[None], count, axis=0),
+        gripper=np.ones((count, 2)),
+        grasp_step=2,
+        release_step=release_step,
+        close_start=2, release_start=5,
+    )
+
+
+class PnpPhaseWaitTests(unittest.TestCase):
+    """等待步数、源帧索引与 QP 配置的纯逻辑约束。"""
+
+    def setUp(self):
+        self.original_solve = flow.solve_whole_body_velocity
+        self.original_map = flow.map_body_velocity_to_environment_action
+        flow.solve_whole_body_velocity = lambda *args, **kwargs: {
+            "status": "SOLVED", "u": np.zeros(21)}
+        flow.map_body_velocity_to_environment_action = lambda *args, **kwargs: np.zeros(23)
+
+    def tearDown(self):
+        flow.solve_whole_body_velocity = self.original_solve
+        flow.map_body_velocity_to_environment_action = self.original_map
+
+    def _run(self, wait_steps, start_index=0):
+        sand = _Object("club_sandwich_209", (0., 0., 0.))
+        box = _Object("packing_box_210", (1., 0., 0.))
+        env = _Env(_Scene(_Robot(), [sand, box]))
+        source = _source()
+        with tempfile.TemporaryDirectory() as run_dir:
+            record = run_controller_trajectory(
+                env, _Runtime(), source, source.targets, run_dir,
+                "club_sandwich_209", "packing_box_210", cameras=None,
+                wait_steps=wait_steps, cap_base_linear=0.35, base_weight=0.01,
+                start_index=start_index)
+            with np.load(f"{run_dir}/trajectory.npz") as data:
+                source_index = data["source_index"]
+            with open(f"{run_dir}/posture.json", encoding="utf-8") as handle:
+                posture = json.load(handle)
+        return record, source_index, posture
+
+    def test_first_and_pre_release_waits(self):
+        """首路点与释放前路点各等 3 步；等待步 recorded source_index 保持所等源帧。"""
+        record, source_index, _ = self._run(wait_steps=3)
+        self.assertEqual(record["first_wait"]["executed_steps"], 3)
+        self.assertFalse(record["first_wait"]["converged"])
+        self.assertEqual(record["pre_release_wait"]["executed_steps"], 3)
+        self.assertFalse(record["pre_release_wait"]["converged"])
+        self.assertEqual(record["executed_actions"], 11)
+        self.assertEqual(source_index.tolist(), [0, 0, 0, 1, 2, 3, 4, 4, 4, 5, 6])
+        self.assertEqual(record["qp_config"]["cap_base_linear"], 0.35)
+        self.assertEqual(record["qp_config"]["y_weight"], 0.01)
+
+    def test_start_index_begins_at_close_start(self):
+        """候选运行从 close_start 开始：等待与循环都不再触及 0..close_start-1。"""
+        record, source_index, _ = self._run(wait_steps=3, start_index=2)
+        self.assertEqual(record["start_index"], 2)
+        self.assertEqual(record["first_wait"]["source_index"], 2)
+        self.assertEqual(record["first_wait"]["executed_steps"], 3)
+        self.assertEqual(source_index.tolist(), [2, 2, 2, 3, 4, 4, 4, 5, 6])
+        self.assertTrue(all(i >= 2 for i in source_index.tolist()))
+
+
+    def test_posture_artifacts_written(self):
+        """每次运行写出 posture.json/npz：腰部 4 轴与左右臂各 7 轴，步数等于执行步。"""
+        record, _, posture = self._run(wait_steps=3)
+        self.assertEqual(posture["steps"], record["executed_actions"])
+        self.assertEqual(len(posture["joint_names"]), 21)
+        self.assertEqual(posture["groups"]["waist"]["indices"], [3, 4, 5, 6])
+        self.assertEqual(len(posture["groups"]["waist"]["joints"]), 4)
+        self.assertEqual(len(posture["groups"]["arm_left"]["joints"]), 7)
+        self.assertEqual(len(posture["groups"]["arm_right"]["joints"]), 7)
+        self.assertIn("tilt_max_deg", posture["base"])
+        self.assertIsNone(record["qp_config"]["waist_weight"])
+        self.assertEqual(record["qp_config"]["base_weight_cap"], 1000.0)
+
+    def test_qp_config_self_describing(self):
+        """qp_config 记录全部生效求解参数：config 全字段 + 后端常量 + 实际 cap。"""
+        record, _, _ = self._run(wait_steps=3)
+        qp = record["qp_config"]
+        expected = {
+            "dt", "y_weight", "slack_weight_cap", "yaw_extra_weight", "gain_near",
+            "gain_far", "gain_split_et", "angular_scale", "base_face_gain", "ps", "pi",
+            "slack_bound", "max_solver_calls", "cap_base_linear", "cap_base_yaw",
+            "cap_joint_revolute", "cap_joint_prismatic", "lock_base", "track_left",
+            "track_right", "base_weight_cap", "waist_weight", "control_dt",
+            "approach_replay", "solver",
+        }
+        self.assertTrue(expected <= set(qp), expected - set(qp))
+        self.assertEqual(qp["slack_weight_cap"], 1000.0)
+        self.assertEqual(qp["solver"]["max_iter"], 200000)
+        self.assertEqual(qp["solver"]["eps_abs"], 1e-8)
+        self.assertEqual(qp["solver"]["eps_rel"], 1e-8)
+        self.assertEqual(qp["solver"]["backend"], "osqp")
+
+
+if __name__ == "__main__":
+    unittest.main()

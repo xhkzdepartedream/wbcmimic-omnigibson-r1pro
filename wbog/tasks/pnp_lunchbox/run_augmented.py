@@ -1,0 +1,197 @@
+"""PnP 轨迹增广的命令入口：解析参数、建环境、恢复源起点后调用任务包。
+
+薄壳职责：解析参数、按任务 YAML 装配外部相机、按 HDF5 建环境并恢复源起点帧，
+然后调用 ``wbog.tasks.pnp_lunchbox.run_pnp_augmentation``。候选提议来自已有物理
+筛查或 ``screen_candidates`` 输出的 ``proposals`` 字段，本入口不重新采样，
+也不覆盖旧运行。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+
+import torch
+
+import numpy as np
+
+import omnigibson as og  # noqa: E402
+from wbog.tasks.pnp_lunchbox.env import (  # noqa: E402
+    build_environment,
+    external_cameras,
+    pnp_camera_spec_from_config,
+    pnp_review_camera_from_config,
+)
+from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw  # noqa: E402
+from wbog.data.storage.behavior_hdf5_demonstrations import load_hdf5_episode_arrays  # noqa: E402
+from wbog.tasks.pnp_lunchbox import run_pnp_augmentation  # noqa: E402
+from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime  # noqa: E402
+
+DEFAULT_OBJECT = "club_sandwich_209"
+DEFAULT_BOX = "packing_box_210"
+DEFAULT_BOARD = "chopping_board_211"
+DEFAULT_CANDIDATES = "outputs/runs/pnp_tabletop_random_20261123/comparison.json"
+
+
+def _load_candidates(path: str, tags: str | None, use_all: bool) -> tuple[list[dict], str | None]:
+    """从既有物理筛查结果读取候选提议与支撑台面名。"""
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    proposals = [item for item in data.get("proposals", []) if item.get("tag") != "baseline"]
+    if not use_all:
+        wanted = {item.strip() for item in (tags or "cand_00,cand_04").split(",") if item.strip()}
+        proposals = [item for item in proposals if item.get("tag") in wanted]
+        missing = wanted - {item["tag"] for item in proposals}
+        if missing:
+            raise ValueError(f"候选结果缺少 tags: {sorted(missing)}")
+    if not proposals:
+        raise ValueError("没有可执行的候选")
+    counter = (data.get("support_analysis") or {}).get("under_support_object")
+    return proposals, counter
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hdf5", default="/home/binjie/pnp_stage/episode_00120020.hdf5")
+    parser.add_argument("--out", default=None, help="新运行目录；默认按时间戳生成")
+    parser.add_argument("--candidates-json", default=DEFAULT_CANDIDATES)
+    parser.add_argument("--start", type=int, default=1191)
+    parser.add_argument("--end", type=int, default=1843)
+    parser.add_argument("--object", default=DEFAULT_OBJECT)
+    parser.add_argument("--box", default=DEFAULT_BOX)
+    parser.add_argument("--board", default=DEFAULT_BOARD)
+    parser.add_argument("--counter", default=None, help="支撑台面名；缺省取候选 JSON")
+    parser.add_argument("--tags", default=None, help="逗号分隔的候选 tag；默认最近与最远")
+    parser.add_argument("--all", action="store_true", help="执行候选 JSON 中的全部候选")
+    parser.add_argument("--baseline-only", action="store_true",
+                        help="只回放源动作并跑 WBC 基线，不执行候选")
+    parser.add_argument("--skip-baseline", action="store_true",
+                        help="跳过 WBC 基线；用于基线已验证后的分批候选")
+    parser.add_argument("--settle-steps", type=int, default=60)
+    parser.add_argument("--wait-steps", type=int, default=500,
+                        help="首路点/释放前路点最大收敛步数；0 恢复逐帧推进")
+    parser.add_argument("--cap-base-linear", type=float, default=0.35,
+                        help="PnP WBC 基座线速度上限 m/s")
+    parser.add_argument("--base-weight", type=float, default=0.01,
+                        help="PnP WBC 基座速度正则权重")
+    parser.add_argument("--save-all-frames", action="store_true",
+                        help="每步保存外部相机帧，用于导出连续视频")
+    parser.add_argument("--approach-replay", action="store_true",
+                        help="逐帧重放接近段(0..close_start)，不做单目标伺服")
+    parser.add_argument("--no-track-left", action="store_true",
+                        help="左手不作为 QP 跟踪约束（仅受速度/限位与正则支配，通常保持不动）")
+    parser.add_argument("--no-track-right", action="store_true",
+                        help="右手不作为 QP 跟踪约束")
+    parser.add_argument("--lock-base", action="store_true",
+                        help="底盘三轴速度锁死为 0，仅求解手臂")
+    parser.add_argument("--base-weight-cap", type=float, default=1000.0,
+                        help="底盘权重乘子上限 min(k, cap)；调低让底盘近目标时仍参与")
+    parser.add_argument("--waist-weight", type=float, default=None,
+                        help="腰部(躯干4轴)独立速度正则权重；缺省沿用 --base-weight")
+    parser.add_argument("--review-camera-config", default="configs/tasks/pnp_lunchbox_v1.yaml",
+                        help="任务 YAML；含 base_follow_camera 与固定世界系 review_camera")
+    parser.add_argument("--camera", choices=("base", "world"), default="base",
+                        help="回放取帧相机；默认随底盘 540x540，world 为固定世界机位")
+    args = parser.parse_args()
+
+    out_dir = args.out or time.strftime("outputs/runs/pnp_tabletop_augmented_%Y%m%d_%H%M%S")
+    if os.path.exists(out_dir) and os.listdir(out_dir):
+        raise SystemExit(f"运行目录已存在且非空，拒绝覆盖: {out_dir}")
+    os.makedirs(out_dir, exist_ok=False)
+    if args.baseline_only:
+        candidates, counter = [], args.counter or "countertop_kelker_0"
+    else:
+        candidates, counter_from_json = _load_candidates(
+            args.candidates_json, args.tags, args.all)
+        counter = args.counter or counter_from_json
+        if not counter:
+            raise SystemExit("候选 JSON 未给出支撑台面，且未传 --counter")
+
+    if args.camera == "base":
+        camera_specs = [pnp_camera_spec_from_config(args.review_camera_config)]
+        review_camera = None
+        camera_names = {camera_specs[0]["name"]}
+    else:
+        camera_specs = None
+        review_camera = pnp_review_camera_from_config(args.review_camera_config)
+        camera_names = {review_camera["name"]}
+
+    env = None
+    try:
+        env, _, _, _ = build_environment(
+            args.hdf5, review_camera=review_camera, camera_specs=camera_specs)
+        cameras = external_cameras(env)
+        cameras = {name: sensor for name, sensor in cameras.items() if name in camera_names}
+        if not cameras:
+            raise SystemExit("没有可用展示相机，无法保留关键帧")
+        actions, state = load_hdf5_episode_arrays(args.hdf5, args.start, args.end)
+        og.sim.load_state(torch.tensor(state, dtype=torch.float32), serialized=True)
+        sandwich = next(obj for obj in env.scene.objects if obj.name == args.object)
+        source_pos = np.asarray(sandwich.get_position().detach().cpu())
+        source_orn = np.asarray(sandwich.get_orientation().detach().cpu())
+        source_pose = pose_to_matrix_xyzw(source_pos, source_orn)
+        for _ in range(2):
+            og.sim.step_physics()
+        baseline_dump = og.sim.dump_state(serialized=False)
+        runtime = R1ProRobotRuntime(og, env, env.scene.robots[0], torch)
+        summary = run_pnp_augmentation(
+            env, runtime, baseline_dump, actions, candidates, out_dir,
+            args.object, args.box, args.board, counter,
+            source_pose, source_orn, args.settle_steps, cameras,
+            run_baseline=not args.skip_baseline,
+            wait_steps=args.wait_steps,
+            cap_base_linear=args.cap_base_linear,
+            base_weight=args.base_weight, save_all_frames=args.save_all_frames,
+            approach_replay=args.approach_replay,
+            track_left=not args.no_track_left,
+            track_right=not args.no_track_right,
+            lock_base=args.lock_base,
+            base_weight_cap=args.base_weight_cap,
+            waist_weight=args.waist_weight)
+        capture = {"control_dt": 1.0 / 30.0, "frame_stride": 1}
+        camera_metadata = {
+            "selection": args.camera,
+            "source": "project_yaml",
+            "config_path": os.path.abspath(args.review_camera_config),
+            "cameras": sorted(cameras),
+            "capture": capture,
+            "encode_fps": 1.0 / (capture["control_dt"] * capture["frame_stride"]),
+        }
+        if args.camera == "base":
+            camera_metadata["preset"] = "base_follow_camera"
+            camera_metadata["mount"] = "base_link"
+            camera_metadata["position"] = camera_specs[0]["position"]
+            camera_metadata["orientation_xyzw"] = camera_specs[0]["orientation"]
+            camera_metadata["image_width"] = camera_specs[0]["sensor_kwargs"]["image_width"]
+            camera_metadata["image_height"] = camera_specs[0]["sensor_kwargs"]["image_height"]
+        else:
+            camera_metadata["preset"] = "review_camera"
+            camera_metadata["position"] = review_camera["position"]
+            camera_metadata["orientation_xyzw"] = review_camera["orientation"]
+            camera_metadata["image_width"] = review_camera["sensor_kwargs"]["image_width"]
+            camera_metadata["image_height"] = review_camera["sensor_kwargs"]["image_height"]
+        summary["camera"] = camera_metadata
+        with open(os.path.join(out_dir, "camera.json"), "w", encoding="utf-8") as handle:
+            json.dump(camera_metadata, handle, indent=2, ensure_ascii=False)
+        print(json.dumps({
+            "out_dir": os.path.abspath(out_dir),
+            "camera": camera_metadata,
+            "source": summary["source"],
+            "baseline_raw": summary["baseline_raw"],
+            "baseline_wbc": summary["baseline_wbc"],
+            "candidates": [{
+                "tag": item.get("tag"),
+                "status": item.get("status"),
+                "initial_state_legal": item.get("initial_state_legal"),
+                "delta_translation_m": item.get("delta_translation_m"),
+                "wbc": item.get("wbc"),
+            } for item in summary["candidates"]],
+        }, ensure_ascii=False, indent=2))
+    finally:
+        if env is not None:
+            og.shutdown()
+
+
+if __name__ == "__main__":
+    main()

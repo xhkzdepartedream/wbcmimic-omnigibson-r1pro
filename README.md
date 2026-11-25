@@ -22,6 +22,7 @@ wbcmimic_og/
 │   ├── eval/                    离线检查与验收：只读已保存轨迹
 │   ├── batch/                   位置扫描入口
 │   └── tools/                   启动器、运行目录预留、视频导出
+│      （scripts/ 只放任务无关入口；单任务实验的入口放 wbog/tasks/<任务名>/）
 ├── deprecated/                  历史归档：房间级实验与早期 A/B/C 组台架自检（不参与运行与默认测试）
 ├── configs/                     platform／seeds／tasks／sweeps
 ├── tests/                       unit/（纯逻辑、注入假运行时）、pipeline/（起子进程）、fixtures/
@@ -123,6 +124,7 @@ $P -m unittest discover -s tests
 | `wbog/data/config/` | `wbog/data/config/task_manifest.py` | 读取 `configs/tasks/*.yaml`，校验 `roles`、`frames`、`initialization`、`acceptance_config` 等必填块结构。 | 不用改（平时只改 yaml） |
 | `wbog/data/config/` | `wbog/data/config/initialization_request.py` | 解析命令行传入的 `--translation` 或 `--initialization-request xxx.json`，打包成统一的 `InitializationRequest`。 | 不用改 |
 | `wbog/data/storage/` | `wbog/data/storage/behavior_r1pro_demonstrations.py` | 读取官方 `.parquet` 表格，抽出 `(N, 23)` 源动作与 `(N, 61)` 源状态，校验帧连续性与 `1/30 s` 采样间隔。 | 接入新遥操作格式时才看 |
+| `wbog/data/storage/` | `wbog/data/storage/behavior_hdf5_demonstrations.py` | 读取 BEHAVIOR HDF5 episode 的帧区间：23 维源动作、23 维状态与起始序列化状态（自带 config / scene_file）。 | 接入新 HDF5 数据源时才看 |
 | `wbog/data/storage/` | `wbog/data/storage/scene_snapshots.py` | 读写 `sim_states.npz` 里的 3D 场景物理快照（兼容固定长度二维 `states` 与变长扁平数组 + `state_offsets`）。 | 不用改 |
 | `wbog/data/storage/` | `wbog/data/storage/trajectory_arrays.py` | 轨迹记录器：在仿真每走一步时追加动作（$N$ 步）与状态（$N+1$ 帧），落盘为 `trajectory.npz`。 | 不用改 |
 | `wbog/data/storage/` | `wbog/data/storage/json_files.py` | 把含 NumPy 数值的字典安全序列化写入 `.json` 报告文件。 | 不用改 |
@@ -146,6 +148,7 @@ $P -m unittest discover -s tests
 | `wbog/tasks/` | `wbog/tasks/close_drawer/scene_binding.py` | 关抽屉插件第 1 块：按角色绑定柜体与左抽屉，每步采集抽屉开度 `cabinet_q`、位姿、谓词与手部接触事件，并编码输出字典。 | **新增子任务时仿照编写** |
 | `wbog/tasks/` | `wbog/tasks/close_drawer/initialization.py` | 关抽屉插件第 2 块：采集挪动前基线、生成“单移柜体”或“柜体+柜内成员+机器人整组搬移”计划、执行撞墙与 2 mm 静置体检。 | **调整初态采样与体检逻辑时修改** |
 | `wbog/tasks/` | `wbog/tasks/close_drawer/trajectory_assessment.py` | 关抽屉插件第 3 块：纯 CPU 离线裁判，按 R05 的“5 项过程指标 + 1 项终点指标”搜索连续接触合格窗口。 | **修改任务业务合格判据时修改** |
+| `wbog/tasks/` | `wbog/tasks/pnp_lunchbox/` | PnP 初始位姿增广任务包（实验实现，暂未接 `task_registry` / `TaskHooks`）：环境与相机、源路径解码、`D(k)` 剖面、候选初态检查、QP 执行、几何筛查。入口 `python -m wbog.tasks.pnp_lunchbox.run_augmented`，说明见包内 `README.md`。 | **只在改 PnP 实验时修改** |
 
 ### 3. 数学控制内核、主流程管道与媒体导出（`wbog/core/geometry/`、`wbog/core/control/`、`wbog/runtime/robots/`、`wbog/flows/pipelines/`、`wbog/data/media/`）
 

@@ -1,0 +1,128 @@
+"""PnP 候选筛查的纯逻辑测试：位移剖面与执行同口径，足迹与 AABB 判定边界正确。"""
+import unittest
+
+import numpy as np
+
+from wbog.tasks.pnp_lunchbox.controller import build_delta_profile
+from wbog.tasks.pnp_lunchbox.screen_candidates import (
+    delta_profile,
+    footprint_hits_box,
+    point_in_box,
+    screen,
+)
+
+
+class DeltaProfileTest(unittest.TestCase):
+    """筛查用逐帧平移必须与执行侧 D(k) 剖面逐元素一致。"""
+
+    def test_matches_build_delta_profile(self):
+        dxy = np.array([0.30, -0.14])
+        count, grasp_step, release_step = 652, 289, 613
+        source_pose = np.eye(4)
+        candidate_pose = np.eye(4)
+        candidate_pose[:2, 3] = dxy
+        transforms, _ = build_delta_profile(source_pose, candidate_pose, grasp_step, release_step, count)
+        expected = transforms[:, :3, 3]
+        actual = delta_profile(dxy, count, grasp_step, release_step)
+        self.assertEqual(actual.shape, expected.shape)
+        self.assertLess(float(np.max(np.abs(actual - expected))), 1e-12)
+
+    def test_constant_until_grasp_then_decays(self):
+        dxy = np.array([0.2, 0.1])
+        profile = delta_profile(dxy, 30, 10, 20)
+        np.testing.assert_allclose(profile[:11, :2], np.repeat(dxy[None], 11, axis=0), atol=1e-15)
+        self.assertTrue(np.all(np.linalg.norm(profile[11:20, :2], axis=1) <= np.linalg.norm(dxy) + 1e-15))
+        np.testing.assert_allclose(profile[20:, :], 0.0, atol=1e-15)
+
+    def test_z_axis_untouched(self):
+        profile = delta_profile(np.array([0.1, 0.0]), 20, 5, 10)
+        np.testing.assert_allclose(profile[:, 2], 0.0, atol=0.0)
+
+
+class BoxTests(unittest.TestCase):
+    """AABB 与足迹判定覆盖边值。"""
+
+    box_min = np.array([4.086, -0.604, 0.912])
+    box_max = np.array([4.334, -0.305, 1.050])
+
+    def test_point_inside_and_outside(self):
+        center = (self.box_min + self.box_max) / 2
+        self.assertTrue(point_in_box(center, self.box_min, self.box_max))
+        far = self.box_max + 1.0
+        self.assertFalse(point_in_box(far, self.box_min, self.box_max))
+
+    def test_margin_widens_box(self):
+        just_outside = self.box_max + 0.015
+        self.assertFalse(point_in_box(just_outside, self.box_min, self.box_max, margin=0.01))
+        self.assertTrue(point_in_box(just_outside, self.box_min, self.box_max, margin=0.02))
+
+    def test_footprint_overlap(self):
+        foot_xy = np.array([0.14, 0.30])
+        sand_min = np.array([0.0, 0.0, 0.94])
+        sand_max = np.array([0.14, 0.30, 0.98])
+        box_center = (self.box_min[:2] + self.box_max[:2]) / 2
+        self.assertTrue(
+            footprint_hits_box(box_center, foot_xy, sand_min, sand_max, self.box_min, self.box_max)
+        )
+        far_xy = box_center + np.array([2.0, 2.0])
+        self.assertFalse(
+            footprint_hits_box(far_xy, foot_xy, sand_min, sand_max, self.box_min, self.box_max)
+        )
+
+
+class ScreenFixtureTest(unittest.TestCase):
+    """合成几何只放一个合法点，筛查必须选中它。"""
+
+    def test_screen_returns_reachable_clear_candidate(self):
+        geometry = {
+            "chopping_board_211": {
+                "aabb_min": [3.88, -0.21, 0.887],
+                "aabb_max": [4.72, 0.55, 0.953],
+            },
+            "packing_box_210": {
+                "aabb_min": [4.086, -0.604, 0.912],
+                "aabb_max": [4.334, -0.305, 1.050],
+            },
+            "club_sandwich_209": {
+                "aabb_min": [4.20, -0.42, 0.945],
+                "aabb_max": [4.34, -0.12, 0.985],
+                "pos": [4.27, -0.27, 0.965],
+            },
+        }
+        count, grasp_step, release_step = 40, 20, 30
+        targets = np.repeat(np.eye(4)[None, None], count * 2, axis=0).reshape(count, 2, 4, 4)
+        targets[:, :, :3, 3] = np.array([4.36, 0.17, 0.98])
+        base_pose = np.repeat(np.eye(4)[None], count, axis=0)
+        base_pose[:, :3, 3] = np.array([5.08, -0.21, 0.0])
+        source_path = {
+            "targets": targets,
+            "base_pose": base_pose,
+            "grasp_step": np.int64(grasp_step),
+            "release_step": np.int64(release_step),
+        }
+
+        logs = []
+        payload = screen(geometry, source_path, log=lambda *args: logs.append(args))
+
+        proposal = payload["proposals"][0]
+        self.assertEqual(proposal["tag"], "cand_board_00")
+        self.assertGreater(proposal["distance_m"], 0.0)
+        arm_reach = float(np.linalg.norm(np.array([4.36, 0.17]) - np.array([5.08, -0.21])))
+        grasp_xy = np.array([4.36, 0.17]) + (np.array(proposal["proposal_xy"]) - np.array([4.27, -0.27]))
+        self.assertLessEqual(float(np.linalg.norm(grasp_xy - np.array([5.08, -0.21]))), arm_reach + 0.02 + 1e-9)
+        self.assertFalse(
+            footprint_hits_box(
+                np.array(proposal["proposal_xy"]),
+                np.array([0.14, 0.30]),
+                np.array(geometry["club_sandwich_209"]["aabb_min"]),
+                np.array(geometry["club_sandwich_209"]["aabb_max"]),
+                np.array(geometry["packing_box_210"]["aabb_min"]),
+                np.array(geometry["packing_box_210"]["aabb_max"]),
+            )
+        )
+        self.assertEqual(payload["support_analysis"]["source_support_object"], "chopping_board_211")
+        self.assertTrue(any("valid candidates" in str(line) for line in logs))
+
+
+if __name__ == "__main__":
+    unittest.main()

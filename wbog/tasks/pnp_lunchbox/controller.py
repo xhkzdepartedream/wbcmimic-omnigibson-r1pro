@@ -1,0 +1,316 @@
+"""PnP QP 轨迹跟踪与 D(k) 位移剖面。"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict
+from typing import Any
+
+import numpy as np
+
+from wbog.core.control.whole_body_velocity_qp import (
+    WholeBodyQpConfig,
+    solve_whole_body_velocity,
+)
+from wbog.core.geometry.end_effector_targets import (
+    compute_object_pose_transform,
+    transform_end_effector_targets_per_frame,
+)
+from wbog.core.geometry.rigid_transforms import end_effector_error, pose_to_matrix_xyzw
+from wbog.data.media.rgb_video_export import save_camera_frames
+from wbog.runtime.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
+from wbog.runtime.robots.r1pro_kinematics import Q21_NAMES
+from wbog.runtime.robots.r1pro_state import capture_robot_state
+from ._common import ARMS, _arm_targets, _numpy
+
+POSITION_TOL_M = 0.02
+ROTATION_TOL_RAD = 0.03
+
+
+def build_delta_profile(
+    source_pose: np.ndarray,
+    candidate_pose: np.ndarray,
+    grasp_step: int,
+    release_step: int | None,
+    count: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """构造逐帧左乘变换 D(k)：抓取段用物体增量，搬运段平滑回到单位阵。"""
+    delta = compute_object_pose_transform(source_pose, candidate_pose)
+    translation = delta[:3, 3]
+    if not 0 <= grasp_step < count:
+        raise ValueError("grasp_step 越界")
+    release = count - 1 if release_step is None else int(release_step)
+    if not grasp_step < release < count:
+        raise ValueError("release_step 必须晚于 grasp_step 且不越界")
+    transforms = np.repeat(np.eye(4)[None], count, axis=0)
+    transforms[:grasp_step + 1, :3, 3] = translation
+    span = release - grasp_step
+    for index in range(grasp_step + 1, release + 1):
+        t = (index - grasp_step) / span
+        smooth = t * t * (3.0 - 2.0 * t)
+        transforms[index, :3, 3] = (1.0 - smooth) * translation
+    return transforms, delta
+
+
+_WAIST_COLS = (3, 4, 5, 6)
+_ARM_COLS = {"left": tuple(range(7, 14)), "right": tuple(range(14, 21))}
+
+
+def _joint_block_summary(q: np.ndarray, cols: tuple[int, ...]) -> dict[str, dict[str, float]]:
+    """对一组列统计关节角：start/min/max/峰峰值/相对起点的最大绝对偏移。"""
+    block = q[:, list(cols)]
+    out: dict[str, dict[str, float]] = {}
+    for j, col in enumerate(cols):
+        series = block[:, j]
+        start = float(series[0])
+        out[Q21_NAMES[col]] = {
+            "start": start,
+            "min": float(series.min()),
+            "max": float(series.max()),
+            "peak_to_peak": float(series.max() - series.min()),
+            "max_abs_from_start": float(np.abs(series - start).max()),
+        }
+    return out
+
+
+def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index: Any) -> None:
+    """逐帧关节角与姿势汇总落盘：``posture.npz``（q21/tilt/source_index）+ ``posture.json``。
+
+    记录腰部（躯干 4 轴）、左右臂（各 7 轴）与底盘倾角的起止/极值/峰峰值，用于客观比较
+    不同 QP 权重下的姿势，而不是只看视频。执行步为 0 时不写文件。
+    """
+    q = np.asarray(q21, dtype=np.float64)
+    if q.size == 0:
+        return
+    base = np.asarray(base_pose, dtype=np.float64)
+    tilt_deg = np.degrees(np.arccos(np.clip(base[:, 2, 2], -1.0, 1.0)))
+    groups = {"waist": _WAIST_COLS, "arm_left": _ARM_COLS["left"],
+              "arm_right": _ARM_COLS["right"]}
+    summary = {
+        "steps": int(q.shape[0]),
+        "joint_names": list(Q21_NAMES),
+        "groups": {
+            name: {"indices": list(cols), "joints": _joint_block_summary(q, cols)}
+            for name, cols in groups.items()
+        },
+        "base": {
+            "tilt_max_deg": float(tilt_deg.max()),
+            "tilt_mean_deg": float(tilt_deg.mean()),
+            "z_min": float(base[:, 2, 3].min()),
+            "z_max": float(base[:, 2, 3].max()),
+        },
+    }
+    np.savez_compressed(
+        os.path.join(run_dir, "posture.npz"), q21=q,
+        source_index=np.asarray(source_index, dtype=np.int64), base_tilt_deg=tilt_deg)
+    with open(os.path.join(run_dir, "posture.json"), "w", encoding="utf-8") as handle:
+        json.dump(summary, handle, ensure_ascii=False, indent=2)
+
+
+def run_controller_trajectory(
+    env: Any,
+    runtime: Any,
+    source: Any,
+    command_targets: np.ndarray,
+    run_dir: str,
+    object_name: str,
+    box_name: str,
+    cameras: dict[str, Any] | None = None,
+    control_dt: float = 1.0 / 30.0,
+    wait_steps: int = 500,
+    cap_base_linear: float = 0.35,
+    base_weight: float = 0.01,
+    start_index: int = 0,
+    save_all_frames: bool = False,
+    approach_replay: bool = False,
+    track_left: bool = True,
+    track_right: bool = True,
+    lock_base: bool = False,
+    base_weight_cap: float = 1000.0,
+    waist_weight: float | None = None,
+) -> dict[str, Any]:
+    """从当前机器人状态出发用 QP 跟踪双手世界目标，从 ``start_index`` 开始执行。
+
+    ``start_index`` 为 0 时保持逐帧源跟踪；候选运行传入 ``source.close_start``，
+    从预抓取帧开始，避免把源第 0 帧手位当作可达路点。
+    """
+    by_name = {obj.name: obj for obj in env.scene.objects}
+    sand, box = by_name[object_name], by_name.get(box_name)
+    robot = env.scene.robots[0]
+    count = len(command_targets)
+    if not 0 <= start_index < count:
+        raise ValueError("start_index 越界")
+    qp = WholeBodyQpConfig(dt=control_dt, cap_base_linear=cap_base_linear,
+                           y_weight=base_weight, track_left=track_left,
+                           track_right=track_right, lock_base=lock_base,
+                           waist_weight=waist_weight)
+    buffers: dict[str, list[Any]] = {
+        "targets": [], "measured_eef": [], "object_pose": [], "box_pose": [],
+        "base_pose": [], "position_error_m": [], "rotation_error_rad": [],
+        "gripper": [], "source_index": [], "q21": [],
+    }
+    executed = 0
+    failure = None
+    grasp_step = release_step = None
+    grasp_source = release_source = None
+    held_before = False
+    first_wait = pre_release_wait = None
+
+    def step_once(left_target, right_target, gripper_values, source_index):
+        """执行一个 QP 控制步；返回右臂 ``(位置误差, 转角误差)`` 或 None。"""
+        nonlocal executed, failure, grasp_step, release_step, grasp_source, release_source, held_before
+        reading = runtime.read()
+        state = capture_robot_state(runtime, reading=reading)
+        q21 = runtime.q21(reading)
+        goals = {"left": left_target, "right": right_target}
+        solution = solve_whole_body_velocity(
+            runtime.kinematic_model, qp, state.base_pose_world, q21, goals,
+            base_weight_cap=base_weight_cap)
+        if solution.get("status") != "SOLVED" or solution.get("u") is None:
+            failure = f"SOLVER_{solution.get('status')}"
+            return None
+        buffers["q21"].append(q21)
+        commands = {arm: float(gripper_values[i]) for i, arm in enumerate(ARMS)}
+        action = map_body_velocity_to_environment_action(
+            state, solution["u"], runtime.controller_contract, control_dt, commands)
+        goals_array = _arm_targets(goals)
+        buffers["targets"].append(goals_array)
+        buffers["base_pose"].append(state.base_pose_world)
+        buffers["object_pose"].append(pose_to_matrix_xyzw(
+            _numpy(sand.get_position()), _numpy(sand.get_orientation())))
+        if box is not None:
+            buffers["box_pose"].append(pose_to_matrix_xyzw(
+                _numpy(box.get_position()), _numpy(box.get_orientation())))
+        else:
+            buffers["box_pose"].append(np.eye(4))
+        buffers["gripper"].append([commands[arm] for arm in ARMS])
+        buffers["source_index"].append(int(source_index))
+        terminated, truncated = runtime.act(action)
+        after = runtime.read()
+        measured = _arm_targets({arm: after["eef"][arm] for arm in ARMS})
+        buffers["measured_eef"].append(measured)
+        positions = []
+        rotations = []
+        for arm in range(2):
+            position_error, rotation_error = end_effector_error(
+                measured[arm], goals_array[arm])
+            positions.append(position_error)
+            rotations.append(rotation_error)
+        buffers["position_error_m"].append(positions)
+        buffers["rotation_error_rad"].append(rotations)
+        held = sand in (getattr(robot, "_ag_obj_in_hand", {}) or {}).values()
+        if held and not held_before:
+            grasp_step = executed
+            grasp_source = int(source_index)
+        if held_before and not held and grasp_step is not None and release_step is None:
+            release_step = executed
+            release_source = int(source_index)
+        held_before = held
+        executed += 1
+        if cameras and (save_all_frames or executed == 1
+                        or (grasp_step is not None and executed == grasp_step + 1)):
+            save_camera_frames(run_dir, executed - 1, cameras)
+        if terminated or truncated:
+            failure = "ENVIRONMENT_TERMINATED"
+            return None
+        return float(positions[1]), float(rotations[1])
+
+    def converge(left_target, right_target, gripper_values, source_index):
+        """在给定路点上重复 QP 步，直到右臂到位或达到 ``wait_steps``。"""
+        stats = {"requested_steps": int(wait_steps), "executed_steps": 0,
+                 "converged": False, "final_error": None, "source_index": int(source_index)}
+        for _ in range(max(0, int(wait_steps))):
+            result = step_once(left_target, right_target, gripper_values, source_index)
+            stats["executed_steps"] += 1
+            if result is None:
+                break
+            stats["final_error"] = [result[0], result[1]]
+            if result[0] <= POSITION_TOL_M and result[1] <= ROTATION_TOL_RAD:
+                stats["converged"] = True
+                break
+        if cameras and executed:
+            save_camera_frames(run_dir, executed - 1, cameras)
+        return stats
+
+    if approach_replay:
+        # 逐帧重放接近段：不做单目标伺服，从帧 0 起按源目标逐帧跟踪（0..start_index 全走）。
+        start = 0
+    else:
+        if wait_steps > 0 and count:
+            first_wait = converge(command_targets[start_index, 0], command_targets[start_index, 1],
+                                  source.gripper[start_index], start_index)
+        start = start_index + 1 if (wait_steps > 0 and count) else start_index
+    for index in range(start, count):
+        if failure is not None:
+            break
+        if wait_steps > 0 and source.release_step is not None and index == source.release_step - 1:
+            pre_release_wait = converge(
+                command_targets[index, 0], command_targets[index, 1], source.gripper[index], index)
+            continue
+        step_once(command_targets[index, 0], command_targets[index, 1], source.gripper[index], index)
+    if cameras and executed:
+        save_camera_frames(run_dir, executed - 1, cameras)
+
+    targets = np.asarray(buffers["targets"], dtype=np.float64) if executed else np.zeros((0, 2, 4, 4))
+    measured = np.asarray(buffers["measured_eef"], dtype=np.float64) if executed else np.zeros((0, 2, 4, 4))
+    object_pose = np.asarray(buffers["object_pose"], dtype=np.float64) if executed else np.zeros((0, 4, 4))
+    box_pose = np.asarray(buffers["box_pose"], dtype=np.float64) if executed else np.zeros((0, 4, 4))
+    base_pose = np.asarray(buffers["base_pose"], dtype=np.float64) if executed else np.zeros((0, 4, 4))
+    positions = np.asarray(buffers["position_error_m"], dtype=np.float64) if executed else np.zeros((0, 2))
+    rotations = np.asarray(buffers["rotation_error_rad"], dtype=np.float64) if executed else np.zeros((0, 2))
+    grippers = np.asarray(buffers["gripper"], dtype=np.float64) if executed else np.zeros((0, 2))
+    source_indices = np.asarray(buffers["source_index"], dtype=np.int64) if executed else np.zeros((0,), dtype=np.int64)
+    q21 = np.asarray(buffers["q21"], dtype=np.float64) if executed else np.zeros((0, 21))
+
+    if executed:
+        final_object = object_pose[executed - 1]
+    else:
+        final_object = pose_to_matrix_xyzw(_numpy(sand.get_position()),
+                                           _numpy(sand.get_orientation()))
+    final_position = final_object[:3, 3]
+    box_position = _numpy(box.get_position()) if box is not None else None
+    # 自描述：config 全字段 + 实际生效的 cap + 后端固定设置，避免以后加字段漏记。
+    qp_config = asdict(qp)
+    qp_config.update({
+        "control_dt": float(control_dt),
+        "approach_replay": bool(approach_replay),
+        "base_weight_cap": float(base_weight_cap),
+    })
+    record = {
+        "executed_actions": executed,
+        "planned_actions": count,
+        "start_index": int(start_index),
+        "failure": failure,
+        "grasp_step": grasp_step,
+        "grasp_source_index": grasp_source,
+        "release_step": release_step,
+        "release_source_index": release_source,
+        "grasp_triggered": grasp_step is not None,
+        "held_at_end": bool(held_before),
+        "first_wait": first_wait,
+        "pre_release_wait": pre_release_wait,
+        "qp_config": qp_config,
+        "max_right_position_error_m": float(np.max(positions[:, 1])) if executed else None,
+        "max_right_rotation_error_rad": float(np.max(rotations[:, 1])) if executed else None,
+        "final_object_pos": final_position.tolist(),
+        "final_distance_to_box_m": (float(np.linalg.norm(final_position - box_position))
+                                    if box_position is not None else None),
+        "final_distance_to_original_box_m": (float(np.linalg.norm(
+            final_position - box_pose[0][:3, 3])) if executed else None),
+        "box_displacement_m": (float(np.linalg.norm(
+            box_pose[executed - 1][:3, 3] - box_pose[0][:3, 3])) if executed else 0.0),
+        "object_displacement_m": float(np.linalg.norm(
+            final_position - object_pose[0][:3, 3])) if executed else 0.0,
+        "base_displacement_m": float(np.linalg.norm(
+            base_pose[executed - 1][:3, 3] - base_pose[0][:3, 3])) if executed else 0.0,
+    }
+    np.savez_compressed(
+        os.path.join(run_dir, "trajectory.npz"),
+        targets=targets, measured_eef=measured,
+        object_pose=object_pose, box_pose=box_pose,
+        base_pose=base_pose,
+        position_error_m=positions, rotation_error_rad=rotations,
+        gripper=grippers, source_index=source_indices,
+    )
+    write_posture_artifacts(run_dir, q21, base_pose, source_indices)
+    return record
