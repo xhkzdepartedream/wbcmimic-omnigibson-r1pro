@@ -10,11 +10,23 @@ nv = 21 + 6*|goals|。solve_whole_body_velocity 求解后返回 status、u（前
 m/s 与 rad/s）与求解统计。目标位姿均为世界坐标系，误差在目标坐标系下以位置 + RPY 表达。
 求解数学、权重、限位阻尼、有限重试与失败返回结构均与原 wbc_qp 一致。
 """
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 import numpy as np
 import scipy.sparse as sp
 from scipy.spatial.transform import Rotation
 import osqp
+
+
+@dataclass
+class SolverConfig:
+    """QP 后端的求解设置。默认值即当前已验证的 OSQP 配置；可随 config 覆盖并被记录。"""
+
+    backend: str = "osqp"
+    eps_abs: float = 1e-8
+    eps_rel: float = 1e-8
+    max_iter: int = 200000
+    polishing: bool = True
+    check_termination: int = 10
 
 
 @dataclass
@@ -27,11 +39,20 @@ class WholeBodyQpConfig:
       · gain_split_et: 近远切换阈值；angular_scale: 角误差缩放；base_face_gain: 底盘朝向增益。
       · ps/pi: 限位阻尼区间；slack_bound: 松弛上下界；max_solver_calls: 最大重试次数。
       · cap_*: 底盘线速度/偏航与关节转动/移动的速度上限。
+      · lock_base: 为真时把底盘三轴速度约束为 0（底盘锁死），仍求解手臂。
+      · track_left/track_right: 对应手的目标是否作为跟踪约束进入 QP；为假时该手不分配
+        任务行与松弛，只受速度/限位与正则支配（通常保持不动）。
+      · base_weight_cap: 底盘三轴权重乘子上限；底盘实际乘子为 min(k, base_weight_cap)。
+        默认 1000 与 slack_weight_cap 默认一致，等价于原始的 diag[:3] *= k；调低可让
+        底盘在近目标时仍参与运动，而不放松跟踪松弛权重 k。
+      · waist_weight: 腰部（躯干 4 轴，列 3..6）的独立速度正则权重；None 时沿用
+        y_weight（与现有行为一致），用于单独调节躯干参与程度而不影响手臂。
+      · solver: SolverConfig，后端求解设置（eps/max_iter/polishing 等），默认即已验证值。
     """
 
     dt: float = 1 / 30
     y_weight: float = .01
-    slack_weight_cap: float = 10.
+    slack_weight_cap: float = 1000.
     yaw_extra_weight: float = 200.
     gain_near: float = 7.
     gain_far: float = 3.
@@ -46,6 +67,12 @@ class WholeBodyQpConfig:
     cap_base_yaw: float = .20
     cap_joint_revolute: float = .30
     cap_joint_prismatic: float = .05
+    lock_base: bool = False
+    track_left: bool = True
+    track_right: bool = True
+    base_weight_cap: float = 1000.
+    waist_weight: float | None = None
+    solver: SolverConfig = field(default_factory=SolverConfig)
 
 
 def end_effector_pose_error(T, target):
@@ -91,19 +118,26 @@ def compute_manipulability_gradient(model, base, q, arm):
     return grad
 
 
-def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=()):
+def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=(), base_weight_cap=None):
     """由实测状态与末端目标组装速度级 QP 的矩阵与边界。
     输入:
       · model: 提供 FK/雅可比/限位/列索引的运动学模型；cfg: WholeBodyQpConfig 配置。
       · base: 4x4 底盘世界变换；q: 形状 (21,) 实测状态；goals: {left|right: 4x4} 世界系目标字典。
       · frozen: 需要冻结为零速度的列索引序列。
-    输出: 返回字典，含 diag/c/A/lo/hi/E/desired（P=diag(diag)）、velocity_lo/velocity_hi/cap，以及 et/k/gain/frozen/nv/goals 等统计字段。
+      · cfg.track_left/track_right 为假时，对应手从 goals 中剔除：不分配任务行与松弛；
+        cfg.lock_base 为真时把底盘三轴 (0,1,2) 并入 frozen。
+      · base_weight_cap: 显式覆盖底盘权重乘子上限；None 时用 cfg.base_weight_cap。
+    输出: 返回字典，含 diag/c/A/lo/hi/E/desired（P=diag(diag)）、velocity_lo/velocity_hi/cap、solver（cfg.solver 快照），以及 et/k/gain/frozen/nv/goals 等统计字段。
     失败行为:
       · q 形状非 (21,)、goals 为空或含非 left/right 键时抛 ValueError('Expected 21 actual state variables and left/right goals')；URDF 速度限位非正或输入含非有限值时抛 ValueError。
     """
     q = np.asarray(q, dtype=float)
     if q.shape != (21,) or not goals or set(goals) - {'left', 'right'}:
         raise ValueError('Expected 21 actual state variables and left/right goals')
+    goals = {arm: T for arm, T in goals.items()
+             if (arm == 'left' and cfg.track_left) or (arm == 'right' and cfg.track_right)}
+    if not goals:
+        raise ValueError('No end-effector goals remain after track_left/track_right filtering')
     poses = model.compute_end_effector_poses_world(base, q)
     jac = model.compute_end_effector_jacobians(base, q)
     et = float(np.mean([np.abs(np.linalg.solve(poses[a], T)[:3, 3]).sum()
@@ -111,7 +145,10 @@ def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=()):
     k = min(max(et, 1e-3) ** -4, cfg.slack_weight_cap)
     nv = 21 + 6 * len(goals)
     diag = np.r_[np.full(21, cfg.y_weight), np.full(nv - 21, k)]
-    diag[:3] *= k
+    if cfg.waist_weight is not None:
+        diag[3:7] = cfg.waist_weight
+    cap = cfg.base_weight_cap if base_weight_cap is None else float(base_weight_cap)
+    diag[:3] *= min(k, cap)
     diag[2] *= cfg.yaw_extra_weight
     c = np.zeros(nv)
     for a in goals:
@@ -148,7 +185,10 @@ def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=()):
                 rows.append(row)
                 lows.append(np.array([-np.inf]))
                 highs.append(np.array([(distance - cfg.ps) / (cfg.pi - cfg.ps)]))
-    frozen = sorted(set(frozen))
+    frozen = set(frozen)
+    if cfg.lock_base:
+        frozen.update((0, 1, 2))
+    frozen = sorted(frozen)
     if frozen:
         rows.append(np.eye(nv)[frozen])
         lows.append(np.zeros(len(frozen)))
@@ -160,20 +200,23 @@ def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=()):
         raise ValueError('Non-finite input/matrix')
     return dict(diag=diag, c=c, A=A, lo=lo, hi=hi, E=E, desired=desired,
                 velocity_lo=vlo, velocity_hi=vhi, cap=cap, et=et, k=k, gain=gain,
-                frozen=frozen, nv=nv, goals=list(goals))
+                frozen=frozen, nv=nv, goals=list(goals), solver=asdict(cfg.solver))
 
 
 def shared_osqp_backend(problem):
     """用 OSQP 求解一个已经组装好的速度 QP 问题。
-    输入: problem: build_whole_body_velocity_problem 返回的问题字典。
+    输入: problem: build_whole_body_velocity_problem 返回的问题字典；其 ``solver`` 键提供
+          OSQP 设置（eps_abs/eps_rel/max_iter/polishing/check_termination）。
     输出: 返回三元组 (status 字符串, x 解向量, iterations 迭代次数)。
     失败行为: OSQP setup/solve 抛异常时向上抛出，由 solve_velocity_qp 转成 ERROR 状态。
     """
     solver = osqp.OSQP()
+    settings = problem["solver"]
     solver.setup(P=sp.diags(problem['diag'], format='csc'), q=problem['c'],
                  A=sp.csc_matrix(problem['A']), l=problem['lo'], u=problem['hi'],
-                 verbose=False, eps_abs=1e-8, eps_rel=1e-8, max_iter=20000,
-                 polishing=True, check_termination=10)
+                 verbose=False, eps_abs=settings["eps_abs"], eps_rel=settings["eps_rel"],
+                 max_iter=settings["max_iter"], polishing=settings["polishing"],
+                 check_termination=settings["check_termination"])
     result = solver.solve(raise_error=False)
     return result.info.status, result.x, result.info.iter
 
@@ -203,14 +246,17 @@ def solve_velocity_qp(problem, cfg, backend=shared_osqp_backend):
                 u=None, solver_calls=call, message=status)
 
 
-def solve_whole_body_velocity(model, cfg, base, q, goals, frozen=(), backend=shared_osqp_backend):
+def solve_whole_body_velocity(model, cfg, base, q, goals, frozen=(), backend=shared_osqp_backend,
+                              base_weight_cap=None):
     """组装并求解速度 QP 的顶层入口。
-    输入: model/cfg/base/q/goals/frozen/backend 含义同 build_whole_body_velocity_problem 与 solve_velocity_qp。
+    输入: model/cfg/base/q/goals/frozen/backend 含义同 build_whole_body_velocity_problem 与 solve_velocity_qp；
+          base_weight_cap 显式覆盖底盘权重乘子上限（None 用 cfg.base_weight_cap）。
     输出: 返回 solve_velocity_qp 的状态字典；组装阶段异常返回 status='INPUT_ERROR'、solver_calls=0。
     失败行为: 组装抛异常时返回 dict(status='INPUT_ERROR', u=None, solver_calls=0, message=repr(exc))，不向上抛出。
     """
     try:
-        problem = build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen)
+        problem = build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen,
+                                                    base_weight_cap)
     except Exception as exc:
         return dict(status='INPUT_ERROR', u=None, solver_calls=0, message=repr(exc))
     return solve_velocity_qp(problem, cfg, backend)

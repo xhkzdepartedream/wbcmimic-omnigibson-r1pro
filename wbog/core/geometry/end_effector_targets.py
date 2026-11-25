@@ -52,3 +52,19 @@ def transform_end_effector_targets(source_eef_world, source_object_world, target
         raise ValueError("source_eef_world must have shape (T, 4, 4)")
     delta = compute_object_pose_transform(source_object_world, target_object_world)
     return np.einsum("ij,tjk->tik", delta, targets)
+
+
+def transform_end_effector_targets_per_frame(source_eef_world, transforms):
+    """对每帧末端目标左乘各自的刚体变换，用于分段/渐变增广。
+
+    输入:
+      · source_eef_world: 形状 (T, 4, 4) 的源世界系末端目标序列。
+      · transforms: 形状 (T, 4, 4) 的逐帧左乘变换，例如抓取段用物体增量、搬运段平滑回到单位阵。
+    输出: 返回形状 (T, 4, 4) 的目标序列，逐帧为 transforms[t] @ source_eef_world[t]。
+    失败行为: 两个输入形状不一致、非有限刚体变换或不是 (T, 4, 4) 时抛 ValueError。
+    """
+    targets = _poses(source_eef_world, "source_eef_world")
+    profiles = _poses(transforms, "transforms")
+    if targets.ndim != 3 or targets.shape != profiles.shape:
+        raise ValueError("source_eef_world and transforms must both have shape (T, 4, 4)")
+    return np.einsum("tij,tjk->tik", profiles, targets)

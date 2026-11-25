@@ -20,6 +20,8 @@ from wbog.core.contracts.trajectory_records import RunContext, make_run_context,
 from wbog.core.control.whole_body_velocity_qp import solve_whole_body_velocity
 from wbog.flows.pipelines.requests import GenerationRequest
 from wbog.flows.pipelines.requests import RunResult
+# 末端误差已下沉到刚体数学模块，此处保留同名导入以免调用点分散修改。
+from wbog.core.geometry.rigid_transforms import end_effector_error  # noqa: F401
 from wbog.flows.pipelines.runtime_factory import close_pipeline_runtime
 from wbog.runtime.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
 from wbog.runtime.robots.r1pro_state import (
@@ -44,24 +46,6 @@ FLUSH_INTERVAL = 150
 
 #: 每多少控制步写一张进度图。
 IMAGE_INTERVAL = 15
-
-
-def end_effector_error(actual: np.ndarray, target: np.ndarray) -> tuple[float, float]:
-    """计算末端到目标的位置误差与转角误差。
-
-    输入:
-      · actual: 实测 4×4 末端位姿。
-      · target: 目标 4×4 末端位姿。
-    输出: 返回 ``(位置误差 m, 转角误差 rad)``；转角用旋转矩阵相对旋转的轴角模长，不是 Frobenius 范数。
-    失败行为: 形状不符时由 NumPy 抛 ``ValueError``。
-    """
-    from scipy.spatial.transform import Rotation
-
-    position = float(np.linalg.norm(np.asarray(target)[:3, 3] - np.asarray(actual)[:3, 3]))
-    rotation = float(Rotation.from_matrix(
-        np.asarray(actual)[:3, :3].T @ np.asarray(target)[:3, :3]
-    ).magnitude())
-    return position, rotation
 
 
 def _read_source_archive(source_directory: str):

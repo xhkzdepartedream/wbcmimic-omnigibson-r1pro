@@ -35,6 +35,45 @@ def save_rgb_frame(path: str | Path, rgb: Any) -> Path:
     return Path(path)
 
 
+def save_camera_frames(
+    run_dir: str | Path,
+    step: int,
+    cameras: Mapping[str, Any],
+) -> list[str]:
+    """把每个外部相机的当前 RGB 帧存到 ``<run_dir>/frames/<camera>/<step>.png``。
+
+    输入:
+      · run_dir: 运行目录。
+      · step: 已执行步数，用作文件名。
+      · cameras: 相机名到传感器的映射，传感器需提供 ``get_obs()``。
+    输出: 返回取帧错误列表；全部成功时为空。
+    失败行为: 单相机失败只记录错误，不中断其它相机。
+    """
+    import numpy as np
+
+    errors = []
+    for cam_name, camera in cameras.items():
+        try:
+            observation, _ = camera.get_obs()
+            rgb = observation.get("rgb") if observation else None
+            if rgb is None:
+                rgb = next(iter(observation.values())) if observation else None
+            if rgb is None:
+                errors.append(f"step {step} {cam_name}: empty obs")
+                continue
+            array = np.asarray(rgb)
+            if array.ndim == 4:
+                array = array[0]
+            if array.ndim == 3 and array.shape[-1] == 4:
+                array = array[..., :3]
+            path = Path(run_dir) / "frames" / cam_name / f"{step:05d}.png"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            save_rgb_frame(path, array)
+        except Exception as exc:  # noqa: BLE001 - 取帧失败必须可见
+            errors.append(f"step {step} {cam_name}: {exc!r}")
+    return errors
+
+
 def build_rgb_video_export_command(
     image_files: Sequence[str | Path],
     output: str | Path,

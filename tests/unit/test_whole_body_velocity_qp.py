@@ -71,5 +71,80 @@ class SelfCheckTests(unittest.TestCase):
                 self.assertFalse(roots & allowed, f"{path}: {roots & allowed}")
 
 
+class _StubJoint:
+    type = 'revolute'
+    velocity = 1.0
+
+
+class _StubModel:
+    """满足 builder 契约的最小运动学替身：无姿态误差、零雅可比。"""
+
+    def __init__(self):
+        self.col_index = {f'j{i}': i for i in range(3, 21)}
+        self.joints = {name: _StubJoint() for name in self.col_index}
+        self.trunk_cols = []
+        self.arm_cols = {'left': list(range(3, 10)), 'right': list(range(10, 17))}
+
+    def compute_end_effector_poses_world(self, base, q):
+        return {'left': np.eye(4), 'right': np.eye(4)}
+
+    def compute_end_effector_jacobians(self, base, q):
+        return {'left': np.zeros((6, 21)), 'right': np.zeros((6, 21))}
+
+    def joint_limits(self):
+        return -np.ones(21), np.ones(21), np.ones(21)
+
+
+class WeightSwitchTests(unittest.TestCase):
+    """腰部独立权重与底盘权重上限（函数参数）的组装契约。"""
+
+    def setUp(self):
+        self.model = _StubModel()
+        self.base = np.eye(4)
+        self.q = np.zeros(21)
+        self.goals = {'left': np.eye(4), 'right': np.eye(4)}
+
+    def _problem(self, cfg, **kwargs):
+        return new.build_whole_body_velocity_problem(
+            self.model, cfg, self.base, self.q, self.goals, **kwargs)
+
+    def test_waist_weight_defaults_to_y_weight(self):
+        """waist_weight=None 时腰部与手臂同为 y_weight（旧行为）。"""
+        p = self._problem(new.WholeBodyQpConfig())
+        for col in (3, 4, 5, 6, 10, 20):
+            self.assertAlmostEqual(p['diag'][col], 0.01)
+
+    def test_waist_weight_only_affects_trunk(self):
+        """显式 waist_weight 只改 3..6 列，手臂列保持 y_weight。"""
+        p = self._problem(new.WholeBodyQpConfig(waist_weight=0.05))
+        for col in (3, 4, 5, 6):
+            self.assertAlmostEqual(p['diag'][col], 0.05)
+        for col in (7, 13, 14, 20):
+            self.assertAlmostEqual(p['diag'][col], 0.01)
+
+    def test_base_weight_cap_param_overrides_config(self):
+        """函数参数 base_weight_cap 优先于 config；底盘/关节权重比等于该上限。"""
+        cfg = new.WholeBodyQpConfig(base_weight_cap=1000.0)
+        p = self._problem(cfg, base_weight_cap=50.0)
+        self.assertAlmostEqual(p['diag'][0] / p['diag'][10], 50.0)
+        self.assertAlmostEqual(p['diag'][2] / p['diag'][0], 200.0)
+
+    def test_base_weight_cap_none_uses_config(self):
+        """不传函数参数时回落到 config 的 base_weight_cap。"""
+        p = self._problem(new.WholeBodyQpConfig(base_weight_cap=30.0))
+        self.assertAlmostEqual(p['diag'][0] / p['diag'][10], 30.0)
+
+    def test_solver_settings_snapshot_and_override(self):
+        """problem 携带 cfg.solver 快照；覆盖 SolverConfig 后组装结果同步变化。"""
+        default = self._problem(new.WholeBodyQpConfig())
+        self.assertEqual(default['solver']['max_iter'], 200000)
+        self.assertEqual(default['solver']['backend'], 'osqp')
+
+        cfg = new.WholeBodyQpConfig(solver=new.SolverConfig(max_iter=42, eps_abs=1e-6))
+        p = self._problem(cfg)
+        self.assertEqual(p['solver']['max_iter'], 42)
+        self.assertEqual(p['solver']['eps_abs'], 1e-6)
+
+
 if __name__ == "__main__":
     unittest.main()

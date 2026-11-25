@@ -96,3 +96,42 @@ def capture_robot_state(runtime, reading=None) -> RobotState:
         eef_poses_world=world,
         eef_poses_relative=relative,
     )
+
+
+def q21_from_action(action, runtime) -> np.ndarray:
+    """把 23 维环境动作里的躯干/双臂绝对关节位置装成 21 维 QP 状态。
+
+    输入:
+      · action: 形状 (23,) 的环境动作；双夹爪通道不进入 QP。
+      · runtime: 提供 ``controller_contract`` 的机器人运行时。
+    输出: 返回形状 (21,) 的 float64 向量；底盘三轴置零，躯干 4 + 左臂 7 + 右臂 7 取自动作。
+    失败行为: 动作非一维、控制器契约缺组或组长度不是 4/7/7 时抛 ``ValueError``。
+    """
+    array = np.asarray(action, dtype=np.float64)
+    if array.ndim != 1:
+        raise ValueError("动作必须是一维数组")
+    contract = runtime.controller_contract
+    indices = contract["action_idx"]
+    vector = np.zeros(21)
+    for name, target, size in (("trunk", vector[3:7], 4),
+                               ("arm_left", vector[7:14], 7),
+                               ("arm_right", vector[14:21], 7)):
+        group = np.asarray(indices[name], dtype=np.int64).ravel()
+        if group.size != size:
+            raise ValueError(f"控制器组 {name} 应有 {size} 维，实际 {group.size}")
+        target[:] = array[group]
+    return vector
+
+
+def command_eef_targets(action, runtime, base_pose_world) -> dict[str, np.ndarray]:
+    """按同一控制时刻的根位姿，把动作里的绝对关节命令解成世界系末端目标。
+
+    输入:
+      · action: 形状 (23,) 的环境动作。
+      · runtime: 提供 ``q21_from_action`` 所需控制器契约和 ``kinematic_model`` 的运行时。
+      · base_pose_world: 该控制时刻的 4x4 底盘世界位姿。
+    输出: 返回 ``{"left": 4x4, "right": 4x4}`` 世界系末端目标。
+    失败行为: 动作/契约非法或运动学模型不可用时异常原样抛出。
+    """
+    q21 = q21_from_action(action, runtime)
+    return runtime.kinematic_model.compute_end_effector_poses_world(base_pose_world, q21)

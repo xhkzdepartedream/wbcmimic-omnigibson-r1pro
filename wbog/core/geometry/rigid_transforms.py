@@ -177,3 +177,20 @@ def pose_to_matrix_xyzw(position, quaternion_xyzw):
     失败行为: 四元数为零向量时由 quaternion_wxyz_to_matrix 抛 ValueError。
     """
     return pose_to_matrix(position, quaternion_xyzw_to_wxyz(quaternion_xyzw))
+
+def end_effector_error(actual: np.ndarray, target: np.ndarray) -> tuple[float, float]:
+    """计算末端到目标的位置误差与转角误差。
+
+    输入:
+      · actual: 实测 4×4 末端位姿。
+      · target: 目标 4×4 末端位姿。
+    输出: 返回 ``(位置误差 m, 转角误差 rad)``；转角用旋转矩阵相对旋转的轴角模长，不是 Frobenius 范数。
+    失败行为: 形状不符时由 NumPy 抛 ``ValueError``。
+    """
+    from scipy.spatial.transform import Rotation
+
+    position = float(np.linalg.norm(np.asarray(target)[:3, 3] - np.asarray(actual)[:3, 3]))
+    rotation = float(Rotation.from_matrix(
+        np.asarray(actual)[:3, :3].T @ np.asarray(target)[:3, :3]
+    ).magnitude())
+    return position, rotation

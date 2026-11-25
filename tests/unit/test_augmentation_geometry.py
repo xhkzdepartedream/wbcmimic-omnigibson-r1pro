@@ -11,6 +11,7 @@ import numpy as np
 from wbog.core.geometry.end_effector_targets import (
     compute_object_pose_transform,
     transform_end_effector_targets,
+    transform_end_effector_targets_per_frame,
 )
 
 
@@ -54,6 +55,23 @@ class AugmentationGeometryTests(unittest.TestCase):
         bad = np.eye(4); bad[0, 0] = 2.
         with self.assertRaises(ValueError):
             compute_object_pose_transform(bad, np.eye(4))
+
+    def test_per_frame_transform_uses_each_frame_delta(self):
+        """逐帧变换必须按帧左乘各自的矩阵，不能把某一帧的增量广播到整条轨迹。"""
+        targets = np.stack([pose((0., 0., 0.)), pose((0., 0., 0.))])
+        delta = pose((.2, 0., 0.))
+        transforms = np.stack([np.eye(4), delta])
+        out = transform_end_effector_targets_per_frame(targets, transforms)
+        np.testing.assert_allclose(out[0], targets[0])
+        np.testing.assert_allclose(out[1], delta @ targets[1])
+
+    def test_per_frame_transform_rejects_shape_mismatch(self):
+        """帧数或矩阵形状不一致时必须报错，不能静默截断或广播。"""
+        targets = np.stack([pose((0., 0., 0.)), pose((0., 0., 0.))])
+        with self.assertRaises(ValueError):
+            transform_end_effector_targets_per_frame(targets, np.eye(4)[None])
+        with self.assertRaises(ValueError):
+            transform_end_effector_targets_per_frame(targets, np.stack([np.eye(4)]))
 
 
 if __name__ == "__main__":
