@@ -2,6 +2,8 @@
 
 本模块只做执行记录与离线质量判定，不参与 QP 求解、动作生成或控制终止。
 纯几何原语位于 ``wbog.core.geometry.oriented_boxes``，本模块只保留任务常量与裁判流程。
+两阶段接触语义（活动夹爪贴合 vs 非活动部位撞物）由通用模块
+``wbog/evaluation/contact_semantics`` 负责，本模块只读取任务 run 目录、切分阶段与回填步号。
 顶层刻意不导入 omnigibson / torch，离线裁判可在无仿真环境直接使用。
 """
 from __future__ import annotations
@@ -22,6 +24,7 @@ from wbog.core.geometry.oriented_boxes import (
     open_top_box_walls,
 )
 from wbog.data.storage.json_files import write_json
+from wbog.evaluation.contact_semantics import evaluate_two_stage_contact_semantics
 from .._common import link_object_map, object_for_prim
 
 GRIPPER_HALF_EXTENTS_M = (0.05, 0.05, 0.05)
@@ -36,7 +39,13 @@ GRIPPER_LOCAL_OFFSET_M = (0.0, 0.0, -0.05)
 BOX_WALL_THICKNESS_M = 0.005
 """开口盒侧壁厚度（米），仅向外扩；0.015 m 时 dxy=0 源示范被搬三明治在 step 598  falsely 撞 x_min 壁，0.005 m 时 0 次。"""
 PRE_GRASP_EXEMPT_FRAMES = 80
-"""预抓豁免帧数：远端实测 half=0.05³ 时三明治首次合法接近命中在 step 208，close_start=279；豁免 70 仍命中 1 次，80 对应扫描至 198 零命中，取最小有效值。"""
+"""预抓豁免帧数：仅几何回退分支使用。
+
+远端实测 half=0.05³ 时三明治首次合法接近命中在 step 208，close_start=279；
+豁免 70 仍命中 1 次，80 对应扫描至 198 零命中，取最小有效值。
+注意：PhysX 接触分支已不再用帧数豁免，改由 ``wbog/evaluation/contact_semantics``
+按接触部位语义判定（帧阈值是场景相关经验值，换任务或换抓取时机即失效）。
+"""
 
 
 def _gripper_part(prim_path: str) -> str:
@@ -345,8 +354,21 @@ def assess_run_collisions(
     stage1_box_disp_tol_m: float = 0.005,
     stage1_obj_disp_tol_m: float = 0.010,
     stage2_box_disp_tol_m: float = 0.020,
+    active_gripper_parts: Iterable[str] = ("right_gripper",),
 ) -> dict[str, Any]:
-    """对一次 PnP 运行做两阶段碰撞判定，优先使用 PhysX 只读接触记录。"""
+    """对一次 PnP 运行做两阶段碰撞判定，优先使用 PhysX 只读接触记录。
+
+    输入:
+      · run_dir: 含 ``trajectory.npz`` 与可选 ``contacts.json`` 的运行目录。
+      · geometry: 无 PhysX 接触记录时使用的场景几何（键为物体名，值为 AABB）。
+      · close_start/grasp_step/release_step: 覆盖 record.json 中的阶段边界。
+      · 各 ``*_tol_m``: 盒子与物体的位移容差。
+      · active_gripper_parts: 本次执行负责抓取的夹爪部位名，仅 PhysX 接触分支使用；
+        该部位与物体的接触允许（记为活动夹爪贴合），其余部位撞物判撞。
+    输出: 判定字典，含 ``passed`` / ``mode`` / ``thresholds`` / ``phases`` /
+      ``stage1`` / ``stage2`` / ``first_collision``。
+    失败行为: 无接触记录且未给 geometry 时抛 ValueError。
+    """
     thresholds = {
         "stage1_box_disp_tol_m": float(stage1_box_disp_tol_m),
         "stage1_obj_disp_tol_m": float(stage1_obj_disp_tol_m),
@@ -390,57 +412,58 @@ def assess_run_collisions(
     box_disp1 = _max_displacement(box_poses, box_poses[0][:3, 3], stage1_idx)
     obj_disp1 = _max_displacement(object_poses, object_poses[0][:3, 3], stage1_idx)
     box_disp2 = _max_displacement(box_poses, box_poses[0][:3, 3], stage2_idx)
-    first: dict[str, Any] | None = None
-    events_by_step = {int(e.get("step", -1)): e for e in contacts.get("events", [])}
-
-    def record_hit(stage: str, index: int, reason: str) -> None:
-        nonlocal first
-        if first is None:
-            event = events_by_step.get(int(index), {})
-            first = {
-                "stage": stage, "step": int(index),
-                "source_index": int(source_index[index]),
-                "reason": reason, "pairs": event.get("pairs", {}),
-            }
-
-    for i in stage1_idx:
-        if box_contact[i]:
-            record_hit("stage1", i, "robot_box_contact")
-        if object_contact[i]:
-            record_hit("stage1", i, "robot_object_contact")
-    release = record.get("release_step")
-    pre_release_object_box_steps: list[int] = []
-    for i in stage2_idx:
-        if box_contact[i]:
-            record_hit("stage2", i, "robot_box_contact")
-        if object_box_contact[i] and (release is None or i < release):
-            pre_release_object_box_steps.append(int(i))
-    stage1_box_clear = not np.any(box_contact[stage1_idx]) and box_disp1 <= thresholds["stage1_box_disp_tol_m"]
-    stage1_obj_clear = not np.any(object_contact[stage1_idx]) and obj_disp1 <= thresholds["stage1_obj_disp_tol_m"]
-    stage2_box_clear = not np.any(box_contact[stage2_idx]) and box_disp2 <= thresholds["stage2_box_disp_tol_m"]
-    # 接触标志全 False 但位移超限时，补齐 first_collision 并定位首次超限执行步，
-    # 保证 passed=False 时 first_collision 永不为 None。
-    if first is None and not (stage1_box_clear and stage1_obj_clear and stage2_box_clear):
+    pairs_by_step = {int(event.get("step", -1)): event
+                     for event in contacts.get("events", [])
+                     if isinstance(event, Mapping) and "step" in event}
+    semantics = evaluate_two_stage_contact_semantics(
+        robot_box_contact=box_contact,
+        robot_object_contact=object_contact,
+        object_box_contact=object_box_contact,
+        stage1_indices=stage1_idx,
+        stage2_indices=stage2_idx,
+        source_index=source_index,
+        contact_pairs_by_step=pairs_by_step,
+        active_gripper_parts=active_gripper_parts,
+        release_step=record.get("release_step"),
+        stage1_box_disp_tol_m=thresholds["stage1_box_disp_tol_m"],
+        stage1_obj_disp_tol_m=thresholds["stage1_obj_disp_tol_m"],
+        stage2_box_disp_tol_m=thresholds["stage2_box_disp_tol_m"],
+        stage1_box_displacement_m=box_disp1,
+        stage1_object_displacement_m=obj_disp1,
+        stage2_box_displacement_m=box_disp2,
+    )
+    first: dict[str, Any] | None = semantics["first_collision"]
+    # 综合比较接触违例与位移首次超限步号，使 first_collision 始终报告时间上最早的违例；
+    # 避免阶段二晚步接触盖住阶段一更早发生的位移超限。
+    if not semantics["passed"]:
         box_ref = box_poses[0][:3, 3] if count else np.zeros(3)
         object_ref = object_poses[0][:3, 3] if count else np.zeros(3)
-        for stage, reason, indices, pose_arr, ref, tol, field in (
-            ("stage1", "stage1_box_displacement_exceeded", stage1_idx,
-             box_poses, box_ref, thresholds["stage1_box_disp_tol_m"], "stage1_box_displacement_m"),
-            ("stage1", "stage1_object_displacement_exceeded", stage1_idx,
-             object_poses, object_ref, thresholds["stage1_obj_disp_tol_m"], "stage1_object_displacement_m"),
-            ("stage2", "stage2_box_displacement_exceeded", stage2_idx,
-             box_poses, box_ref, thresholds["stage2_box_disp_tol_m"], "stage2_box_displacement_m"),
+        candidates: list[dict[str, Any]] = []
+        if first is not None and int(first.get("step", -1)) >= 0:
+            candidates.append(dict(first))
+        for stage, reason, indices, pose_arr, reference, tolerance in (
+            ("stage1", "stage1_box_displacement_exceeded",
+             stage1_idx, box_poses, box_ref, thresholds["stage1_box_disp_tol_m"]),
+            ("stage1", "stage1_object_displacement_exceeded",
+             stage1_idx, object_poses, object_ref, thresholds["stage1_obj_disp_tol_m"]),
+            ("stage2", "stage2_box_displacement_exceeded",
+             stage2_idx, box_poses, box_ref, thresholds["stage2_box_disp_tol_m"]),
         ):
-            step = _first_displacement_step(pose_arr, ref, indices, tol)
-            if step is None:
-                continue
-            first = {"stage": stage, "step": step,
-                     "source_index": int(source_index[step]),
-                     "reason": reason, "pairs": [], field: tol}
-            break
+            step = _first_displacement_step(pose_arr, reference, indices, tolerance)
+            if step is not None:
+                candidates.append({
+                    "stage": stage,
+                    "step": int(step),
+                    "source_index": int(source_index[step]),
+                    "reason": reason,
+                    "pairs": pairs_by_step.get(int(step), {}).get("pairs", {}),
+                })
+        if candidates:
+            first = min(candidates, key=lambda item: int(item["step"]))
     return {
-        "passed": bool(stage1_box_clear and stage1_obj_clear and stage2_box_clear),
+        "passed": bool(semantics["passed"]),
         "mode": "physx_contacts",
+        "contact_semantics": semantics["mode"],
         "thresholds": thresholds,
         "phases": {
             **_phase_report(record, count, stage1_idx, stage2_idx),
@@ -448,19 +471,8 @@ def assess_run_collisions(
             "grasp_step": record.get("grasp_step"),
             "release_step": record.get("release_step"),
         },
-        "stage1": {
-            "box_clear": bool(stage1_box_clear),
-            "object_clear": bool(stage1_obj_clear),
-            "box_displacement_m": box_disp1,
-            "object_displacement_m": obj_disp1,
-            "contact_steps": int(np.count_nonzero(box_contact[stage1_idx] | object_contact[stage1_idx])),
-        },
-        "stage2": {
-            "box_clear": bool(stage2_box_clear),
-            "box_displacement_m": box_disp2,
-            "contact_steps": int(np.count_nonzero(box_contact[stage2_idx])),
-            "pre_release_object_box_steps": pre_release_object_box_steps,
-        },
+        "stage1": semantics["stage1"],
+        "stage2": semantics["stage2"],
         "first_collision": first,
     }
 

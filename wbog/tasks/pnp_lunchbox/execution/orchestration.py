@@ -9,6 +9,7 @@ import numpy as np
 
 from wbog.core.geometry.end_effector_targets import transform_end_effector_targets_per_frame
 from wbog.data.storage.json_files import write_json
+from wbog.runtime.sim.scene_obstacles import extract_planar_obstacles
 from ..candidates.settle_check import prepare_candidate
 from .controller import build_delta_profile, run_controller_trajectory
 from ..setup.source_path import PnpSourcePath, record_source_path
@@ -48,6 +49,11 @@ def run_pnp_augmentation(
     waist_weight: float | None = None,
     manipulability_weight: float = 1.0,
     qp_backend: str = "osqp",
+    avoid_base_obstacles: bool = False,
+    base_radius_m: float = 0.40,
+    base_obstacle_margin_m: float = 0.03,
+    base_obstacle_influence_m: float = 0.25,
+    base_obstacle_gain: float = 3.0,
 ) -> dict[str, Any]:
     """回放源动作、构造分段增量并在候选初态上执行 WBC 增广。"""
     import omnigibson as og
@@ -86,9 +92,34 @@ def run_pnp_augmentation(
                     "base_weight_cap": float(base_weight_cap),
                     "waist_weight": None if waist_weight is None else float(waist_weight),
                     "manipulability_weight": float(manipulability_weight),
-                    "qp_backend": str(qp_backend)},
+                    "qp_backend": str(qp_backend),
+                    "avoid_base_obstacles": bool(avoid_base_obstacles),
+                    "base_radius_m": float(base_radius_m),
+                    "base_obstacle_margin_m": float(base_obstacle_margin_m),
+                    "base_obstacle_influence_m": float(base_obstacle_influence_m),
+                    "base_obstacle_gain": float(base_obstacle_gain)},
+        "base_obstacle_avoidance": None,
         "candidates": [],
     }
+    base_obstacles = []
+    if avoid_base_obstacles:
+        extraction = extract_planar_obstacles(
+            env, robot=env.scene.robots[0],
+            exclude_names=(object_name, box_name, board_name))
+        base_obstacles = extraction["obstacles"]
+        avoidance = {
+            "enabled": True,
+            "base_radius_m": float(base_radius_m),
+            "margin_m": float(base_obstacle_margin_m),
+            "influence_distance_m": float(base_obstacle_influence_m),
+            "approach_gain": float(base_obstacle_gain),
+            "obstacle_names": [item.name for item in base_obstacles],
+            "obstacles": [{"name": item.name, "min_xy": list(item.min_xy),
+                           "max_xy": list(item.max_xy)} for item in base_obstacles],
+            "extraction": {key: value for key, value in extraction.items() if key != "obstacles"},
+        }
+        summary["base_obstacle_avoidance"] = avoidance
+        write_json(os.path.join(out_dir, "base_obstacles.json"), avoidance)
 
     # shortcut: 首等待用 command_targets[close_start]，仍是初始物体位姿的全局 Δ；若预抓取仍不可达，再改成 close 帧的物体相对位姿。
     if source.close_start is None:
@@ -105,7 +136,11 @@ def run_pnp_augmentation(
             base_weight=base_weight, start_index=0, save_all_frames=save_all_frames,
             track_left=track_left, track_right=track_right, lock_base=lock_base,
             base_weight_cap=base_weight_cap, waist_weight=waist_weight,
-            manipulability_weight=manipulability_weight, qp_backend=qp_backend)
+            manipulability_weight=manipulability_weight, qp_backend=qp_backend,
+            base_obstacles=base_obstacles, base_radius_m=base_radius_m,
+            base_obstacle_margin_m=base_obstacle_margin_m,
+            base_obstacle_influence_m=base_obstacle_influence_m,
+            base_obstacle_gain=base_obstacle_gain)
         summary["baseline_wbc"]["control_dt"] = 1.0 / 30.0
 
     for candidate in candidates:
@@ -142,7 +177,11 @@ def run_pnp_augmentation(
             save_all_frames=save_all_frames, approach_replay=approach_replay,
             track_left=track_left, track_right=track_right, lock_base=lock_base,
             base_weight_cap=base_weight_cap, waist_weight=waist_weight,
-            manipulability_weight=manipulability_weight, qp_backend=qp_backend)
+            manipulability_weight=manipulability_weight, qp_backend=qp_backend,
+            base_obstacles=base_obstacles, base_radius_m=base_radius_m,
+            base_obstacle_margin_m=base_obstacle_margin_m,
+            base_obstacle_influence_m=base_obstacle_influence_m,
+            base_obstacle_gain=base_obstacle_gain)
         wbc = record["wbc"]
         record["timing"] = {
             "source_grasp_step": source.grasp_step,

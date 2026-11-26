@@ -1,0 +1,141 @@
+"""从 OmniGibson 场景提取底盘高度层的二维障碍矩形。
+
+本模块属于 runtime 适配层：只读取场景对象的 AABB 与类别，不修改仿真状态，
+也不触发 AABB 之外的计算。供移动操作任务在回合开始时提取一次「底盘会撞到的东西」，
+再交给 ``wbog.core.geometry.planar_clearance`` 生成 QP 半空间约束。
+
+筛选口径：
+· 只保留固定基座（``fixed_base``）且类别不在 ``category_exclude`` 的对象，
+  被抓取/搬动的动态物体不应限制底盘。
+· 只保留 AABB 与给定高度带（默认底盘高度层 0.05–0.90 m）有交叠的对象，
+  台面之上的杯碗、天花板与地面不参与。
+· 包含机器人中心且尺度超过 ``enclosing_extent_m`` 的「整房大壳子」（房间外壳、
+  地面板、巨型碰撞体）跳过并单独记录：它们会让底盘永远处于碰撞内，导致约束恒为负。
+· ``exclude_names`` 用于排除任务操作对象（目标物体、放置盒、砧板等）。
+"""
+from __future__ import annotations
+
+from typing import Any, Iterable, Sequence
+
+import numpy as np
+
+from wbog.core.geometry.planar_clearance import PlanarObstacle2D
+
+DEFAULT_HEIGHT_BAND_M = (0.05, 0.90)
+"""底盘高度带（米）：低于 0.05 是地面接触层，高于 0.90 是台面以上。"""
+DEFAULT_ENCLOSING_EXTENT_M = 2.0
+"""判定「整房大壳子」的水平尺度阈值（米）。"""
+DEFAULT_CATEGORY_EXCLUDE = ("agent", "ground", "floor", "ceiling")
+"""默认排除的类别：机器人自身与地面/天花板类碰撞体。"""
+
+
+def aabb_min_max(value: Any) -> tuple[np.ndarray, np.ndarray] | None:
+    """把 OmniGibson 的扁平 AABB 统一成 ``(min_xyz, max_xyz)``。
+
+    输入: value 为 ``(6,)`` 的 min/max 拼接或 ``(2, 3)`` 数组，可带 torch 张量。
+    输出: 两个形状 (3,) 的数组；无法解析时返回 None。
+    """
+    if value is None:
+        return None
+    array = value.detach().cpu() if hasattr(value, "detach") else value
+    array = np.asarray(array, dtype=float).reshape(-1)
+    if array.size < 6:
+        return None
+    return array[:3].copy(), array[3:6].copy()
+
+
+def _contains_point_2d(min_xy: np.ndarray, max_xy: np.ndarray, point_xy: np.ndarray) -> bool:
+    """判断二维点是否落在轴对齐矩形内（含边界）。"""
+    return bool(np.all(point_xy >= min_xy - 1e-9) and np.all(point_xy <= max_xy + 1e-9))
+
+
+def extract_planar_obstacles(
+    env: Any,
+    *,
+    robot: Any,
+    exclude_names: Iterable[str] = (),
+    height_band_m: Sequence[float] = DEFAULT_HEIGHT_BAND_M,
+    initial_base_xy: Sequence[float] | None = None,
+    fixed_only: bool = True,
+    category_exclude: Iterable[str] = DEFAULT_CATEGORY_EXCLUDE,
+    enclosing_extent_m: float = DEFAULT_ENCLOSING_EXTENT_M,
+) -> dict[str, Any]:
+    """提取底盘高度层的二维障碍矩形，并记录跳过原因。
+
+    输入:
+      · env: OmniGibson ``Environment``；robot: 场景机器人（用于取底盘中心与自身排除）。
+      · exclude_names: 任务操作对象名（物体/盒子/砧板等），不参与底盘避障。
+      · height_band_m: 底盘高度带 ``(z_min, z_max)``，单位米。
+      · initial_base_xy: 显式指定底盘中心 xy；None 时用 ``robot.get_position()``。
+      · fixed_only: 是否只保留 ``fixed_base`` 对象。
+      · category_exclude: 需要跳过的对象类别。
+      · enclosing_extent_m: 包含底盘中心且水平尺度超过该值的对象视为整房大壳子。
+    输出: 字典，含 ``obstacles``（``PlanarObstacle2D`` 列表）、``base_xy``、
+      ``height_band_m``、``counts``、``skipped_enclosing_objects``、
+      ``skipped_dynamic_objects``、``skipped_by_name``。
+    """
+    band = (float(height_band_m[0]), float(height_band_m[1]))
+    excluded = {str(name) for name in exclude_names}
+    excluded_categories = {str(item).lower() for item in category_exclude}
+    if initial_base_xy is None:
+        position = robot.get_position()
+        position = position.detach().cpu() if hasattr(position, "detach") else position
+        base_xy = np.asarray(position, dtype=float).reshape(-1)[:2]
+    else:
+        base_xy = np.asarray(initial_base_xy, dtype=float).reshape(-1)[:2]
+    robot_name = getattr(robot, "name", None)
+
+    obstacles: list[PlanarObstacle2D] = []
+    skipped_enclosing: list[dict[str, Any]] = []
+    skipped_dynamic: list[str] = []
+    skipped_by_name: list[str] = []
+    skipped_band: list[str] = []
+    for obj in env.scene.objects:
+        name = str(getattr(obj, "name", ""))
+        if not name or name == robot_name or name in excluded:
+            if name:
+                skipped_by_name.append(name)
+            continue
+        if str(getattr(obj, "category", "")).lower() in excluded_categories:
+            continue
+        if fixed_only and not bool(getattr(obj, "fixed_base", False)):
+            skipped_dynamic.append(name)
+            continue
+        bounds = aabb_min_max(getattr(obj, "aabb", None))
+        if bounds is None:
+            continue
+        low, high = bounds
+        if high[2] <= band[0] or low[2] >= band[1]:
+            skipped_band.append(name)
+            continue
+        extent = float(max(high[0] - low[0], high[1] - low[1]))
+        if _contains_point_2d(low[:2], high[:2], base_xy) and extent > enclosing_extent_m:
+            skipped_enclosing.append({
+                "name": name,
+                "category": str(getattr(obj, "category", "")),
+                "extent_m": extent,
+                "min": low.tolist(),
+                "max": high.tolist(),
+            })
+            continue
+        obstacles.append(PlanarObstacle2D(
+            name=name,
+            min_xy=(float(low[0]), float(low[1])),
+            max_xy=(float(high[0]), float(high[1])),
+        ))
+    return {
+        "obstacles": obstacles,
+        "base_xy": [float(base_xy[0]), float(base_xy[1])],
+        "height_band_m": [band[0], band[1]],
+        "counts": {
+            "kept": len(obstacles),
+            "skipped_enclosing": len(skipped_enclosing),
+            "skipped_dynamic": len(skipped_dynamic),
+            "skipped_by_name": len(skipped_by_name),
+            "skipped_band": len(skipped_band),
+        },
+        "skipped_enclosing_objects": skipped_enclosing,
+        "skipped_dynamic_objects": skipped_dynamic[:20],
+        "skipped_by_name": skipped_by_name[:20],
+        "skipped_band_objects": skipped_band[:20],
+    }

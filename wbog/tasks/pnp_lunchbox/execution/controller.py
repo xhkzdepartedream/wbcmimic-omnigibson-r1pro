@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 
@@ -12,6 +12,10 @@ from wbog.core.control.whole_body_velocity_qp import (
     WholeBodyQpConfig,
     SolverConfig,
     solve_whole_body_velocity,
+)
+from wbog.core.geometry.planar_clearance import (
+    PlanarObstacle2D,
+    build_base_obstacle_inequalities,
 )
 from wbog.core.geometry.end_effector_targets import (
     compute_object_pose_transform,
@@ -133,11 +137,19 @@ def run_controller_trajectory(
     manipulability_weight: float = 1.0,
     qp_backend: str = "osqp",
     contact_probe: Any = None,
+    base_obstacles: Sequence[PlanarObstacle2D] | None = None,
+    base_radius_m: float = 0.40,
+    base_obstacle_margin_m: float = 0.03,
+    base_obstacle_influence_m: float = 0.25,
+    base_obstacle_gain: float = 3.0,
 ) -> dict[str, Any]:
     """从当前机器人状态出发用 QP 跟踪双手世界目标，从 ``start_index`` 开始执行。
 
     ``start_index`` 为 0 时保持逐帧源跟踪；候选运行传入 ``source.close_start``，
     从预抓取帧开始，避免把源第 0 帧手位当作可达路点。
+    base_obstacles 非空时，每步用实测底盘位姿与场景二维障碍重建底盘避障半空间，
+    以 ``extra_inequalities`` 注入 QP；约束取 ``n_b^T u_base >= -gain * max(0, clearance)``，
+    因此 ``u_base = 0`` 恒可行，关掉开关时与原有行为位级一致。
     """
     by_name = {obj.name: obj for obj in env.scene.objects}
     sand, box = by_name[object_name], by_name.get(box_name)
@@ -157,6 +169,7 @@ def run_controller_trajectory(
         "gripper": [], "source_index": [], "q21": [],
         "contact_robot_box": [], "contact_robot_object": [], "contact_object_box": [],
         "contact_probe_available": [],
+        "base_obstacle_active": [],
     }
     contact_events: list[dict[str, Any]] = []
     if contact_probe is None:
@@ -167,6 +180,7 @@ def run_controller_trajectory(
         probe = contact_probe
     executed = 0
     failure = None
+    failure_message = None
     grasp_step = release_step = None
     grasp_source = release_source = None
     held_before = False
@@ -174,17 +188,30 @@ def run_controller_trajectory(
 
     def step_once(left_target, right_target, gripper_values, source_index):
         """执行一个 QP 控制步；返回右臂 ``(位置误差, 转角误差)`` 或 None。"""
-        nonlocal executed, failure, grasp_step, release_step, grasp_source, release_source, held_before
+        nonlocal executed, failure, failure_message, grasp_step, release_step, grasp_source, release_source, held_before
         reading = runtime.read()
         state = capture_robot_state(runtime, reading=reading)
         q21 = runtime.q21(reading)
         goals = {"left": left_target, "right": right_target}
+        extra = None
+        active_obstacles = 0
+        if base_obstacles:
+            matrix, lows, highs, debug = build_base_obstacle_inequalities(
+                state.base_pose_world, base_obstacles,
+                base_radius_m=base_radius_m, margin_m=base_obstacle_margin_m,
+                influence_distance_m=base_obstacle_influence_m,
+                approach_gain=base_obstacle_gain)
+            if matrix.shape[0]:
+                extra = (matrix, lows, highs)
+                active_obstacles = int(sum(1 for item in debug if item.get("active")))
         solution = solve_whole_body_velocity(
             runtime.kinematic_model, qp, state.base_pose_world, q21, goals,
-            base_weight_cap=base_weight_cap)
+            base_weight_cap=base_weight_cap, extra_inequalities=extra)
         if solution.get("status") != "SOLVED" or solution.get("u") is None:
             failure = f"SOLVER_{solution.get('status')}"
+            failure_message = solution.get("message")
             return None
+        buffers["base_obstacle_active"].append(active_obstacles)
         buffers["q21"].append(q21)
         commands = {arm: float(gripper_values[i]) for i, arm in enumerate(ARMS)}
         action = map_body_velocity_to_environment_action(
@@ -293,6 +320,8 @@ def run_controller_trajectory(
         for key in ("contact_robot_box", "contact_robot_object",
                     "contact_object_box", "contact_probe_available")
     }
+    base_obstacle_active = (np.asarray(buffers["base_obstacle_active"], dtype=np.int64)
+                            if executed else np.zeros(0, dtype=np.int64))
 
     if executed:
         final_object = object_pose[executed - 1]
@@ -308,11 +337,20 @@ def run_controller_trajectory(
         "approach_replay": bool(approach_replay),
         "base_weight_cap": float(base_weight_cap),
     })
+    avoidance = {
+        "enabled": bool(base_obstacles),
+        "obstacle_names": [str(item.name) for item in (base_obstacles or [])],
+        "base_radius_m": float(base_radius_m),
+        "margin_m": float(base_obstacle_margin_m),
+        "influence_distance_m": float(base_obstacle_influence_m),
+        "approach_gain": float(base_obstacle_gain),
+    }
     record = {
         "executed_actions": executed,
         "planned_actions": count,
         "start_index": int(start_index),
         "failure": failure,
+        "failure_message": failure_message,
         "grasp_step": grasp_step,
         "grasp_source_index": grasp_source,
         "release_step": release_step,
@@ -336,6 +374,8 @@ def run_controller_trajectory(
         "base_displacement_m": float(np.linalg.norm(
             base_pose[executed - 1][:3, 3] - base_pose[0][:3, 3])) if executed else 0.0,
         "contact_probe_available": bool(np.any(contact_flags["contact_probe_available"])),
+        "base_obstacle_avoidance": avoidance,
+        "base_obstacle_active_steps": int(np.count_nonzero(base_obstacle_active)),
     }
     np.savez_compressed(
         os.path.join(run_dir, "trajectory.npz"),
@@ -344,6 +384,7 @@ def run_controller_trajectory(
         base_pose=base_pose,
         position_error_m=positions, rotation_error_rad=rotations,
         gripper=grippers, source_index=source_indices,
+        base_obstacle_active=base_obstacle_active,
         **contact_flags,
     )
     with open(os.path.join(run_dir, "contacts.json"), "w", encoding="utf-8") as handle:

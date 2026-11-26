@@ -121,7 +121,8 @@ def compute_manipulability_gradient(model, base, q, arm):
     return grad
 
 
-def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=(), base_weight_cap=None):
+def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=(), base_weight_cap=None,
+                                       extra_inequalities=None):
     """由实测状态与末端目标组装速度级 QP 的矩阵与边界。
     输入:
       · model: 提供 FK/雅可比/限位/列索引的运动学模型；cfg: WholeBodyQpConfig 配置。
@@ -130,6 +131,10 @@ def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=(), bas
       · cfg.track_left/track_right 为假时，对应手从 goals 中剔除：不分配任务行与松弛；
         cfg.lock_base 为真时把底盘三轴 (0,1,2) 并入 frozen。
       · base_weight_cap: 显式覆盖底盘权重乘子上限；None 时用 cfg.base_weight_cap。
+      · extra_inequalities: 形如 ``(A_extra, lo_extra, hi_extra)`` 的附加线性不等式
+        ``lo <= A_extra @ u <= hi``；列数可为 21（自动右侧补零到 nv）或 nv。
+        典型来源是底盘二维避障半空间（见 ``wbog.core.geometry.planar_clearance``）。
+        None 时与未增加该参数前的行为完全一致。
       · cfg.manipulability_weight 为 0.0 时完全跳过 compute_manipulability_gradient 调用，
         因此 c[:21] 只剩底盘朝向项 c[2]；非 0 时按该系数线性缩放梯度贡献。
     输出: 返回字典，含 diag/c/A/lo/hi/E/desired（P=diag(diag)）、velocity_lo/velocity_hi/cap、solver（cfg.solver 快照），以及 et/k/gain/frozen/nv/goals 等统计字段。
@@ -203,6 +208,26 @@ def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=(), bas
         rows.append(np.eye(nv)[frozen])
         lows.append(np.zeros(len(frozen)))
         highs.append(np.zeros(len(frozen)))
+    extra_row_count = 0
+    if extra_inequalities is not None:
+        extra_matrix, extra_lo, extra_hi = extra_inequalities
+        extra_matrix = np.asarray(extra_matrix, dtype=float)
+        extra_lo = np.asarray(extra_lo, dtype=float).reshape(-1)
+        extra_hi = np.asarray(extra_hi, dtype=float).reshape(-1)
+        if extra_matrix.ndim != 2 or extra_matrix.shape[1] not in (21, nv):
+            raise ValueError(f'extra_inequalities columns must be 21 or {nv}')
+        if extra_matrix.shape[0] != extra_lo.shape[0] or extra_lo.shape != extra_hi.shape:
+            raise ValueError('extra_inequalities row/bound shape mismatch')
+        if not np.isfinite(extra_matrix).all() or np.any(np.isnan(extra_lo)) or np.any(np.isnan(extra_hi)):
+            raise ValueError('extra_inequalities contains NaN or non-finite coefficients')
+        if extra_matrix.shape[1] == 21 and nv != 21:
+            padded = np.zeros((extra_matrix.shape[0], nv))
+            padded[:, :21] = extra_matrix
+            extra_matrix = padded
+        rows.append(extra_matrix)
+        lows.append(extra_lo)
+        highs.append(extra_hi)
+        extra_row_count = int(extra_matrix.shape[0])
     A = np.vstack(rows)
     lo = np.concatenate(lows)
     hi = np.concatenate(highs)
@@ -210,7 +235,8 @@ def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=(), bas
         raise ValueError('Non-finite input/matrix')
     return dict(diag=diag, c=c, A=A, lo=lo, hi=hi, E=E, desired=desired,
                 velocity_lo=vlo, velocity_hi=vhi, cap=cap, et=et, k=k, gain=gain,
-                frozen=frozen, nv=nv, goals=list(goals), solver=asdict(cfg.solver))
+                frozen=frozen, nv=nv, goals=list(goals), solver=asdict(cfg.solver),
+                extra_inequality_rows=extra_row_count)
 
 
 def shared_osqp_backend(problem):
@@ -333,17 +359,18 @@ def solve_velocity_qp(problem, cfg, backend=None):
 
 
 def solve_whole_body_velocity(model, cfg, base, q, goals, frozen=(), backend=None,
-                              base_weight_cap=None):
+                              base_weight_cap=None, extra_inequalities=None):
     """组装并求解速度 QP 的顶层入口。
     输入: model/cfg/base/q/goals/frozen/backend 含义同 build_whole_body_velocity_problem 与 solve_velocity_qp；
           backend 为 None 时按 cfg.solver.backend 分发（默认 osqp）；
-          base_weight_cap 显式覆盖底盘权重乘子上限（None 用 cfg.base_weight_cap）。
+          base_weight_cap 显式覆盖底盘权重乘子上限（None 用 cfg.base_weight_cap）；
+          extra_inequalities 为可选附加线性不等式，None 时行为不变。
     输出: 返回 solve_velocity_qp 的状态字典；组装阶段异常返回 status='INPUT_ERROR'、solver_calls=0。
     失败行为: 组装抛异常时返回 dict(status='INPUT_ERROR', u=None, solver_calls=0, message=repr(exc))，不向上抛出。
     """
     try:
         problem = build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen,
-                                                    base_weight_cap)
+                                                    base_weight_cap, extra_inequalities)
     except Exception as exc:
         return dict(status='INPUT_ERROR', u=None, solver_calls=0, message=repr(exc))
     return solve_velocity_qp(problem, cfg, backend)

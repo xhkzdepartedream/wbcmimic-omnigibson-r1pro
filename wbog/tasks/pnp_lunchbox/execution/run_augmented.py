@@ -93,6 +93,10 @@ def main() -> None:
                         help="可操作度梯度项缩放系数；默认 1.0，设 0.0 完全关闭该项")
     parser.add_argument("--qp-backend", default="osqp",
                         help="QP 求解后端；默认 osqp，可选 daqp（需把 .deps 加入 PYTHONPATH）")
+    parser.add_argument("--avoid-base-obstacles", action="store_true",
+                        help="开启底盘二维避障半空间约束；默认关闭，关闭时与原有行为位级一致")
+    parser.add_argument("--base-radius", type=float, default=0.40,
+                        help="底盘避障用半径（米）；默认 0.40，来自 ep120020 轮电机实测 0.403 m")
     parser.add_argument("--review-camera-config", default="configs/tasks/pnp_lunchbox_v1.yaml",
                         help="任务 YAML；含 base_follow_camera 与固定世界系 review_camera")
     parser.add_argument("--camera", choices=("base", "world"), default="base",
@@ -154,7 +158,9 @@ def main() -> None:
             base_weight_cap=args.base_weight_cap,
             waist_weight=args.waist_weight,
             manipulability_weight=args.manipulability_weight,
-            qp_backend=args.qp_backend)
+            qp_backend=args.qp_backend,
+            avoid_base_obstacles=args.avoid_base_obstacles,
+            base_radius_m=args.base_radius)
         capture = {"control_dt": 1.0 / 30.0, "frame_stride": 1}
         camera_metadata = {
             "selection": args.camera,
