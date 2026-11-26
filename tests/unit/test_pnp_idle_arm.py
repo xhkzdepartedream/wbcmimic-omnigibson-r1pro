@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from wbog.tasks.pnp_lunchbox.orchestration import build_candidate_targets
+from wbog.tasks.pnp_lunchbox.execution.orchestration import build_candidate_targets
 
 
 class CandidateTargetTests(unittest.TestCase):

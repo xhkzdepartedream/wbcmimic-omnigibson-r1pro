@@ -7,34 +7,12 @@ from typing import Any
 import numpy as np
 
 from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw
-from ._common import _numpy
+from .._common import _numpy, link_object_map, object_for_prim
 
 STABILITY_LIN_MPS = 0.02
 STABILITY_ANG_RPS = 0.1
 ORIENTATION_TOL_DEG = 25.0
 MAX_SETTLE_SLIDE_M = 0.10
-
-
-def _link_object_map(env: Any) -> dict[str, str]:
-    """建立 link prim 路径到物体名的映射。"""
-    mapping = {}
-    for obj in env.scene.objects:
-        for link in obj.links.values():
-            mapping[link.prim_path] = obj.name
-    return mapping
-
-
-def _object_for_prim(prim_path: str | None, mapping: dict[str, str]) -> str | None:
-    """把 rigid body prim 路径解析为物体名。"""
-    if not prim_path:
-        return None
-    if prim_path in mapping:
-        return mapping[prim_path]
-    best = None
-    for path, name in mapping.items():
-        if prim_path.startswith(path) and (best is None or len(path) > len(best[0])):
-            best = (path, name)
-    return best[1] if best else None
 
 
 def _contact_objects(env: Any, obj: Any, mapping: dict[str, str]) -> list[str]:
@@ -44,7 +22,7 @@ def _contact_objects(env: Any, obj: Any, mapping: dict[str, str]) -> list[str]:
     pairs = RigidContactAPI.get_contact_pairs(getattr(env.scene, "idx", 0), {obj}, None, True)
     names = []
     for _, other in pairs:
-        name = _object_for_prim(other, mapping)
+        name = object_for_prim(other, mapping)
         if name and name != obj.name and name not in names:
             names.append(name)
     return names
@@ -133,7 +111,7 @@ def prepare_candidate(
     pose = pose_to_matrix_xyzw(settled_position, settled_orientation)
     linear = float(np.linalg.norm(_numpy(sand.get_linear_velocity())))
     angular = float(np.linalg.norm(_numpy(sand.get_angular_velocity())))
-    mapping = _link_object_map(env)
+    mapping = link_object_map(env)
     contacts = _contact_objects(env, sand, mapping)
     support_names = {name for name in (board_name, counter_name) if name}
     supports = [name for name in contacts if name in support_names]

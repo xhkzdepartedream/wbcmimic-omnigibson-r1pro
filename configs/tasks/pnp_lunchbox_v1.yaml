@@ -1,7 +1,7 @@
 # 单臂桌面 PnP 任务配置：从开阔台面抓起三明治，放入固定打包盒。
 #
 # 实验专用配置，暂不接 task_registry / TaskHooks：本文件当前只被
-# python -m wbog.tasks.pnp_lunchbox.run_augmented 读取相机机位与角色选择，
+# python -m wbog.tasks.pnp_lunchbox.execution.run_augmented 读取相机机位与角色选择，
 # 任务组件由 wbog/tasks/pnp_lunchbox/ 内部直接装配。
 # 只用于 2026 Challenge preparing_lunch_box 的 L2 初始位姿增广对照；
 # 被抓物与放置目标在此声明，不写进通用层。

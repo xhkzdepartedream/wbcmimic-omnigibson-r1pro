@@ -149,7 +149,7 @@ $P -m unittest discover -s tests
 | `wbog/tasks/` | `wbog/tasks/close_drawer/scene_binding.py` | 关抽屉插件第 1 块：按角色绑定柜体与左抽屉，每步采集抽屉开度 `cabinet_q`、位姿、谓词与手部接触事件，并编码输出字典。 | **新增子任务时仿照编写** |
 | `wbog/tasks/` | `wbog/tasks/close_drawer/initialization.py` | 关抽屉插件第 2 块：采集挪动前基线、生成“单移柜体”或“柜体+柜内成员+机器人整组搬移”计划、执行撞墙与 2 mm 静置体检。 | **调整初态采样与体检逻辑时修改** |
 | `wbog/tasks/` | `wbog/tasks/close_drawer/trajectory_assessment.py` | 关抽屉插件第 3 块：纯 CPU 离线裁判，按 R05 的“5 项过程指标 + 1 项终点指标”搜索连续接触合格窗口。 | **修改任务业务合格判据时修改** |
-| `wbog/tasks/` | `wbog/tasks/pnp_lunchbox/` | PnP 初始位姿增广任务包（实验实现，暂未接 `task_registry` / `TaskHooks`）：环境与相机、源路径解码、`D(k)` 剖面、候选初态检查、QP 执行、几何筛查。入口 `python -m wbog.tasks.pnp_lunchbox.run_augmented`，说明见包内 `README.md`。 | **只在改 PnP 实验时修改** |
+| `wbog/tasks/` | `wbog/tasks/pnp_lunchbox/` | PnP 初始位姿增广任务包（实验实现，暂未接 `task_registry` / `TaskHooks`）：环境与相机、源路径解码、`D(k)` 剖面、候选初态检查、QP 执行、几何筛查。入口 `python -m wbog.tasks.pnp_lunchbox.execution.run_augmented`，说明见包内 `README.md`。 | **只在改 PnP 实验时修改** |
 
 ### 3. 数学控制内核、主流程管道与媒体导出（`wbog/core/geometry/`、`wbog/core/control/`、`wbog/runtime/robots/`、`wbog/flows/pipelines/`、`wbog/data/media/`）
 

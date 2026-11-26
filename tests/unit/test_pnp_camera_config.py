@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from wbog.tasks.pnp_lunchbox import env as pnp_env
+from wbog.tasks.pnp_lunchbox.setup import env as pnp_env
 
 
 class _FakeRobot:

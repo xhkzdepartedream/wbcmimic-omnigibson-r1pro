@@ -15,7 +15,7 @@ from wbog.runtime.robots.r1pro_state import (
     command_eef_targets,
     finger_command_from_action,
 )
-from ._common import ARMS, _arm_targets, _numpy
+from .._common import ARMS, _arm_targets, _numpy
 from .phases import detect_phase_steps
 
 

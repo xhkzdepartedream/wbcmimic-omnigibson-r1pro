@@ -21,7 +21,8 @@ from wbog.data.media.rgb_video_export import save_camera_frames
 from wbog.runtime.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
 from wbog.runtime.robots.r1pro_kinematics import Q21_NAMES
 from wbog.runtime.robots.r1pro_state import capture_robot_state
-from ._common import ARMS, _arm_targets, _numpy
+from .._common import ARMS, _arm_targets, _numpy
+from ..assessment.collision import sample_pnp_contacts
 
 POSITION_TOL_M = 0.02
 ROTATION_TOL_RAD = 0.03
@@ -128,6 +129,7 @@ def run_controller_trajectory(
     lock_base: bool = False,
     base_weight_cap: float = 1000.0,
     waist_weight: float | None = None,
+    contact_probe: Any = None,
 ) -> dict[str, Any]:
     """从当前机器人状态出发用 QP 跟踪双手世界目标，从 ``start_index`` 开始执行。
 
@@ -148,7 +150,16 @@ def run_controller_trajectory(
         "targets": [], "measured_eef": [], "object_pose": [], "box_pose": [],
         "base_pose": [], "position_error_m": [], "rotation_error_rad": [],
         "gripper": [], "source_index": [], "q21": [],
+        "contact_robot_box": [], "contact_robot_object": [], "contact_object_box": [],
+        "contact_probe_available": [],
     }
+    contact_events: list[dict[str, Any]] = []
+    if contact_probe is None:
+        def probe():
+            """默认探针：只读采样当前物理步的机器人／三明治／盒子接触对。"""
+            return sample_pnp_contacts(env, robot, sand, box)
+    else:
+        probe = contact_probe
     executed = 0
     failure = None
     grasp_step = release_step = None
@@ -187,6 +198,17 @@ def run_controller_trajectory(
         buffers["source_index"].append(int(source_index))
         terminated, truncated = runtime.act(action)
         after = runtime.read()
+        contacts = probe()
+        buffers["contact_robot_box"].append(bool(contacts.get("robot_box", False)))
+        buffers["contact_robot_object"].append(bool(contacts.get("robot_object", False)))
+        buffers["contact_object_box"].append(bool(contacts.get("object_box", False)))
+        available = bool(contacts.get("available", False))
+        buffers["contact_probe_available"].append(available)
+        if (buffers["contact_robot_box"][-1] or buffers["contact_robot_object"][-1]
+                or buffers["contact_object_box"][-1]):
+            event = {"step": executed, "source_index": int(source_index)}
+            event.update(contacts)
+            contact_events.append(event)
         measured = _arm_targets({arm: after["eef"][arm] for arm in ARMS})
         buffers["measured_eef"].append(measured)
         positions = []
@@ -261,6 +283,11 @@ def run_controller_trajectory(
     grippers = np.asarray(buffers["gripper"], dtype=np.float64) if executed else np.zeros((0, 2))
     source_indices = np.asarray(buffers["source_index"], dtype=np.int64) if executed else np.zeros((0,), dtype=np.int64)
     q21 = np.asarray(buffers["q21"], dtype=np.float64) if executed else np.zeros((0, 21))
+    contact_flags = {
+        key: (np.asarray(buffers[key], dtype=bool) if executed else np.zeros(0, dtype=bool))
+        for key in ("contact_robot_box", "contact_robot_object",
+                    "contact_object_box", "contact_probe_available")
+    }
 
     if executed:
         final_object = object_pose[executed - 1]
@@ -303,6 +330,7 @@ def run_controller_trajectory(
             final_position - object_pose[0][:3, 3])) if executed else 0.0,
         "base_displacement_m": float(np.linalg.norm(
             base_pose[executed - 1][:3, 3] - base_pose[0][:3, 3])) if executed else 0.0,
+        "contact_probe_available": bool(np.any(contact_flags["contact_probe_available"])),
     }
     np.savez_compressed(
         os.path.join(run_dir, "trajectory.npz"),
@@ -311,6 +339,13 @@ def run_controller_trajectory(
         base_pose=base_pose,
         position_error_m=positions, rotation_error_rad=rotations,
         gripper=grippers, source_index=source_indices,
+        **contact_flags,
     )
+    with open(os.path.join(run_dir, "contacts.json"), "w", encoding="utf-8") as handle:
+        json.dump({
+            "contact_probe_available": bool(np.any(contact_flags["contact_probe_available"])),
+            "executed_actions": executed,
+            "events": contact_events,
+        }, handle, ensure_ascii=False, indent=2)
     write_posture_artifacts(run_dir, q21, base_pose, source_indices)
     return record

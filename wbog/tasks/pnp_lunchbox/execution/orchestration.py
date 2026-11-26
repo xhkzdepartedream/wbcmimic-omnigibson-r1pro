@@ -9,9 +9,9 @@ import numpy as np
 
 from wbog.core.geometry.end_effector_targets import transform_end_effector_targets_per_frame
 from wbog.data.storage.json_files import write_json
-from .candidate import prepare_candidate
+from ..candidates.settle_check import prepare_candidate
 from .controller import build_delta_profile, run_controller_trajectory
-from .source_path import PnpSourcePath, record_source_path
+from ..setup.source_path import PnpSourcePath, record_source_path
 
 def build_candidate_targets(source_targets: np.ndarray, transforms: np.ndarray) -> np.ndarray:
     """构造候选双臂目标：左右臂都左乘 D(k)，跟随变换后的轨迹。"""

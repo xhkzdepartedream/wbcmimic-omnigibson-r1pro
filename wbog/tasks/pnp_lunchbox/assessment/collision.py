@@ -1,0 +1,498 @@
+"""PnP 两阶段碰撞检查：PhysX 只读接触采样与离线裁判（含 CLI）。
+
+本模块只做执行记录与离线质量判定，不参与 QP 求解、动作生成或控制终止。
+纯几何原语位于 ``wbog.core.geometry.oriented_boxes``，本模块只保留任务常量与裁判流程。
+顶层刻意不导入 omnigibson / torch，离线裁判可在无仿真环境直接使用。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from typing import Any, Iterable, Mapping, Sequence
+
+import numpy as np
+
+from wbog.core.geometry.oriented_boxes import (
+    Obb,
+    obb_from_aabb,
+    obb_from_pose,
+    obb_intersects,
+    obb_sweep_intersects,
+    open_top_box_walls,
+)
+from wbog.data.storage.json_files import write_json
+from .._common import link_object_map, object_for_prim
+
+GRIPPER_HALF_EXTENTS_M = (0.05, 0.05, 0.05)
+"""夹爪实体 OBB 半尺寸（米）；远端真实 source_path.npz 自检校准：原 (0.06,0.05,0.07) 在 dxy=0 时误报 80 次侧壁撞击，缩小后为 0。"""
+GRIPPER_LOCAL_OFFSET_M = (0.0, 0.0, -0.05)
+"""夹爪包围盒相对末端目标帧的平移（米）。
+
+依据 r1pro_kinematics.py:62-64 的 ``T_gripper_eef = trans(0,0,-0.06) @ rot_y(pi)``，
+末端目标帧的 -Z 指向 gripper_link（手腕/夹爪本体），因此该偏移把 OBB 从 eef 原点
+前移到夹爪实体一侧，而不是“下沉到指尖”；数值经 dxy=0 源示范自检校准。
+"""
+BOX_WALL_THICKNESS_M = 0.005
+"""开口盒侧壁厚度（米），仅向外扩；0.015 m 时 dxy=0 源示范被搬三明治在 step 598  falsely 撞 x_min 壁，0.005 m 时 0 次。"""
+PRE_GRASP_EXEMPT_FRAMES = 80
+"""预抓豁免帧数：远端实测 half=0.05³ 时三明治首次合法接近命中在 step 208，close_start=279；豁免 70 仍命中 1 次，80 对应扫描至 198 零命中，取最小有效值。"""
+
+
+def _gripper_part(prim_path: str) -> str:
+    """把机器人 link 路径分为 right_gripper / left_gripper / other_robot。"""
+    lowered = str(prim_path).lower()
+    if "right_gripper" in lowered or "right_finger" in lowered:
+        return "right_gripper"
+    if "left_gripper" in lowered or "left_finger" in lowered:
+        return "left_gripper"
+    return "other_robot"
+
+
+def sample_pnp_contacts(env: Any, robot: Any, sand: Any, box: Any) -> dict[str, Any]:
+    """只读查询当前物理步接触对；无 omnigibson 或假环境返回 ``available=False``。"""
+    empty = {
+        "available": False,
+        "robot_box": False,
+        "robot_object": False,
+        "object_box": False,
+        "pairs": {"robot_box": [], "robot_object": [], "object_box": []},
+    }
+    try:
+        from omnigibson.utils.usd_utils import RigidContactAPI
+    except Exception:  # noqa: BLE001 - 离线环境没有 omnigibson
+        return empty
+    if not all(hasattr(obj, "links") for obj in (robot, sand, box)):
+        return empty
+    mapping = link_object_map(env)
+    scene_idx = getattr(getattr(env, "scene", None), "idx", 0)
+    robot_name = getattr(robot, "name", None)
+    sand_name = getattr(sand, "name", None)
+    box_name = getattr(box, "name", None)
+    result: dict[str, Any] = {
+        "available": True,
+        "robot_box": False,
+        "robot_object": False,
+        "object_box": False,
+        "pairs": {"robot_box": [], "robot_object": [], "object_box": []},
+    }
+    queries = (
+        ("robot_box", {robot}, {box}, box_name),
+        ("robot_object", {robot}, {sand}, sand_name),
+        ("object_box", {sand}, {box}, box_name),
+    )
+    try:
+        for key, query_set, with_set, expected in queries:
+            pairs = RigidContactAPI.get_contact_pairs(scene_idx, query_set, with_set, True)
+            for query_prim, other_prim in pairs:
+                if object_for_prim(other_prim, mapping) != expected:
+                    continue
+                if key != "object_box" and robot_name is not None:
+                    if object_for_prim(query_prim, mapping) != robot_name:
+                        continue
+                part = "object" if key == "object_box" else _gripper_part(str(query_prim))
+                result["pairs"][key].append({
+                    "part": part,
+                    "robot_prim": str(query_prim),
+                    "other_prim": str(other_prim),
+                })
+            result[key] = bool(result["pairs"][key])
+    except Exception:  # noqa: BLE001 - 接触 API 异常时降级，不伪装为通过
+        return empty
+    return result
+
+
+def _max_displacement(poses: np.ndarray, reference: np.ndarray, indices: Iterable[int]) -> float:
+    """返回给定帧相对参考平移的最大距离。"""
+    selected = [i for i in indices if 0 <= i < poses.shape[0]]
+    if not selected:
+        return 0.0
+    points = poses[np.asarray(selected, dtype=int)][:, :3, 3]
+    return float(np.max(np.linalg.norm(points - reference, axis=1)))
+
+
+def _first_displacement_step(poses: np.ndarray, reference: np.ndarray,
+                             indices: Iterable[int], tolerance: float) -> int | None:
+    """返回给定执行步中首次平移严格超过阈值的步号，未超限返回 None。
+
+    输入:
+      · poses: 形状 (T,4,4) 的位姿序列；reference: 形状 (3,) 的参考平移。
+      · indices: 待检查的执行步；tolerance: 位移阈值（米）。
+    输出: 首个超限执行步，全部未超限返回 None。
+    """
+    for i in indices:
+        if 0 <= i < poses.shape[0] and \
+                float(np.linalg.norm(poses[i, :3, 3] - reference)) > tolerance:
+            return int(i)
+    return None
+
+
+def _read_npz(path: str) -> dict[str, np.ndarray]:
+    """读取 npz 全部数组到内存字典。"""
+    with np.load(path) as loaded:
+        return {key: loaded[key] for key in loaded.files}
+
+
+def _load_record(run_dir: str, override: Mapping[str, Any] | None) -> dict[str, Any]:
+    """合并 record.json 的阶段边界与显式覆盖，兼容嵌套与扁平两种格式。
+
+    真实候选 record.json 把边界放在 ``record["wbc"]`` / ``record["timing"]``，
+    旧测试夹具则用顶层扁平键；优先顺序为显式覆盖 > 顶层 > 嵌套 wbc > timing。
+    ``close_start`` 顶层缺失时回退同目录 source_path.npz 的源帧号，
+    因为基线的扁平 record 只记 ``start_index``（执行起点），并非接近段结束帧。
+    """
+    record: dict[str, Any] = {}
+    path = os.path.join(run_dir, "record.json")
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as handle:
+            loaded = json.load(handle)
+        if isinstance(loaded, dict):
+            record.update(loaded)
+    wbc = record.get("wbc") if isinstance(record.get("wbc"), dict) else {}
+    timing = record.get("timing") if isinstance(record.get("timing"), dict) else {}
+
+    # 逐键取值：显式覆盖 > 顶层 > wbc > timing；close_start 再回退 source_path。
+    resolved: dict[str, Any] = {}
+    close = (override or {}).get("close_start")
+    if close is None:
+        close = record.get("close_start")
+    if close is None:
+        source_path = os.path.join(run_dir, "source_path.npz")
+        if os.path.isfile(source_path):
+            with np.load(source_path) as loaded_npz:
+                if "close_start" in loaded_npz:
+                    close = loaded_npz["close_start"].item()
+    if close is None and wbc.get("start_index") is not None:
+        close = wbc["start_index"]
+    resolved["close_start"] = close
+    for key, timing_key in (("grasp_step", "candidate_grasp_step"),
+                            ("release_step", "candidate_release_step")):
+        value = (override or {}).get(key)
+        if value is None:
+            value = record.get(key)
+        if value is None:
+            value = wbc.get(key)
+        if value is None:
+            value = timing.get(timing_key)
+        resolved[key] = value
+    for key, value in resolved.items():
+        record[key] = int(value) if value is not None else None
+    return record
+
+
+def _phase_indices(count: int, record: Mapping[str, Any],
+                   source_index: np.ndarray | None = None) -> tuple[list[int], list[int]]:
+    """按 ``source_index`` 的实际帧号切分接近段与搬运段。
+
+    算法与依据:
+      · close_start / grasp_step 是不同坐标系：前者是源帧号，后者是执行步号。
+        阶段 1 必须逐执行步读 ``source_index[i]`` 判定是否仍在闭爪之前，
+        不能拿源帧号直接截 ``range(0, close_start)``（首等待帧会全部漏掉）。
+    输入:
+      · count: 执行步总数；record: 已归一化的阶段边界字典。
+      · source_index: 长度 count 的源帧号数组，缺省时按 0..count-1 处理。
+    输出: (stage1 执行步号列表, stage2 执行步号列表)。
+    """
+    indices = (np.arange(count) if source_index is None
+               else np.asarray(source_index)[:count])
+    close = record.get("close_start")
+    grasp = record.get("grasp_step")
+    if close is None:
+        close = max(0, int(grasp) - 10) if grasp is not None else 0
+    close = int(close)
+    stage1 = [i for i in range(count)
+              if int(indices[i]) < close and (grasp is None or i < int(grasp))]
+    if grasp is not None and 0 <= int(grasp) < count:
+        start2 = int(grasp)
+    else:
+        start2 = next((i for i in range(count) if int(indices[i]) >= close), count)
+    stage2 = list(range(start2, count))
+    return stage1, stage2
+
+
+def _phase_report(record: Mapping[str, Any], count: int,
+                  stage1: list[int], stage2: list[int]) -> dict[str, Any]:
+    """生成两阶段实际执行步范围描述，空阶段显式标 ``evaluated=False``。"""
+    return {
+        "stage1": {
+            "indices": [stage1[0], stage1[-1]] if stage1 else [0, 0],
+            "steps": len(stage1),
+            "evaluated": bool(stage1),
+        },
+        "stage2": {
+            "indices": [stage2[0], stage2[-1]] if stage2 else [count, count],
+            "steps": len(stage2),
+            "evaluated": bool(stage2),
+        },
+    }
+
+
+def _geometry_assess(data: Mapping[str, np.ndarray], geometry: Mapping[str, Any],
+                     record: Mapping[str, Any], thresholds: Mapping[str, float]) -> dict[str, Any]:
+    """无 PhysX 接触时用 OBB 与 5 面薄壁逐帧回退检测历史 run。"""
+    measured = np.asarray(data.get("measured_eef", np.zeros((0, 2, 4, 4))))
+    object_poses = np.asarray(data.get("object_pose", np.zeros((0, 4, 4))))
+    box_poses = np.asarray(data.get("box_pose", np.zeros((0, 4, 4))))
+    count = min(len(measured), len(object_poses), len(box_poses))
+    if count == 0:
+        raise ValueError("轨迹缺少 measured_eef/object_pose/box_pose，无法回退几何检测")
+    source_index = np.asarray(data.get("source_index", np.arange(count)))[:count]
+    sand = geometry["club_sandwich_209"]
+    box = geometry["packing_box_210"]
+    sand_half = (np.asarray(sand["aabb_max"]) - np.asarray(sand["aabb_min"])) / 2.0
+    box_min = np.asarray(box["aabb_min"])
+    box_max = np.asarray(box["aabb_max"])
+    solid_box = obb_from_aabb(box_min, box_max, BOX_WALL_THICKNESS_M)
+    walls = {name: wall for name, wall in open_top_box_walls(
+        box_min, box_max, BOX_WALL_THICKNESS_M).items()
+             if name != "bottom"}
+    stage1_idx, stage2_idx = _phase_indices(count, record, source_index)
+    first: dict[str, Any] | None = None
+    stage1_hits: list[dict[str, Any]] = []
+    stage2_hits: list[dict[str, Any]] = []
+    close = record.get("close_start")
+    sand_cut = max(0, int(close) - PRE_GRASP_EXEMPT_FRAMES) if close is not None else 0
+
+    def hit(stage: str, index: int, reason: str) -> None:
+        nonlocal first
+        entry = {"stage": stage, "step": int(index),
+                 "source_index": int(source_index[index]), "reason": reason, "pairs": []}
+        (stage1_hits if stage == "stage1" else stage2_hits).append(entry)
+        if first is None:
+            first = entry
+
+    for arm_name, arm_idx in (("left", 0), ("right", 1)):
+        for i in stage1_idx:
+            gripper = obb_from_pose(
+                measured[i, arm_idx], GRIPPER_HALF_EXTENTS_M, GRIPPER_LOCAL_OFFSET_M)
+            if obb_intersects(gripper, solid_box):
+                hit("stage1", i, f"{arm_name}_gripper_hits_box")
+            if obb_intersects(gripper, obb_from_pose(object_poses[i], sand_half)) \
+                    and int(source_index[i]) < sand_cut:
+                hit("stage1", i, f"{arm_name}_gripper_hits_object")
+        for i in stage2_idx:
+            gripper = obb_from_pose(
+                measured[i, arm_idx], GRIPPER_HALF_EXTENTS_M, GRIPPER_LOCAL_OFFSET_M)
+            for name, wall in walls.items():
+                if obb_intersects(gripper, wall):
+                    hit("stage2", i, f"{arm_name}_gripper_hits_box.{name}")
+    for i in stage2_idx:
+        carried = obb_from_pose(object_poses[i], sand_half)
+        for name, wall in walls.items():
+            if obb_intersects(carried, wall):
+                hit("stage2", i, f"object_hits_box.{name}")
+    box_ref = box_poses[0][:3, 3]
+    obj_ref = object_poses[0][:3, 3]
+    box_disp1 = _max_displacement(box_poses, box_ref, stage1_idx)
+    obj_disp1 = _max_displacement(object_poses, obj_ref, stage1_idx)
+    box_disp2 = _max_displacement(box_poses, box_ref, stage2_idx)
+    box_clear1 = not any("hits_box" in h["reason"] for h in stage1_hits)
+    object_clear1 = not any("hits_object" in h["reason"] for h in stage1_hits)
+    box_clear2 = not any("hits_box" in h["reason"] for h in stage2_hits)
+    box_ok1 = bool(box_clear1 and box_disp1 <= thresholds["stage1_box_disp_tol_m"])
+    object_ok1 = bool(object_clear1 and obj_disp1 <= thresholds["stage1_obj_disp_tol_m"])
+    box_ok2 = bool(box_clear2 and box_disp2 <= thresholds["stage2_box_disp_tol_m"])
+    for ok, reason, indices, field, tol_key, pose_arr, ref in (
+        (box_ok1, "stage1_box_displacement_exceeded", stage1_idx,
+         "stage1_box_displacement_m", "stage1_box_disp_tol_m", box_poses, box_ref),
+        (object_ok1, "stage1_object_displacement_exceeded", stage1_idx,
+         "stage1_object_displacement_m", "stage1_obj_disp_tol_m", object_poses, obj_ref),
+        (box_ok2, "stage2_box_displacement_exceeded", stage2_idx,
+         "stage2_box_displacement_m", "stage2_box_disp_tol_m", box_poses, box_ref),
+    ):
+        if not ok and first is None:
+            step = _first_displacement_step(pose_arr, ref, indices, thresholds[tol_key])
+            if step is None:
+                step = indices[0] if indices else 0
+            first = {"stage": reason[:6], "step": step,
+                     "source_index": int(source_index[step]) if len(source_index) > step else 0,
+                     "reason": reason, "pairs": [],
+                     field: thresholds[tol_key]}
+    return {
+        "passed": bool(box_ok1 and object_ok1 and box_ok2),
+        "mode": "offline_geometry_fallback",
+        "thresholds": {key: float(value) for key, value in thresholds.items()},
+        "phases": {
+            **_phase_report(record, count, stage1_idx, stage2_idx),
+            "close_start": record.get("close_start"),
+            "grasp_step": record.get("grasp_step"),
+            "release_step": record.get("release_step"),
+        },
+        "stage1": {
+            "box_clear": box_ok1,
+            "object_clear": object_ok1,
+            "box_displacement_m": box_disp1,
+            "object_displacement_m": obj_disp1,
+            "contact_steps": len(stage1_hits),
+        },
+        "stage2": {
+            "box_clear": box_ok2,
+            "box_displacement_m": box_disp2,
+            "contact_steps": len(stage2_hits),
+            "pre_release_object_box_steps": [],
+        },
+        "first_collision": first,
+    }
+
+
+def assess_run_collisions(
+    run_dir: str,
+    *,
+    geometry: Mapping[str, Any] | None = None,
+    close_start: int | None = None,
+    grasp_step: int | None = None,
+    release_step: int | None = None,
+    stage1_box_disp_tol_m: float = 0.005,
+    stage1_obj_disp_tol_m: float = 0.010,
+    stage2_box_disp_tol_m: float = 0.020,
+) -> dict[str, Any]:
+    """对一次 PnP 运行做两阶段碰撞判定，优先使用 PhysX 只读接触记录。"""
+    thresholds = {
+        "stage1_box_disp_tol_m": float(stage1_box_disp_tol_m),
+        "stage1_obj_disp_tol_m": float(stage1_obj_disp_tol_m),
+        "stage2_box_disp_tol_m": float(stage2_box_disp_tol_m),
+    }
+    data = _read_npz(os.path.join(run_dir, "trajectory.npz"))
+    record = _load_record(run_dir, {
+        "close_start": close_start, "grasp_step": grasp_step, "release_step": release_step})
+    count = int(data.get("source_index", np.zeros(0)).shape[0])
+    contacts: dict[str, Any] = {}
+    contacts_path = os.path.join(run_dir, "contacts.json")
+    if os.path.isfile(contacts_path):
+        with open(contacts_path, encoding="utf-8") as handle:
+            loaded = json.load(handle)
+        if isinstance(loaded, dict):
+            contacts = loaded
+    probe_available = False
+    if "contact_probe_available" in data:
+        arr = np.asarray(data["contact_probe_available"]).astype(bool)
+        probe_available = bool(arr.size and np.any(arr))
+    if not probe_available:
+        probe_available = bool(contacts.get("contact_probe_available", False))
+    if not probe_available:
+        if geometry is None:
+            raise ValueError("无 PhysX 接触记录时必须提供 geometry 以回退几何检测")
+        return _geometry_assess(data, geometry, record, thresholds)
+
+    def flag(key: str) -> np.ndarray:
+        arr = np.asarray(data.get(key, np.zeros(0)), dtype=bool)
+        if arr.shape[0] >= count:
+            return arr[:count]
+        return np.pad(arr, (0, count - arr.shape[0]))
+
+    box_contact = flag("contact_robot_box")
+    object_contact = flag("contact_robot_object")
+    object_box_contact = flag("contact_object_box")
+    source_index = np.asarray(data.get("source_index", np.arange(count)))[:count]
+    stage1_idx, stage2_idx = _phase_indices(count, record, source_index)
+    box_poses = np.asarray(data.get("box_pose", np.zeros((count, 4, 4))))[:count]
+    object_poses = np.asarray(data.get("object_pose", np.zeros((count, 4, 4))))[:count]
+    box_disp1 = _max_displacement(box_poses, box_poses[0][:3, 3], stage1_idx)
+    obj_disp1 = _max_displacement(object_poses, object_poses[0][:3, 3], stage1_idx)
+    box_disp2 = _max_displacement(box_poses, box_poses[0][:3, 3], stage2_idx)
+    first: dict[str, Any] | None = None
+    events_by_step = {int(e.get("step", -1)): e for e in contacts.get("events", [])}
+
+    def record_hit(stage: str, index: int, reason: str) -> None:
+        nonlocal first
+        if first is None:
+            event = events_by_step.get(int(index), {})
+            first = {
+                "stage": stage, "step": int(index),
+                "source_index": int(source_index[index]),
+                "reason": reason, "pairs": event.get("pairs", {}),
+            }
+
+    for i in stage1_idx:
+        if box_contact[i]:
+            record_hit("stage1", i, "robot_box_contact")
+        if object_contact[i]:
+            record_hit("stage1", i, "robot_object_contact")
+    release = record.get("release_step")
+    pre_release_object_box_steps: list[int] = []
+    for i in stage2_idx:
+        if box_contact[i]:
+            record_hit("stage2", i, "robot_box_contact")
+        if object_box_contact[i] and (release is None or i < release):
+            pre_release_object_box_steps.append(int(i))
+    stage1_box_clear = not np.any(box_contact[stage1_idx]) and box_disp1 <= thresholds["stage1_box_disp_tol_m"]
+    stage1_obj_clear = not np.any(object_contact[stage1_idx]) and obj_disp1 <= thresholds["stage1_obj_disp_tol_m"]
+    stage2_box_clear = not np.any(box_contact[stage2_idx]) and box_disp2 <= thresholds["stage2_box_disp_tol_m"]
+    # 接触标志全 False 但位移超限时，补齐 first_collision 并定位首次超限执行步，
+    # 保证 passed=False 时 first_collision 永不为 None。
+    if first is None and not (stage1_box_clear and stage1_obj_clear and stage2_box_clear):
+        box_ref = box_poses[0][:3, 3] if count else np.zeros(3)
+        object_ref = object_poses[0][:3, 3] if count else np.zeros(3)
+        for stage, reason, indices, pose_arr, ref, tol, field in (
+            ("stage1", "stage1_box_displacement_exceeded", stage1_idx,
+             box_poses, box_ref, thresholds["stage1_box_disp_tol_m"], "stage1_box_displacement_m"),
+            ("stage1", "stage1_object_displacement_exceeded", stage1_idx,
+             object_poses, object_ref, thresholds["stage1_obj_disp_tol_m"], "stage1_object_displacement_m"),
+            ("stage2", "stage2_box_displacement_exceeded", stage2_idx,
+             box_poses, box_ref, thresholds["stage2_box_disp_tol_m"], "stage2_box_displacement_m"),
+        ):
+            step = _first_displacement_step(pose_arr, ref, indices, tol)
+            if step is None:
+                continue
+            first = {"stage": stage, "step": step,
+                     "source_index": int(source_index[step]),
+                     "reason": reason, "pairs": [], field: tol}
+            break
+    return {
+        "passed": bool(stage1_box_clear and stage1_obj_clear and stage2_box_clear),
+        "mode": "physx_contacts",
+        "thresholds": thresholds,
+        "phases": {
+            **_phase_report(record, count, stage1_idx, stage2_idx),
+            "close_start": record.get("close_start"),
+            "grasp_step": record.get("grasp_step"),
+            "release_step": record.get("release_step"),
+        },
+        "stage1": {
+            "box_clear": bool(stage1_box_clear),
+            "object_clear": bool(stage1_obj_clear),
+            "box_displacement_m": box_disp1,
+            "object_displacement_m": obj_disp1,
+            "contact_steps": int(np.count_nonzero(box_contact[stage1_idx] | object_contact[stage1_idx])),
+        },
+        "stage2": {
+            "box_clear": bool(stage2_box_clear),
+            "box_displacement_m": box_disp2,
+            "contact_steps": int(np.count_nonzero(box_contact[stage2_idx])),
+            "pre_release_object_box_steps": pre_release_object_box_steps,
+        },
+        "first_collision": first,
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """命令行入口：对单个 PnP run 做两阶段碰撞判定并打印摘要。"""
+    parser = argparse.ArgumentParser(description="PnP 运行碰撞离线裁判")
+    parser.add_argument("run_dir", help="包含 trajectory.npz 的运行目录")
+    parser.add_argument("--geom", default=None, help="场景几何 JSON（无 PhysX 接触时的回退模式必需）")
+    parser.add_argument("--close-start", type=int, default=None, help="覆盖阶段边界 close_start")
+    parser.add_argument("--grasp-step", type=int, default=None, help="覆盖抓起步 grasp_step")
+    parser.add_argument("--release-step", type=int, default=None, help="覆盖释放步 release_step")
+    parser.add_argument("--out", default=None, help="输出 JSON 路径，默认 <run_dir>/collision_assessment.json")
+    args = parser.parse_args(argv)
+
+    geometry = None
+    if args.geom:
+        with open(args.geom, encoding="utf-8") as handle:
+            geometry = json.load(handle)
+    result = assess_run_collisions(
+        args.run_dir, geometry=geometry,
+        close_start=args.close_start, grasp_step=args.grasp_step,
+        release_step=args.release_step)
+    out_path = args.out or f"{args.run_dir.rstrip('/')}/collision_assessment.json"
+    write_json(out_path, result)
+    summary = {
+        "out": out_path, "passed": result["passed"], "mode": result["mode"],
+        "first_collision": result["first_collision"],
+    }
+    print(json.dumps(summary, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

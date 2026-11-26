@@ -1,7 +1,7 @@
 """PnP 轨迹增广的命令入口：解析参数、建环境、恢复源起点后调用任务包。
 
 薄壳职责：解析参数、按任务 YAML 装配外部相机、按 HDF5 建环境并恢复源起点帧，
-然后调用 ``wbog.tasks.pnp_lunchbox.run_pnp_augmentation``。候选提议来自已有物理
+然后调用 ``wbog.tasks.pnp_lunchbox.execution.orchestration.run_pnp_augmentation``。候选提议来自已有物理
 筛查或 ``screen_candidates`` 输出的 ``proposals`` 字段，本入口不重新采样，
 也不覆盖旧运行。
 """
@@ -17,7 +17,7 @@ import torch
 import numpy as np
 
 import omnigibson as og  # noqa: E402
-from wbog.tasks.pnp_lunchbox.env import (  # noqa: E402
+from wbog.tasks.pnp_lunchbox.setup.env import (  # noqa: E402
     build_environment,
     external_cameras,
     pnp_camera_spec_from_config,

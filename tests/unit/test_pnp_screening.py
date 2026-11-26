@@ -3,8 +3,11 @@ import unittest
 
 import numpy as np
 
-from wbog.tasks.pnp_lunchbox.controller import build_delta_profile
-from wbog.tasks.pnp_lunchbox.screen_candidates import (
+from wbog.tasks.pnp_lunchbox.execution.controller import build_delta_profile
+from wbog.tasks.pnp_lunchbox.candidates.screen import (
+    _horizontal_distance,
+    _pick_single,
+    _select_fps,
     delta_profile,
     footprint_hits_box,
     point_in_box,
@@ -122,6 +125,50 @@ class ScreenFixtureTest(unittest.TestCase):
         )
         self.assertEqual(payload["support_analysis"]["source_support_object"], "chopping_board_211")
         self.assertTrue(any("valid candidates" in str(line) for line in logs))
+
+
+class MultiCandidateSelectionTest(unittest.TestCase):
+    """多候选 FPS 选择：count=1 兼容旧行为，多候选确定性与间距硬判据正确。"""
+
+    def test_select_fps_spacing_and_determinism(self):
+        results = [
+            (0.10, 0.78, 4.10, 0.00),
+            (0.15, 0.79, 4.25, 0.00),
+            (0.20, 0.80, 4.40, 0.00),
+            (0.25, 0.81, 4.55, 0.00),
+            (0.30, 0.82, 4.70, 0.00),
+        ]
+        selected = _select_fps(results, count=3, min_spacing=0.10)
+        self.assertEqual(len(selected), 3)
+        for i in range(len(selected)):
+            for j in range(i + 1, len(selected)):
+                self.assertGreaterEqual(_horizontal_distance(selected[i], selected[j]), 0.10 - 1e-9)
+        self.assertEqual(selected, _select_fps(results, count=3, min_spacing=0.10))
+
+    def test_select_fps_stops_when_spacing_cannot_be_met(self):
+        results = [(0.10, 0.78, 4.10, 0.00), (0.15, 0.79, 4.15, 0.00)]
+        self.assertEqual(len(_select_fps(results, count=2, min_spacing=0.10)), 1)
+
+    def test_pick_single_keeps_legacy_preference(self):
+        results = [(0.31, 0.80, 4.1, 0.0), (0.20, 0.81, 4.2, 0.0), (0.25, 0.82, 4.3, 0.0)]
+        self.assertEqual(_pick_single(results)[0], 0.25)
+
+    def test_screen_rejects_invalid_arguments(self):
+        geometry = {
+            "chopping_board_211": {"aabb_min": [0, 0, 0], "aabb_max": [1, 1, 1]},
+            "packing_box_210": {"aabb_min": [10, 10, 0], "aabb_max": [11, 11, 1]},
+            "club_sandwich_209": {"aabb_min": [0, 0, 0], "aabb_max": [0.1, 0.1, 0.1], "pos": [0.05, 0.05, 0.05]},
+        }
+        source_path = {
+            "targets": np.zeros((4, 2, 4, 4)),
+            "base_pose": np.zeros((4, 4, 4)),
+            "grasp_step": np.int64(1),
+            "release_step": np.int64(2),
+        }
+        with self.assertRaises(ValueError):
+            screen(geometry, source_path, log=lambda *args: None, count=0)
+        with self.assertRaises(ValueError):
+            screen(geometry, source_path, log=lambda *args: None, min_spacing=-0.01)
 
 
 if __name__ == "__main__":

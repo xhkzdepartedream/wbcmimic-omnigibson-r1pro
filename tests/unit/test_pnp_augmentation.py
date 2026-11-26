@@ -9,7 +9,7 @@ import unittest
 
 import numpy as np
 
-import wbog.tasks.pnp_lunchbox.controller as flow
+import wbog.tasks.pnp_lunchbox.execution.controller as flow
 from wbog.tasks.pnp_lunchbox import PnpSourcePath, run_controller_trajectory
 
 

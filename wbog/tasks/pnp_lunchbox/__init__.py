@@ -5,10 +5,10 @@
 """
 from __future__ import annotations
 
-from .controller import build_delta_profile, run_controller_trajectory
-from .orchestration import run_pnp_augmentation
-from .phases import detect_phase_steps
-from .source_path import PnpSourcePath, record_source_path
+from .execution.controller import build_delta_profile, run_controller_trajectory
+from .execution.orchestration import run_pnp_augmentation
+from .setup.phases import detect_phase_steps
+from .setup.source_path import PnpSourcePath, record_source_path
 
 __all__ = [
     "PnpSourcePath",
