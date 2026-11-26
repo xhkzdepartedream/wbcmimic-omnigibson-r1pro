@@ -46,6 +46,8 @@ def run_pnp_augmentation(
     lock_base: bool = False,
     base_weight_cap: float = 1000.0,
     waist_weight: float | None = None,
+    manipulability_weight: float = 1.0,
+    qp_backend: str = "osqp",
 ) -> dict[str, Any]:
     """回放源动作、构造分段增量并在候选初态上执行 WBC 增广。"""
     import omnigibson as og
@@ -82,7 +84,9 @@ def run_pnp_augmentation(
                     "track_right": bool(track_right),
                     "lock_base": bool(lock_base),
                     "base_weight_cap": float(base_weight_cap),
-                    "waist_weight": None if waist_weight is None else float(waist_weight)},
+                    "waist_weight": None if waist_weight is None else float(waist_weight),
+                    "manipulability_weight": float(manipulability_weight),
+                    "qp_backend": str(qp_backend)},
         "candidates": [],
     }
 
@@ -100,7 +104,8 @@ def run_pnp_augmentation(
             wait_steps=wait_steps, cap_base_linear=cap_base_linear,
             base_weight=base_weight, start_index=0, save_all_frames=save_all_frames,
             track_left=track_left, track_right=track_right, lock_base=lock_base,
-            base_weight_cap=base_weight_cap, waist_weight=waist_weight)
+            base_weight_cap=base_weight_cap, waist_weight=waist_weight,
+            manipulability_weight=manipulability_weight, qp_backend=qp_backend)
         summary["baseline_wbc"]["control_dt"] = 1.0 / 30.0
 
     for candidate in candidates:
@@ -136,7 +141,8 @@ def run_pnp_augmentation(
             base_weight=base_weight, start_index=source.close_start,
             save_all_frames=save_all_frames, approach_replay=approach_replay,
             track_left=track_left, track_right=track_right, lock_base=lock_base,
-            base_weight_cap=base_weight_cap, waist_weight=waist_weight)
+            base_weight_cap=base_weight_cap, waist_weight=waist_weight,
+            manipulability_weight=manipulability_weight, qp_backend=qp_backend)
         wbc = record["wbc"]
         record["timing"] = {
             "source_grasp_step": source.grasp_step,

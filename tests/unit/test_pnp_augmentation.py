@@ -109,17 +109,21 @@ class PnpPhaseWaitTests(unittest.TestCase):
         flow.solve_whole_body_velocity = self.original_solve
         flow.map_body_velocity_to_environment_action = self.original_map
 
-    def _run(self, wait_steps, start_index=0):
+    def _run(self, wait_steps, start_index=0, manipulability_weight=None, qp_backend=None):
         sand = _Object("club_sandwich_209", (0., 0., 0.))
         box = _Object("packing_box_210", (1., 0., 0.))
         env = _Env(_Scene(_Robot(), [sand, box]))
         source = _source()
+        extra = ({} if manipulability_weight is None
+                 else {"manipulability_weight": manipulability_weight})
+        if qp_backend is not None:
+            extra["qp_backend"] = qp_backend
         with tempfile.TemporaryDirectory() as run_dir:
             record = run_controller_trajectory(
                 env, _Runtime(), source, source.targets, run_dir,
                 "club_sandwich_209", "packing_box_210", cameras=None,
                 wait_steps=wait_steps, cap_base_linear=0.35, base_weight=0.01,
-                start_index=start_index)
+                start_index=start_index, **extra)
             with np.load(f"{run_dir}/trajectory.npz") as data:
                 source_index = data["source_index"]
             with open(f"{run_dir}/posture.json", encoding="utf-8") as handle:
@@ -171,7 +175,7 @@ class PnpPhaseWaitTests(unittest.TestCase):
             "slack_bound", "max_solver_calls", "cap_base_linear", "cap_base_yaw",
             "cap_joint_revolute", "cap_joint_prismatic", "lock_base", "track_left",
             "track_right", "base_weight_cap", "waist_weight", "control_dt",
-            "approach_replay", "solver",
+            "approach_replay", "solver", "manipulability_weight",
         }
         self.assertTrue(expected <= set(qp), expected - set(qp))
         self.assertEqual(qp["slack_weight_cap"], 1000.0)
@@ -179,6 +183,20 @@ class PnpPhaseWaitTests(unittest.TestCase):
         self.assertEqual(qp["solver"]["eps_abs"], 1e-8)
         self.assertEqual(qp["solver"]["eps_rel"], 1e-8)
         self.assertEqual(qp["solver"]["backend"], "osqp")
+        self.assertEqual(qp["manipulability_weight"], 1.0)
+
+    def test_manipulability_weight_reaches_recorded_config(self):
+        """显式传入的 manipulability_weight 原样落盘到 qp_config。"""
+        record, _, _ = self._run(wait_steps=3, manipulability_weight=0.0)
+        self.assertEqual(record["qp_config"]["manipulability_weight"], 0.0)
+
+    def test_qp_backend_defaults_to_osqp_and_records_override(self):
+        """默认后端仍为 osqp；显式传 qp_backend 时 qp_config.solver.backend 准确落盘。"""
+        default, _, _ = self._run(wait_steps=3)
+        self.assertEqual(default["qp_config"]["solver"]["backend"], "osqp")
+        # 桩化 solve 不关心后端名，只要名字被原样记录即可（真实后端由 QP 层单测覆盖）。
+        override, _, _ = self._run(wait_steps=3, qp_backend="daqp")
+        self.assertEqual(override["qp_config"]["solver"]["backend"], "daqp")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ import numpy as np
 
 from wbog.core.control.whole_body_velocity_qp import (
     WholeBodyQpConfig,
+    SolverConfig,
     solve_whole_body_velocity,
 )
 from wbog.core.geometry.end_effector_targets import (
@@ -129,6 +130,8 @@ def run_controller_trajectory(
     lock_base: bool = False,
     base_weight_cap: float = 1000.0,
     waist_weight: float | None = None,
+    manipulability_weight: float = 1.0,
+    qp_backend: str = "osqp",
     contact_probe: Any = None,
 ) -> dict[str, Any]:
     """从当前机器人状态出发用 QP 跟踪双手世界目标，从 ``start_index`` 开始执行。
@@ -145,7 +148,9 @@ def run_controller_trajectory(
     qp = WholeBodyQpConfig(dt=control_dt, cap_base_linear=cap_base_linear,
                            y_weight=base_weight, track_left=track_left,
                            track_right=track_right, lock_base=lock_base,
-                           waist_weight=waist_weight)
+                           waist_weight=waist_weight,
+                           manipulability_weight=manipulability_weight,
+                           solver=SolverConfig(backend=qp_backend))
     buffers: dict[str, list[Any]] = {
         "targets": [], "measured_eef": [], "object_pose": [], "box_pose": [],
         "base_pose": [], "position_error_m": [], "rotation_error_rad": [],

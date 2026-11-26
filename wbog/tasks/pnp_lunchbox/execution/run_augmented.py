@@ -89,6 +89,10 @@ def main() -> None:
                         help="底盘权重乘子上限 min(k, cap)；调低让底盘近目标时仍参与")
     parser.add_argument("--waist-weight", type=float, default=None,
                         help="腰部(躯干4轴)独立速度正则权重；缺省沿用 --base-weight")
+    parser.add_argument("--manipulability-weight", type=float, default=1.0,
+                        help="可操作度梯度项缩放系数；默认 1.0，设 0.0 完全关闭该项")
+    parser.add_argument("--qp-backend", default="osqp",
+                        help="QP 求解后端；默认 osqp，可选 daqp（需把 .deps 加入 PYTHONPATH）")
     parser.add_argument("--review-camera-config", default="configs/tasks/pnp_lunchbox_v1.yaml",
                         help="任务 YAML；含 base_follow_camera 与固定世界系 review_camera")
     parser.add_argument("--camera", choices=("base", "world"), default="base",
@@ -148,7 +152,9 @@ def main() -> None:
             track_right=not args.no_track_right,
             lock_base=args.lock_base,
             base_weight_cap=args.base_weight_cap,
-            waist_weight=args.waist_weight)
+            waist_weight=args.waist_weight,
+            manipulability_weight=args.manipulability_weight,
+            qp_backend=args.qp_backend)
         capture = {"control_dt": 1.0 / 30.0, "frame_stride": 1}
         camera_metadata = {
             "selection": args.camera,

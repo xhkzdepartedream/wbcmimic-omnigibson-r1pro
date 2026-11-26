@@ -47,6 +47,8 @@ class WholeBodyQpConfig:
         底盘在近目标时仍参与运动，而不放松跟踪松弛权重 k。
       · waist_weight: 腰部（躯干 4 轴，列 3..6）的独立速度正则权重；None 时沿用
         y_weight（与现有行为一致），用于单独调节躯干参与程度而不影响手臂。
+      · manipulability_weight: 可操作度梯度线性项的缩放系数；默认 1.0 保持既有行为，
+        设为 0.0 时整项消失并跳过逐列中心差分的雅可比求值。
       · solver: SolverConfig，后端求解设置（eps/max_iter/polishing 等），默认即已验证值。
     """
 
@@ -72,6 +74,7 @@ class WholeBodyQpConfig:
     track_right: bool = True
     base_weight_cap: float = 1000.
     waist_weight: float | None = None
+    manipulability_weight: float = 1.0
     solver: SolverConfig = field(default_factory=SolverConfig)
 
 
@@ -127,13 +130,18 @@ def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=(), bas
       · cfg.track_left/track_right 为假时，对应手从 goals 中剔除：不分配任务行与松弛；
         cfg.lock_base 为真时把底盘三轴 (0,1,2) 并入 frozen。
       · base_weight_cap: 显式覆盖底盘权重乘子上限；None 时用 cfg.base_weight_cap。
+      · cfg.manipulability_weight 为 0.0 时完全跳过 compute_manipulability_gradient 调用，
+        因此 c[:21] 只剩底盘朝向项 c[2]；非 0 时按该系数线性缩放梯度贡献。
     输出: 返回字典，含 diag/c/A/lo/hi/E/desired（P=diag(diag)）、velocity_lo/velocity_hi/cap、solver（cfg.solver 快照），以及 et/k/gain/frozen/nv/goals 等统计字段。
     失败行为:
-      · q 形状非 (21,)、goals 为空或含非 left/right 键时抛 ValueError('Expected 21 actual state variables and left/right goals')；URDF 速度限位非正或输入含非有限值时抛 ValueError。
+      · q 形状非 (21,)、goals 为空或含非 left/right 键时抛 ValueError('Expected 21 actual state variables and left/right goals')；URDF 速度限位非正或输入含非有限值时抛 ValueError；manipulability_weight 非有限或为负时抛 ValueError。
     """
     q = np.asarray(q, dtype=float)
     if q.shape != (21,) or not goals or set(goals) - {'left', 'right'}:
         raise ValueError('Expected 21 actual state variables and left/right goals')
+    manipulability_weight = float(cfg.manipulability_weight)
+    if not np.isfinite(manipulability_weight) or manipulability_weight < 0.0:
+        raise ValueError('manipulability_weight must be finite and non-negative')
     goals = {arm: T for arm, T in goals.items()
              if (arm == 'left' and cfg.track_left) or (arm == 'right' and cfg.track_right)}
     if not goals:
@@ -151,8 +159,10 @@ def build_whole_body_velocity_problem(model, cfg, base, q, goals, frozen=(), bas
     diag[:3] *= min(k, cap)
     diag[2] *= cfg.yaw_extra_weight
     c = np.zeros(nv)
-    for a in goals:
-        c[:21] -= compute_manipulability_gradient(model, base, q, a)
+    if manipulability_weight > 0.0:
+        # 只在权重非零时做中心差分：0.0 相当于整项关闭，省掉每步 trunk+arm 列的雅可比求值。
+        for a in goals:
+            c[:21] -= manipulability_weight * compute_manipulability_gradient(model, base, q, a)
     c[2] = -cfg.base_face_gain * np.mean([np.arctan2(*np.linalg.solve(base, poses[a])[:2, 3][::-1]) for a in goals])
     E = np.zeros((nv - 21, nv))
     desired = []
@@ -221,13 +231,89 @@ def shared_osqp_backend(problem):
     return result.info.status, result.x, result.info.iter
 
 
-def solve_velocity_qp(problem, cfg, backend=shared_osqp_backend):
+def shared_daqp_backend(problem):
+    """用 DAQP（活动集法）求解同一个已组装好的速度 QP 问题。
+
+    算法与依据:
+      · DAQP 求解 min 0.5 x'Hx + f'x s.t. blower <= A x <= bupper，sense 逐行声明约束类型。
+      · 本问题 H = diag(diag) 正定对角、f = c；约束行由等式行 E、变量上下界、限位阻尼行
+        与冻结行拼成，故按上下界是否相等映射 sense：lo == hi（有限）视为等式，其余按双边/
+        单边通用行处理。该映射已在真机上逐类核对（等式、box、仅上界、仅下界），并确认
+        在 bupper = +inf 时不能标等式（会返回 NaN）。
+    输入: problem: build_whole_body_velocity_problem 返回的问题字典；其 ``solver`` 键提供
+          eps_abs/eps_rel/max_iter 作为 primal_tol/dual_tol/iter_limit。
+    输出: 返回与 OSQP 后端一致的三元组 (status 字符串, x 解向量, iterations 迭代次数)。
+    失败行为:
+      · 未安装 daqp（未把 .deps 加入 PYTHONPATH）时 ImportError 向上抛，由 solve_velocity_qp
+        转成 ERROR 状态；求解异常同样向上抛。
+    """
+    import daqp
+
+    settings = problem["solver"]
+    lo = np.asarray(problem["lo"], dtype=float)
+    hi = np.asarray(problem["hi"], dtype=float)
+    A = np.ascontiguousarray(np.asarray(problem["A"], dtype=float))
+    H = np.diag(np.asarray(problem["diag"], dtype=float))
+    f = np.ascontiguousarray(np.asarray(problem["c"], dtype=float))
+    # 等式行（lo == hi 且有限）用 sense=5；其余行用 sense=0 让有限的一侧自动生效。
+    sense = np.where(np.isfinite(lo) & np.isfinite(hi) & (lo == hi), 5, 0).astype(np.int32)
+    x, _, flag, info = daqp.solve(H, f, A, hi, lo, sense,
+                                  primal_tol=float(settings["eps_abs"]),
+                                  dual_tol=float(settings["eps_rel"]),
+                                  iter_limit=int(settings["max_iter"]))
+    return _daqp_status(int(flag)), (None if x is None else np.asarray(x, dtype=float)), \
+        int(info.get("iterations", 0))
+
+
+def _daqp_status(flag):
+    """把 DAQP 的 exitflag 映射成与 OSQP 同构的状态字符串。
+    输入: flag: DAQP 返回的整数 exitflag（官方约定：1=OPTIMAL，-1=INFEASIBLE，-2=CYCLE，
+          -3=UNBOUNDED，-4=ITERLIMIT，-5=NONCONVEX，-6=OVERDEFINED，2=SOFT_OPTIMAL）。
+    输出: 返回状态字符串：1 -> 'solved'，不可行类 -> 含 'infeasible' 的串，其他为可读错误串。
+    失败行为: 无；未知 flag 返回 'daqp_exitflag_<n>'。
+    """
+    mapping = {
+        1: "solved",
+        -1: "primal_infeasible",
+        -3: "dual_infeasible",
+        -2: "daqp_cycling",
+        -4: "daqp_iterlimit",
+        -5: "daqp_nonconvex",
+        -6: "daqp_overdefined",
+        2: "daqp_soft_optimal",
+    }
+    return mapping.get(flag, f"daqp_exitflag_{flag}")
+
+
+# 后端名到求解函数的映射；默认仍是 osqp，daqp 需显式选择且需把 .deps 加入 PYTHONPATH。
+QP_BACKENDS = {"osqp": shared_osqp_backend, "daqp": shared_daqp_backend}
+
+
+def resolve_qp_backend(name):
+    """按后端名取出共享求解函数。
+    输入: name: 配置里的 backend 字符串，目前支持 'osqp' 与 'daqp'（大小写不敏感）。
+    输出: 返回形如 (status, x, iters) 的求解函数。
+    失败行为: 未知后端名抛 ValueError，并列出全部可用名称。
+    """
+    key = str(name).lower()
+    if key not in QP_BACKENDS:
+        raise ValueError(f"Unknown QP backend {name!r}; available: {sorted(QP_BACKENDS)}")
+    return QP_BACKENDS[key]
+
+
+def solve_velocity_qp(problem, cfg, backend=None):
     """求解速度 QP，带有限重试与等式/边界残差校验。
-    输入: problem: 已组装的问题字典；cfg: 含 max_solver_calls 的配置；backend: 求解后端，默认 shared_osqp_backend。
+    输入: problem: 已组装的问题字典；cfg: 含 max_solver_calls 的配置；backend: 求解后端函数，
+          None 时按 problem['solver']['backend'] 分发（默认 osqp，可显式选 daqp）。
     输出: 返回状态字典；成功时 status='SOLVED' 且 u 为前 21 维速度，失败时 status 取 ERROR/NUMERICAL_FAILURE/INFEASIBLE/NOT_SOLVED 且 u=None。
     失败行为:
-      · 后端抛异常时第一次即返回 ERROR；重试耗尽后按末次状态给出 INFEASIBLE 或 NOT_SOLVED；返回结构与原实现逐字段一致。
+      · 后端名未知或后端抛异常时第一次即返回 ERROR；重试耗尽后按末次状态给出 INFEASIBLE 或 NOT_SOLVED；返回结构与原实现逐字段一致。
     """
+    if backend is None:
+        try:
+            backend = resolve_qp_backend(problem["solver"]["backend"])
+        except Exception as exc:
+            return dict(status='ERROR', solver_calls=0, message=repr(exc), u=None)
     for call in range(1, cfg.max_solver_calls + 1):
         try:
             status, x, iters = backend(problem)
@@ -246,10 +332,11 @@ def solve_velocity_qp(problem, cfg, backend=shared_osqp_backend):
                 u=None, solver_calls=call, message=status)
 
 
-def solve_whole_body_velocity(model, cfg, base, q, goals, frozen=(), backend=shared_osqp_backend,
+def solve_whole_body_velocity(model, cfg, base, q, goals, frozen=(), backend=None,
                               base_weight_cap=None):
     """组装并求解速度 QP 的顶层入口。
     输入: model/cfg/base/q/goals/frozen/backend 含义同 build_whole_body_velocity_problem 与 solve_velocity_qp；
+          backend 为 None 时按 cfg.solver.backend 分发（默认 osqp）；
           base_weight_cap 显式覆盖底盘权重乘子上限（None 用 cfg.base_weight_cap）。
     输出: 返回 solve_velocity_qp 的状态字典；组装阶段异常返回 status='INPUT_ERROR'、solver_calls=0。
     失败行为: 组装抛异常时返回 dict(status='INPUT_ERROR', u=None, solver_calls=0, message=repr(exc))，不向上抛出。
