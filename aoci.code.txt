@@ -37,6 +37,7 @@ __init__.py[SZ3T]: F:Declares the reusable library layout by dependency layer: c
 __init__.py[SZ3T]: F:Declares the offline evaluation layer and its separation from scripts | R:- | A:evaluation | S:-
 run_acceptance.py[EQ6M]: F:Combines execution, integrity, task and replay evidence into acceptance | R:code:wbog/core/contracts/task_hooks.py | A:combine_run_acceptance,finalize_run_acceptance | S:Generic layer writes no drawer- or R05-specific thresholds
 trajectory_integrity.py[EQ6M]: F:Checks task-independent trajectory structure and action mapping | R:- | A:check_trajectory_integrity,load_trace_arrays,load_seed_targets | S:Does not judge drawer state and writes no files
+contact_semantics.py[EV7M]: F:Evaluates two-stage PhysX contact semantics distinguishing active-gripper pre-grasp touch from illegal collisions | R:- | A:evaluate_two_stage_contact_semantics,summarize_contact_parts,step_contact_parts | S:Fail-closed when per-step contact pairs are missing; active gripper touch is exempt only while stage-1 object displacement stays within tolerance
 
 ===/<repository>/wbog/tasks/===
 __init__.py[SZ3T]: F:Declares the task implementation package and its lazy factories | R:- | A:tasks | S:-
@@ -60,7 +61,7 @@ trajectory_records.py[SI6M]: F:Defines trajectory, run-context and archive-layou
 
 ===/<repository>/wbog/core/control/===
 __init__.py[SZ3T]: F:Declares the velocity-level whole-body QP layer | R:- | A:control | S:-
-whole_body_velocity_qp.py[KA6M]: F:Builds and solves a velocity-level whole-body QP from measured state with an overridable solver section | R:code:wbog/core/geometry/rigid_transforms.py | A:SolverConfig,WholeBodyQpConfig,build_whole_body_velocity_problem,solve_velocity_qp,solve_whole_body_velocity,shared_osqp_backend | S:Solver failure returns a status string such as NOT_SOLVED or INFEASIBLE with the raw backend message instead of raising
+whole_body_velocity_qp.py[KA6M]: F:Builds and solves a velocity-level whole-body QP with overridable solver backend and optional extra linear inequalities | R:code:wbog/core/geometry/rigid_transforms.py | A:SolverConfig,WholeBodyQpConfig,build_whole_body_velocity_problem,solve_velocity_qp,solve_whole_body_velocity,resolve_qp_backend | S:extra_inequalities defaults to None for bit-identical legacy behavior; solver failures return status plus raw message instead of raising
 
 ===/<repository>/wbog/core/geometry/===
 __init__.py[SZ3T]: F:Declares the backend-independent geometry layer | R:- | A:geometry | S:-
@@ -68,6 +69,7 @@ end_effector_targets.py[KD5T]: F:Transforms world-frame end-effector targets by 
 entity_group_transforms.py[KD5S]: F:Computes rigid transforms shared by a group of entities | R:- | A:rigid_delta,transform_group_poses,relative_pose_world | S:-
 rigid_transforms.py[KD6S]: F:Provides quaternion and homogeneous-pose math in wxyz order plus the end-effector pose error | R:- | A:quaternion_wxyz_to_matrix,pose_to_matrix,pose_to_matrix_xyzw,pose_inverse,rotation_angle_between,end_effector_error | S:Function names encode component order to avoid mixing wxyz and xyzw conventions; end_effector_error returns the axis-angle rotation magnitude, not a Frobenius norm
 oriented_boxes.py[CG7S]: F:Provides OBB construction, 15-axis SAT overlap, pose sweep tests, open-top walls and batched AABB prefilters | R:- | A:Obb,obb_from_aabb,obb_from_pose,obb_intersects,obb_sweep_intersects,open_top_box_walls | S:Degenerate cross axes below eps are skipped; open-top walls default to 0.01 m thickness, so task callers must pass their own value
+planar_clearance.py[CG7M]: F:Computes 2D disk-to-box clearances and builds zero-velocity-feasible base obstacle half-space inequalities | R:- | A:PlanarObstacle2D,compute_planar_obstacle_clearance,build_base_obstacle_inequalities | S:Half-space lower bound is non-positive so u_base=0 is always feasible and prevents QP infeasibility
 
 ===/<repository>/wbog/data/config/===
 __init__.py[SZ3T]: F:Declares the configuration assembly package and its import-time limits | R:- | A:config | S:-
@@ -126,6 +128,7 @@ omnigibson_scene_access.py[IR7L]: F:Implements the SceneAccess protocol on the O
 omnigibson_session.py[IR5S]: F:Manages OmniGibson session creation, stepping and snapshots | R:- | A:create_omnigibson_session,step_environment_action,capture_simulation_snapshot | S:Backend imports are function-local so --help stays light
 physx_geometry_restart.py[IR5S]: F:Rebuilds stopped-state collision geometry in the PhysX backend | R:- | A:play_with_rebuilt_physx_geometry | S:-
 r1pro_robot_runtime.py[IR7L]: F:Reads measured R1Pro state and executes actions through controllers | R:code:wbog/core/geometry/rigid_transforms.py,code:wbog/data/storage/json_files.py,code:wbog/runtime/robots/r1pro_kinematics.py | A:R1ProRobotRuntime,build_controller_table,read,act,controller_contract | S:Uses only public robot interfaces and controller tuples.
+scene_obstacles.py[RS6S]: F:Extracts fixed planar base-height obstacle AABBs from OmniGibson scenes while filtering dynamic objects and enclosing shells | R:code:wbog/core/geometry/planar_clearance.py | A:extract_planar_obstacles,aabb_min_max | S:Read-only scene scan; skips robot, excluded task objects, floor/ceiling categories and large enclosing shells
 
 ===/<repository>/wbog/tasks/pnp_lunchbox/===
 __init__.py[EG3T]: F:Exposes the PnP lunchbox package and re-exports phase, target and orchestration entry points | R:code:wbog/tasks/pnp_lunchbox/setup/phases.py,code:wbog/tasks/pnp_lunchbox/execution/controller.py,code:wbog/tasks/pnp_lunchbox/execution/orchestration.py,code:wbog/tasks/pnp_lunchbox/setup/source_path.py | A:build_delta_profile,detect_phase_steps,record_source_path,run_pnp_augmentation | S:Re-export only; importing must not load assets
@@ -134,7 +137,7 @@ README.md[SG5S]: F:Documents PnP lunchbox augmentation, correct environment setu
 
 ===/<repository>/wbog/tasks/pnp_lunchbox/assessment/===
 __init__.py[EG2T]: F:Declares the PnP collision assessment subpackage for contact sampling and offline verdicts | R:- | A:- | S:-
-collision.py[TQ7L]: F:Samples PhysX contacts read-only during execution and judges two-stage collisions offline with a CLI | R:code:wbog/core/geometry/oriented_boxes.py,code:wbog/data/storage/json_files.py,code:wbog/tasks/pnp_lunchbox/execution/controller.py | A:sample_pnp_contacts,assess_run_collisions,_load_record,_phase_indices,_geometry_assess,main | S:Slice stage 1 by source_index, never by close_start; pre-release object-box contact is diagnostic only
+collision.py[TQ7L]: F:Samples PhysX contacts read-only and judges two-stage collisions via generic contact semantics or offline OBB fallback | R:code:wbog/core/geometry/oriented_boxes.py,code:wbog/evaluation/contact_semantics.py,code:wbog/data/storage/json_files.py | A:sample_pnp_contacts,assess_run_collisions,_load_record,_phase_indices,_geometry_assess,main | S:PhysX mode delegates to contact_semantics and picks the earliest step across contact and displacement violations
 
 ===/<repository>/wbog/tasks/pnp_lunchbox/candidates/===
 __init__.py[EG2T]: F:Declares the PnP candidate screening subpackage | R:- | A:- | S:-
@@ -143,9 +146,9 @@ settle_check.py[DB6S]: F:Restores the baseline snapshot, places a candidate obje
 
 ===/<repository>/wbog/tasks/pnp_lunchbox/execution/===
 __init__.py[EG2T]: F:Declares the PnP execution subpackage for delta profiles, QP tracking and orchestration | R:- | A:- | S:-
-controller.py[RA7M]: F:Tracks dual-arm world targets with whole-body QP and applies the D(k) translation profile | R:code:wbog/core/control/whole_body_velocity_qp.py,code:wbog/core/geometry/end_effector_targets.py,code:wbog/data/media/rgb_video_export.py,code:wbog/tasks/pnp_lunchbox/assessment/collision.py | A:build_delta_profile,run_controller_trajectory,write_posture_artifacts,_joint_block_summary | S:Contact probing is read-only and never feeds the QP; manipulability_weight and qp_backend are forwarded to SolverConfig and recorded in qp_config
-orchestration.py[AW7S]: F:Orchestrates source replay, candidate restore, D(k) transforms and WBC execution into a comparison summary | R:code:wbog/core/geometry/end_effector_targets.py,code:wbog/data/storage/json_files.py,code:wbog/tasks/pnp_lunchbox/candidates/settle_check.py,code:wbog/tasks/pnp_lunchbox/setup/source_path.py | A:build_candidate_targets,run_pnp_augmentation | S:Both arms get left-multiplied D(k) and candidate runs start at close_start; qp_backend and manipulability_weight are forwarded to both executions
-run_augmented.py[EW6M]: F:Parses CLI options, builds the PnP environment and runs one augmentation from a candidates JSON | R:code:wbog/tasks/pnp_lunchbox/setup/env.py,code:wbog/runtime/sim/r1pro_robot_runtime.py,code:wbog/data/storage/behavior_hdf5_demonstrations.py | A:main,_load_candidates | S:Default HDF5 path and frame window target episode 00120020; --qp-backend and --manipulability-weight are recorded in record.json
+controller.py[RA7M]: F:Tracks dual-arm world targets with whole-body QP, D(k) translation profile and optional 2D base obstacle avoidance | R:code:wbog/core/control/whole_body_velocity_qp.py,code:wbog/core/geometry/planar_clearance.py,code:wbog/tasks/pnp_lunchbox/assessment/collision.py | A:build_delta_profile,run_controller_trajectory,write_posture_artifacts,_joint_block_summary | S:Base avoidance defaults off; solver failure_message is recorded and base_obstacle_active only appends after SOLVED
+orchestration.py[AW7M]: F:Orchestrates source replay, candidate restore, D(k) transforms, optional scene obstacle extraction and WBC execution | R:code:wbog/core/geometry/end_effector_targets.py,code:wbog/runtime/sim/scene_obstacles.py,code:wbog/tasks/pnp_lunchbox/candidates/settle_check.py | A:build_candidate_targets,run_pnp_augmentation | S:When avoid_base_obstacles is enabled, extracts planar obstacles once per run and writes base_obstacles.json
+run_augmented.py[EW6M]: F:Parses CLI options, builds the PnP environment and runs one augmentation from a candidates JSON | R:code:wbog/tasks/pnp_lunchbox/setup/env.py,code:wbog/runtime/sim/r1pro_robot_runtime.py,code:wbog/data/storage/behavior_hdf5_demonstrations.py | A:main,_load_candidates | S:Default HDF5 path targets episode 00120020; --avoid-base-obstacles defaults off and --base-radius defaults to 0.40 m
 
 ===/<repository>/wbog/tasks/pnp_lunchbox/setup/===
 __init__.py[EG2T]: F:Declares the PnP setup subpackage for environments, source decoding and gripper phase detection | R:- | A:- | S:-
