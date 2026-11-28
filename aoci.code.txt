@@ -47,8 +47,8 @@ task_hooks.py[SI7L]: F:Defines task runtime, initializer and evaluator protocols
 trajectory_records.py[SI6M]: F:Defines trajectory, run-context and archive-layout contracts plus a shared RunContext factory | R:- | A:TrajectoryArrays,RunContext,TaskArtifactLayout,TrajectoryRecorder,make_run_context,merge_execution_summary | S:make_run_context is the sole constructor for source, generation and replay. Replay identity fields come from the saved generation context, which also carries the real controller_contract.
 
 ===/<repository>/wbog/core/control/===
-__init__.py[SZ3T]: F:Declares the velocity-level whole-body QP layer | R:- | A:control | S:-
-whole_body_velocity_qp.py[KA6M]: F:Builds and solves a velocity-level whole-body QP with overridable solver backend and optional extra linear inequalities | R:code:wbog/core/geometry/rigid_transforms.py | A:SolverConfig,WholeBodyQpConfig,build_whole_body_velocity_problem,solve_velocity_qp,solve_whole_body_velocity,resolve_qp_backend | S:extra_inequalities defaults to None for bit-identical legacy behavior; solver failures return status plus raw message instead of raising
+__init__.py[SZ3T]: F:Declares the velocity-level whole-body QP layer with grouped config views and optional daqp backend | R:- | A:control | S:Flat fields unchanged; daqp needs .deps
+whole_body_velocity_qp.py[KA6L]: F:Builds and solves a velocity-level whole-body QP with grouped config views, presets and optional extra inequalities | R:code:wbog/core/geometry/rigid_transforms.py | A:WholeBodyQpConfig,to_groups,from_groups,build_whole_body_velocity_problem,solve_velocity_qp,solve_whole_body_velocity | S:Groups round-trip losslessly; Step 1 rejects base_xy_weight != joint_weight. Extra inequalities default to None; solver failures return status plus raw message instead of raising.
 
 ===/<repository>/wbog/core/geometry/===
 __init__.py[SZ3T]: F:Declares the backend-independent geometry layer | R:- | A:geometry | S:-
