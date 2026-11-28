@@ -168,7 +168,11 @@ class GenericScriptsCliTests(unittest.TestCase):
         run_calls = {}
 
         def run_entry(argv):
-            run_calls["parsed"] = downstream("--candidates-json").parse_args(argv)
+            run_calls["argv"] = list(argv)
+            run_calls["parsed"] = downstream(
+                "--out", "--qp-backend", "--manipulability-weight",
+                "--base-weight-cap", "--base-weight", "--base-radius",
+                "--candidates-json").parse_args(argv)
             return 0
 
         with patch.object(run_task, "task_run_entry", return_value=run_entry):
@@ -176,7 +180,9 @@ class GenericScriptsCliTests(unittest.TestCase):
                 "--task", TASK_ID, "--out", "/tmp/x",
                 "--", "--candidates-json", "a.json"])
         self.assertEqual(code, 0)
+        self.assertNotIn("--", run_calls["argv"])
         self.assertEqual(run_calls["parsed"].candidates_json, "a.json")
+        self.assertEqual(run_calls["parsed"].qp_backend, "osqp")
         self.assertIsNone(run_calls["parsed"].run_dir)
 
         assess_calls = {}
