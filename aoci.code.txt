@@ -11,7 +11,7 @@ assess_run.py[EQ6T]: F:Dispatches offline assessment to the task named by --task
 
 ===/<repository>/scripts/pipeline/===
 __init__.py[SZ3T]: F:Declares the generation and replay entry conventions whose live entry is run_task | R:- | A:pipeline | S:Generic flags only; task args pass after --
-run_task.py[EW6S]: F:Forwards cross-task control flags to the task runner named by --task and passes extra flags after -- | R:code:wbog/tasks/task_registry.py,code:wbog/core/control/whole_body_velocity_qp.py | A:main,build_parser,build_task_arguments,_strip_separator | S:Defaults mirror QP; literal -- not forwarded
+run_task.py[EW6S]: F:Forwards cross-task control flags and an optional QP preset to the task runner named by --task, passing extra flags after -- | R:code:wbog/tasks/task_registry.py,code:wbog/core/control/whole_body_velocity_qp.py | A:main,build_parser,build_task_arguments,_strip_separator | S:QP options default to None so a CLI default never clobbers a preset
 
 ===/<repository>/scripts/tools/===
 __init__.py[SZ3T]: F:Declares the execution support subpackage whose live entry is export_video | R:- | A:tools | S:Export stays task-agnostic; no entity names
@@ -47,8 +47,8 @@ task_hooks.py[SI7L]: F:Defines task runtime, initializer and evaluator protocols
 trajectory_records.py[SI6M]: F:Defines trajectory, run-context and archive-layout contracts plus a shared RunContext factory | R:- | A:TrajectoryArrays,RunContext,TaskArtifactLayout,TrajectoryRecorder,make_run_context,merge_execution_summary | S:make_run_context is the sole constructor for source, generation and replay. Replay identity fields come from the saved generation context, which also carries the real controller_contract.
 
 ===/<repository>/wbog/core/control/===
-__init__.py[SZ3T]: F:Declares the velocity-level whole-body QP layer with grouped config views and optional daqp backend | R:- | A:control | S:Flat fields unchanged; daqp needs .deps
-whole_body_velocity_qp.py[KA6L]: F:Builds and solves a velocity-level whole-body QP with grouped config views, presets and optional extra inequalities | R:code:wbog/core/geometry/rigid_transforms.py | A:WholeBodyQpConfig,to_groups,from_groups,build_whole_body_velocity_problem,solve_velocity_qp,solve_whole_body_velocity | S:Groups round-trip losslessly; Step 1 rejects base_xy_weight != joint_weight. Extra inequalities default to None; solver failures return status plus raw message instead of raising.
+__init__.py[SZ3T]: F:Declares the velocity-level whole-body QP layer with four grouped config views, presets and optional daqp backend | R:- | A:control | S:All new strategies off; flat fields unchanged
+whole_body_velocity_qp.py[KA6L]: F:Builds and solves a velocity-level whole-body QP with grouped config views, three presets, layered damping, inward limit recovery and posture regression | R:code:wbog/core/geometry/rigid_transforms.py | A:WholeBodyQpConfig,to_groups,from_groups,resolve_qp_preset,build_whole_body_velocity_problem,solve_whole_body_velocity | S:Every strategy stays opt-in so the default path remains bit-identical
 
 ===/<repository>/wbog/core/geometry/===
 __init__.py[SZ3T]: F:Declares the backend-independent geometry layer | R:- | A:geometry | S:-
@@ -115,9 +115,9 @@ settle_check.py[DB6S]: F:Restores the baseline snapshot, places a candidate obje
 
 ===/<repository>/wbog/tasks/pnp_lunchbox/execution/===
 __init__.py[EG2T]: F:Declares the PnP execution subpackage for delta profiles, QP tracking and orchestration | R:- | A:- | S:-
-controller.py[RA7M]: F:Tracks dual-arm world targets with whole-body QP, D(k) translation profile and optional 2D base obstacle avoidance | R:code:wbog/core/control/whole_body_velocity_qp.py,code:wbog/core/geometry/planar_clearance.py,code:wbog/tasks/pnp_lunchbox/assessment/collision.py | A:build_delta_profile,run_controller_trajectory,write_posture_artifacts,_joint_block_summary | S:Base avoidance defaults off; solver failure_message is recorded and base_obstacle_active only appends after SOLVED
-orchestration.py[AW7M]: F:Orchestrates source replay, candidate restore, D(k) transforms, optional scene obstacle extraction and WBC execution | R:code:wbog/core/geometry/end_effector_targets.py,code:wbog/runtime/sim/scene_obstacles.py,code:wbog/tasks/pnp_lunchbox/candidates/settle_check.py | A:build_candidate_targets,run_pnp_augmentation | S:When avoid_base_obstacles is enabled, extracts planar obstacles once per run and writes base_obstacles.json
-run_augmented.py[EW6M]: F:Parses CLI options, builds the PnP environment and runs one augmentation from a candidates JSON | R:code:wbog/tasks/pnp_lunchbox/setup/env.py,code:wbog/runtime/sim/r1pro_robot_runtime.py,code:wbog/data/storage/behavior_hdf5_demonstrations.py | A:main,_load_candidates | S:Default HDF5 path targets episode 00120020; --avoid-base-obstacles defaults off and --base-radius defaults to 0.40 m
+controller.py[RA7L]: F:Tracks dual-arm world targets with the whole-body QP, applying a QP preset plus explicit overrides and recording posture subgroups | R:code:wbog/core/control/whole_body_velocity_qp.py,code:wbog/core/geometry/planar_clearance.py,code:wbog/tasks/pnp_lunchbox/assessment/collision.py | A:build_qp_config,run_controller_trajectory,write_posture_artifacts,build_delta_profile,_joint_block_summary | S:Posture reference is the first captured q21; wrist_share splits arm travel into proximal and wrist
+orchestration.py[AW7M]: F:Orchestrates source replay, candidate restore, D(k) transforms, optional scene obstacle extraction and preset-driven WBC execution | R:code:wbog/core/geometry/end_effector_targets.py,code:wbog/runtime/sim/scene_obstacles.py,code:wbog/tasks/pnp_lunchbox/candidates/settle_check.py | A:build_candidate_targets,run_pnp_augmentation | S:Unset QP overrides stay None so the preset reaches the controller unchanged
+run_augmented.py[EW6M]: F:Parses CLI options including --qp-preset, builds the PnP environment and runs one augmentation from a candidates JSON | R:code:wbog/tasks/pnp_lunchbox/setup/env.py,code:wbog/runtime/sim/r1pro_robot_runtime.py,code:wbog/data/storage/behavior_hdf5_demonstrations.py | A:main,_load_candidates | S:QP flags default to None; only explicit values override the preset
 
 ===/<repository>/wbog/tasks/pnp_lunchbox/setup/===
 __init__.py[EG2T]: F:Declares the PnP setup subpackage for environments, source decoding and gripper phase detection | R:- | A:- | S:-

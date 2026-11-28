@@ -68,8 +68,8 @@ class _StubModel:
     def __init__(self):
         self.col_index = {f'j{i}': i for i in range(3, 21)}
         self.joints = {name: _StubJoint() for name in self.col_index}
-        self.trunk_cols = []
-        self.arm_cols = {'left': list(range(3, 10)), 'right': list(range(10, 17))}
+        self.trunk_cols = [3, 4, 5, 6]
+        self.arm_cols = {'left': list(range(7, 14)), 'right': list(range(14, 21))}
 
     def compute_end_effector_poses_world(self, base, q):
         return {'left': np.eye(4), 'right': np.eye(4)}
@@ -290,28 +290,35 @@ class _RichStubModel(_StubModel):
 
 
 class GroupedConfigTests(unittest.TestCase):
-    """分组配置视图与预设工厂的无损互转契约（Step 1 守卫）。"""
+    """分组配置视图与预设工厂的无损互转契约。"""
 
     def test_groups_roundtrip_and_presets(self):
-        """分组往返逐字段相等、预设语义正确、分层权重被明确拒绝。
+        """分组往返逐字段相等、预设语义正确、非法分层权重被拒绝。
 
-        输入: 一个把各组取值都调离默认的配置。
-        输出: asdict 往返完全一致（24 字段），solver 为副本；legacy 等于默认、daqp 为活动集后端。
-        失败行为: 任一字段丢失或静默取舍时断言失败。
+        输入: 一个把各组取值都调离默认的配置（含分层权重、越限恢复与姿态成本）。
+        输出: asdict 往返完全一致（33 字段），solver 为副本；legacy 等于默认、daqp 为活动集后端、
+          pink_t11 启用四项策略。
+        失败行为: 任一字段丢失或静默取舍、非法权重被接受时断言失败。
         """
         cfg = new.WholeBodyQpConfig(
             waist_weight=0.05, base_weight_cap=100.0, gain_split_et=0.2, pi=0.8, ps=0.02,
             track_right=False, lock_base=True, max_solver_calls=3, cap_joint_prismatic=0.04,
+            base_xy_weight=0.02, trunk_yaw_weight=0.03, arm_proximal_weight=0.06,
+            arm_wrist_weight=0.001, limit_recovery='inward', elbow_min_bend_rad=0.1,
+            trunk_posture_cost=0.004, arm_posture_cost=0.002, posture_gain=0.4,
             solver=new.SolverConfig(backend='daqp', max_iter=1000))
-        self.assertEqual(len(asdict(cfg)), 24)
-        tracking, weights, safety, solver = cfg.to_groups()
-        self.assertEqual(weights.base_xy_weight, cfg.y_weight)
+        self.assertEqual(len(asdict(cfg)), 33)
+        tracking, weights, safety, posture, solver = cfg.to_groups()
+        self.assertEqual(weights.base_xy_weight, 0.02)
         self.assertEqual(weights.base_yaw_multiplier, cfg.yaw_extra_weight)
+        self.assertEqual(weights.trunk_yaw_weight, 0.03)
+        self.assertEqual(weights.arm_wrist_weight, 0.001)
         self.assertEqual(tracking.gain_switch_error_m, cfg.gain_split_et)
         self.assertEqual(safety.limit_damper_influence_rad, cfg.pi)
-        self.assertEqual(safety.limit_damper_security_rad, cfg.ps)
+        self.assertEqual((safety.limit_recovery, safety.elbow_min_bend_rad), ('inward', 0.1))
+        self.assertEqual((posture.trunk_posture_cost, posture.posture_gain), (0.004, 0.4))
         restored = new.WholeBodyQpConfig.from_groups(
-            tracking=tracking, weights=weights, safety=safety, solver=solver)
+            tracking=tracking, weights=weights, safety=safety, posture=posture, solver=solver)
         self.assertEqual(asdict(restored), asdict(cfg))
         self.assertIsNot(restored.solver, cfg.solver)
         self.assertEqual(asdict(new.WholeBodyQpConfig.wbcmimic_legacy()),
@@ -322,8 +329,16 @@ class GroupedConfigTests(unittest.TestCase):
         self.assertEqual(daqp.base_weight_cap, 1000.0)
         self.assertEqual(
             new.WholeBodyQpConfig.wbcmimic_daqp(base_weight_cap=50.0).base_weight_cap, 50.0)
+        pink = new.resolve_qp_preset('Pink-T11')
+        self.assertEqual(pink.solver.backend, 'daqp')
+        self.assertEqual((pink.limit_recovery, pink.elbow_min_bend_rad), ('inward', 0.10))
+        self.assertEqual((pink.arm_proximal_weight, pink.arm_wrist_weight), (0.08, 0.002))
+        self.assertEqual((pink.trunk_posture_cost, pink.arm_posture_cost), (0.003, 0.001))
+        self.assertEqual(asdict(new.resolve_qp_preset('legacy')), asdict(new.WholeBodyQpConfig()))
         with self.assertRaises(ValueError):
-            new.WholeBodyQpConfig.from_groups(weights=replace(weights, joint_weight=0.02))
+            new.resolve_qp_preset('not_a_preset')
+        with self.assertRaises(ValueError):
+            new.WholeBodyQpConfig.from_groups(weights=replace(weights, arm_wrist_weight=0.0))
 
 
 class RefactoredAssemblyTests(unittest.TestCase):
@@ -447,6 +462,160 @@ class RefactoredAssemblyTests(unittest.TestCase):
             model, new.WholeBodyQpConfig(), self.base, self.q, self.goals)
         self.assertEqual(mixed['cap'][3 + 2], 0.05)
         self.assertEqual(mixed['cap'][3 + 1], 0.30)
+
+
+class _StepTwoStubModel:
+    """Step 2 策略测试替身：真实关节命名、躯干四轴与双臂各七轴。"""
+
+    TRUNK = ['trunk_yaw_joint', 'trunk_pitch_joint', 'trunk_roll_joint', 'trunk_height_joint']
+    ARMS = {
+        'left': ['left_arm_joint1', 'left_arm_joint2', 'left_arm_joint3', 'left_arm_joint4',
+                 'left_arm_joint5', 'left_arm_joint6', 'left_arm_joint7'],
+        'right': ['right_arm_joint1', 'right_arm_joint2', 'right_arm_joint3', 'right_arm_joint4',
+                  'right_arm_joint5', 'right_arm_joint6', 'right_arm_joint7'],
+    }
+
+    def __init__(self, qmin=None, qmax=None):
+        """qmin/qmax 可覆盖单个列的位置限位，用于构造越限与肘部用例。"""
+        names = [f'j{col}' for col in range(3, 21)]
+        names[0:4] = self.TRUNK
+        names[4:11] = self.ARMS['left']
+        names[11:18] = self.ARMS['right']
+        self.col_index = {name: col for col, name in zip(range(3, 21), names)}
+        self.joints = {name: _StubJoint() for name in self.col_index}
+        self.trunk_cols = [3, 4, 5, 6]
+        self.arm_cols = {'left': list(range(7, 14)), 'right': list(range(14, 21))}
+        self.qmin = -np.ones(21) if qmin is None else np.asarray(qmin, dtype=float)
+        self.qmax = np.ones(21) if qmax is None else np.asarray(qmax, dtype=float)
+
+    def compute_end_effector_poses_world(self, base, q):
+        """双手各有非零平移，使 et 落在增益远段且 k 不被上限截断。"""
+        return {'left': translation_pose(0.20, -0.10, 0.05),
+                'right': translation_pose(-0.15, 0.05, 0.10)}
+
+    def compute_end_effector_jacobians(self, base, q):
+        """两手雅可比取不同数值，便于发现行/列错位。"""
+        return {'left': np.linspace(0.01, 1.26, 126).reshape(6, 21),
+                'right': np.linspace(-0.5, 0.5, 126).reshape(6, 21)}
+
+    def joint_limits(self):
+        return self.qmin, self.qmax, np.ones(21)
+
+
+class PinkT11StrategyTests(unittest.TestCase):
+    """从 Pink T11 吸收的四项策略：分层阻尼、越限回拉、肘部余量、姿态回归。"""
+
+    def setUp(self):
+        self.model = _StepTwoStubModel()
+        self.base = np.eye(4)
+        self.q = np.zeros(21)
+        self.goals = {'left': np.eye(4), 'right': np.eye(4)}
+
+    def _problem(self, cfg, model=None, **kwargs):
+        """用给定配置组装问题；可换模型与额外关键字参数。"""
+        return new.build_whole_body_velocity_problem(
+            model or self.model, cfg, self.base, self.q, self.goals, **kwargs)
+
+    def test_layered_weights_are_written_into_diagonal(self):
+        """分层权重逐列写入对角，默认配置与第一代公式逐位一致。
+
+        过程: 同时给出底盘/躯干/偏航/大臂/手腕权重与显式 base_weight_cap，按列段手算期望值。
+        输出: diag 前 21 列与手算一致；默认配置等于“全 y_weight + 底盘乘子”的旧公式。
+        失败行为: 任一层级错位或被静默忽略时断言失败。
+        """
+        cfg = new.WholeBodyQpConfig(
+            base_xy_weight=0.02, waist_weight=0.10, trunk_yaw_weight=0.015,
+            arm_proximal_weight=0.08, arm_wrist_weight=0.002, base_weight_cap=40.0)
+        problem = self._problem(cfg)
+        k = problem['k']
+        expected = np.r_[np.full(21, 0.01), np.full(12, k)]
+        expected[:3] = 0.02
+        expected[3:7] = 0.10
+        expected[6] = 0.015
+        expected[7:11] = 0.08
+        expected[11:14] = 0.002
+        expected[14:18] = 0.08
+        expected[18:21] = 0.002
+        expected[:3] *= min(k, 40.0)
+        expected[2] *= cfg.yaw_extra_weight
+        np.testing.assert_allclose(problem['diag'], expected, atol=1e-15)
+        legacy = self._problem(new.WholeBodyQpConfig())
+        k_legacy = legacy['k']
+        baseline = np.r_[np.full(21, 0.01), np.full(12, k_legacy)]
+        baseline[:3] *= min(k_legacy, 1000.0)
+        baseline[2] *= 200.0
+        np.testing.assert_array_equal(legacy['diag'], baseline)
+
+    def test_inward_recovery_keeps_violated_limit_feasible(self):
+        """越限后 inward 把该侧速度边界压到 0，阻尼行上界非负，u=0 恒可行。
+
+        过程: 构造 q[10]=0 而位置下限 qmin[10]=0.10 的越限状态，分别用 strict 与 inward 组装并求解。
+        输出: strict 在该轴上给出 vlo>vhi 的不可行区间；inward 把越界那一侧（下限）速度边界压到 0，
+          保留未被越过的上限，且全部阻尼行上界 ≥0，OSQP 求得 SOLVED 且 u[10] ≥ 0（只允许朝内恢复）。
+        失败行为: 任一断言失败即说明回拉策略未生效或引入了负上界。
+        """
+        qmin = -np.ones(21)
+        qmin[10] = 0.10
+        model = _StepTwoStubModel(qmin=qmin)
+        strict = self._problem(new.WholeBodyQpConfig(), model=model)
+        self.assertGreater(strict['velocity_lo'][10], strict['velocity_hi'][10])
+        inward_cfg = new.WholeBodyQpConfig(limit_recovery='inward')
+        problem = self._problem(inward_cfg, model=model)
+        self.assertEqual(float(problem['velocity_lo'][10]), 0.0)
+        self.assertEqual(float(problem['velocity_hi'][10]), 0.3)
+        damper = np.isneginf(problem['lo'])
+        self.assertTrue(damper.any())
+        self.assertTrue(np.all(problem['hi'][damper] >= 0.0))
+        solved = new.solve_velocity_qp(problem, inward_cfg, backend=new.shared_osqp_backend)
+        self.assertEqual(solved['status'], 'SOLVED')
+        self.assertGreaterEqual(float(solved['u'][10]), 0.0)
+        with self.assertRaises(ValueError):
+            self._problem(new.WholeBodyQpConfig(limit_recovery='bounce'))
+
+    def test_elbow_min_bend_prevents_extension(self):
+        """肘部余量把该轴上限收窄到 -elbow_min_bend_rad，并以 -cap 兜底保持可行。
+
+        过程: 初始构型 q=0（手臂伸直），elbow_min_bend_rad=0.10，分别关闭/开启该机制组装并求解。
+        输出: 关闭时该轴上限为 +cap；开启时上限为 -cap、仍可求解且 u 取最大弯曲速度。
+        失败行为: 上限未收窄或求解不可行时断言失败。
+        """
+        col = self.model.col_index['left_arm_joint4']
+        free = self._problem(new.WholeBodyQpConfig())
+        self.assertAlmostEqual(float(free['velocity_hi'][col]), 0.30)
+        cfg = new.WholeBodyQpConfig(elbow_min_bend_rad=0.10)
+        problem = self._problem(cfg)
+        self.assertAlmostEqual(float(problem['velocity_hi'][col]), -0.30)
+        solved = new.solve_velocity_qp(problem, cfg, backend=new.shared_osqp_backend)
+        self.assertEqual(solved['status'], 'SOLVED')
+        self.assertAlmostEqual(float(solved['u'][col]), -0.30, places=6)
+
+    def test_posture_reference_adds_soft_regression_only_when_enabled(self):
+        """姿态参考只在成本非零时生效，且只作用于躯干与双臂列。
+
+        过程: 参考构型全取 0.2，分别用成本全 0 与 0.004/0.002 两种配置组装。
+        输出: 成本全 0 时与传 None 逐位相同；开启后 diag 加上对应成本、c 减去 w*v_post，底盘三列不变。
+        失败行为: 增量位置或符号错误时断言失败。
+        """
+        reference = np.full(21, 0.2)
+        base_cfg = new.WholeBodyQpConfig()
+        plain = self._problem(base_cfg)
+        zero_cost = self._problem(base_cfg, posture_reference=reference)
+        np.testing.assert_array_equal(zero_cost['diag'], plain['diag'])
+        np.testing.assert_array_equal(zero_cost['c'], plain['c'])
+        cfg = new.WholeBodyQpConfig(trunk_posture_cost=0.004, arm_posture_cost=0.002,
+                                    posture_gain=0.4)
+        posed = self._problem(cfg, posture_reference=reference)
+        target = (cfg.posture_gain / cfg.dt) * 0.2
+        delta_diag = posed['diag'][:21] - plain['diag'][:21]
+        delta_c = posed['c'][:21] - plain['c'][:21]
+        self.assertTrue(np.allclose(delta_diag[3:7], 0.004))
+        self.assertTrue(np.allclose(delta_diag[7:21], 0.002))
+        self.assertTrue(np.allclose(delta_diag[:3], 0.0))
+        self.assertTrue(np.allclose(delta_c[3:7], -0.004 * target))
+        self.assertTrue(np.allclose(delta_c[7:21], -0.002 * target))
+        self.assertTrue(np.allclose(delta_c[:3], 0.0))
+        with self.assertRaises(ValueError):
+            self._problem(cfg, posture_reference=np.zeros(20))
 
 
 if __name__ == "__main__":

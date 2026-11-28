@@ -1,16 +1,19 @@
 """跨任务通用执行入口：解析通用参数并按任务注册表分派给具体任务 runner。
 
 本入口只放跨任务通用的控制、求解器、避障与录帧参数，不含任何单任务参数或实体名；
-任务专属参数写在 ``--`` 之后原样转发。默认值与 ``WholeBodyQpConfig`` / ``SolverConfig``
-的已验证默认值一致；唯一例外是 ``--cap-base-linear``：缺省不传，由任务沿用自身基线，
-避免用一个任务的线速上限静默覆盖另一个任务。
+任务专属参数写在 ``--`` 之后原样转发。除 ``--base-radius`` 外，所有 QP 相关选项的缺省值都是
+``None``：缺省一律不转发，由任务层取 ``--qp-preset`` 预设或 ``WholeBodyQpConfig`` 默认值。
+如此可避免“CLI 默认值静默覆盖预设”。
 
 用法示例::
 
     python -m scripts.pipeline.run_task --list-tasks
     python -m scripts.pipeline.run_task --task <task_id> --out outputs/runs/<name>
+    python -m scripts.pipeline.run_task --task <task_id> --out <dir> --qp-preset pink_t11
     python -m scripts.pipeline.run_task --task <task_id> --out <dir> -- <任务专属参数...>
     python -m scripts.pipeline.run_task --task <task_id> --lock-base --avoid-base-obstacles
+
+``--qp-preset`` 支持 ``legacy`` / ``daqp`` / ``pink_t11``；显式传的其它 QP 选项会叠加在预设之上。
 
 ``--`` 之后的参数原样交给任务执行入口，因此新增任务选项无需改动本文件。
 """
@@ -39,18 +42,20 @@ def build_parser() -> argparse.ArgumentParser:
                         help="打印支持执行的已注册任务并退出")
     parser.add_argument("--task", default=None, help="任务标识；见 --list-tasks")
     parser.add_argument("--out", default=None, help="运行目录；缺省由任务自身决定")
-    parser.add_argument("--qp-backend", default="osqp",
-                        help="QP 求解后端；默认 osqp（与 SolverConfig 默认一致）")
-    parser.add_argument("--manipulability-weight", type=float, default=1.0,
-                        help="可操作度梯度项缩放；默认 1.0（与 WholeBodyQpConfig 默认一致）")
-    parser.add_argument("--base-weight-cap", type=float, default=1000.0,
-                        help="底盘权重乘子上限；默认 1000.0（与 WholeBodyQpConfig 默认一致）")
-    parser.add_argument("--base-weight", type=float, default=0.01,
-                        help="底盘速度正则权重；默认 0.01（即 y_weight 默认值）")
+    parser.add_argument("--qp-preset", default=None,
+                        help="QP 配置预设：legacy / daqp / pink_t11；缺省用任务默认配置")
+    parser.add_argument("--qp-backend", default=None,
+                        help="QP 求解后端；缺省不传，用预设或 SolverConfig 默认（osqp）")
+    parser.add_argument("--manipulability-weight", type=float, default=None,
+                        help="可操作度梯度项缩放；缺省不传，用预设或 WholeBodyQpConfig 默认")
+    parser.add_argument("--base-weight-cap", type=float, default=None,
+                        help="底盘权重乘子上限；缺省不传，用预设或 WholeBodyQpConfig 默认")
+    parser.add_argument("--base-weight", type=float, default=None,
+                        help="底盘速度正则权重；缺省不传，用预设或 WholeBodyQpConfig 默认")
     parser.add_argument("--waist-weight", type=float, default=None,
-                        help="腰部独立速度正则权重；缺省沿用任务基线")
+                        help="腰部独立速度正则权重；缺省不传，用预设或 WholeBodyQpConfig 默认")
     parser.add_argument("--cap-base-linear", type=float, default=None,
-                        help="底盘线速度上限 m/s；缺省不传，由任务沿用自身基线")
+                        help="底盘线速度上限 m/s；缺省不传，用预设或任务自身基线")
     parser.add_argument("--approach-replay", action="store_true",
                         help="按下发帧重放接近段，不做单目标伺服；默认关闭")
     parser.add_argument("--avoid-base-obstacles", action="store_true",
@@ -74,10 +79,11 @@ def build_task_arguments(args: argparse.Namespace) -> list[str]:
     """把已解析的通用参数翻译成任务 runner 的 argv。
 
     算法与依据:
-      · 只有“必须显式传达”的选项才总是转发：缺省值本身就等于 ``WholeBodyQpConfig``
-        的已验证默认值，转发与不转发等价，转发出来便于运行日志复盘。
-      · 缺省为 ``None`` 的选项（``--waist-weight``、``--cap-base-linear``、``--camera``）
-        一律不转发，避免用本入口的缺省覆盖任务自身基线。
+      · 只有“必须显式传达”的选项才总是转发：``--out`` 与 ``--base-radius``（避障几何，
+        无预设语义）。
+      · 缺省为 ``None`` 的选项（``--qp-preset``、``--qp-backend``、``--manipulability-weight``、
+        ``--base-weight-cap``、``--base-weight``、``--waist-weight``、``--cap-base-linear``、
+        ``--camera``）一律不转发：转发就会用本入口的缺省覆盖任务层预设。
     输入: args: ``build_parser`` 的解析结果。
     输出: 返回待拼接透传参数之前的 argv 前缀列表。
     失败行为: 本函数不做 I/O，正常路径不抛异常。
@@ -85,14 +91,9 @@ def build_task_arguments(args: argparse.Namespace) -> list[str]:
     argv: list[str] = []
     if args.out is not None:
         argv += ["--out", str(args.out)]
-    argv += [
-        "--qp-backend", str(args.qp_backend),
-        "--manipulability-weight", str(args.manipulability_weight),
-        "--base-weight-cap", str(args.base_weight_cap),
-        "--base-weight", str(args.base_weight),
-        "--base-radius", str(args.base_radius),
-    ]
-    for name in ("waist_weight", "cap_base_linear", "camera"):
+    argv += ["--base-radius", str(args.base_radius)]
+    for name in ("qp_preset", "qp_backend", "manipulability_weight", "base_weight_cap",
+                 "base_weight", "waist_weight", "cap_base_linear", "camera"):
         value = getattr(args, name)
         if value is not None:
             argv += [f"--{name.replace('_', '-')}", str(value)]

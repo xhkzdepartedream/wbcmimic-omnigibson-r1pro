@@ -80,10 +80,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--settle-steps", type=int, default=60)
     parser.add_argument("--wait-steps", type=int, default=500,
                         help="首路点/释放前路点最大收敛步数；0 恢复逐帧推进")
-    parser.add_argument("--cap-base-linear", type=float, default=0.35,
-                        help="PnP WBC 基座线速度上限 m/s")
-    parser.add_argument("--base-weight", type=float, default=0.01,
-                        help="PnP WBC 基座速度正则权重")
+    parser.add_argument("--cap-base-linear", type=float, default=None,
+                        help="PnP WBC 基座线速度上限 m/s；缺省走 QP 配置/预设（不再复写为 0.35）")
+    parser.add_argument("--base-weight", type=float, default=None,
+                        help="PnP WBC 基座速度正则权重；缺省走 QP 配置/预设")
+    parser.add_argument("--qp-preset", default=None,
+                        help="QP 配置预设：legacy / daqp / pink_t11；缺省用 WholeBodyQpConfig 默认值")
     parser.add_argument("--save-all-frames", action="store_true",
                         help="每步保存外部相机帧，用于导出连续视频")
     parser.add_argument("--approach-replay", action="store_true",
@@ -94,14 +96,14 @@ def main(argv: Sequence[str] | None = None) -> None:
                         help="右手不作为 QP 跟踪约束")
     parser.add_argument("--lock-base", action="store_true",
                         help="底盘三轴速度锁死为 0，仅求解手臂")
-    parser.add_argument("--base-weight-cap", type=float, default=1000.0,
-                        help="底盘权重乘子上限 min(k, cap)；调低让底盘近目标时仍参与")
+    parser.add_argument("--base-weight-cap", type=float, default=None,
+                        help="底盘权重乘子上限 min(k, cap)；调低让底盘近目标时仍参与；缺省走 QP 配置/预设")
     parser.add_argument("--waist-weight", type=float, default=None,
-                        help="腰部(躯干4轴)独立速度正则权重；缺省沿用 --base-weight")
-    parser.add_argument("--manipulability-weight", type=float, default=1.0,
-                        help="可操作度梯度项缩放系数；默认 1.0，设 0.0 完全关闭该项")
-    parser.add_argument("--qp-backend", default="osqp",
-                        help="QP 求解后端；默认 osqp，可选 daqp（需把 .deps 加入 PYTHONPATH）")
+                        help="腰部(躯干4轴)独立速度正则权重；缺省为 None，即沿用 y_weight")
+    parser.add_argument("--manipulability-weight", type=float, default=None,
+                        help="可操作度梯度项缩放系数；缺省走 QP 配置/预设，设 0.0 完全关闭该项")
+    parser.add_argument("--qp-backend", default=None,
+                        help="QP 求解后端；缺省走 QP 配置/预设，可选 daqp（需把 .deps 加入 PYTHONPATH）")
     parser.add_argument("--avoid-base-obstacles", action="store_true",
                         help="开启底盘二维避障半空间约束；默认关闭，关闭时与原有行为位级一致")
     parser.add_argument("--base-radius", type=float, default=0.40,
@@ -168,6 +170,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             waist_weight=args.waist_weight,
             manipulability_weight=args.manipulability_weight,
             qp_backend=args.qp_backend,
+            qp_preset=args.qp_preset,
             avoid_base_obstacles=args.avoid_base_obstacles,
             base_radius_m=args.base_radius)
         capture = {"control_dt": 1.0 / 30.0, "frame_stride": 1}

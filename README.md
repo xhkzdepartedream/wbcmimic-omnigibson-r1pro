@@ -56,6 +56,22 @@ $P -m scripts.tools.export_video outputs/runs/<运行>
 $P -m unittest discover -s tests
 ```
 
+### QP 预设与策略开关
+
+`--qp-preset` 选一套已验证的 QP 参数；显式给出的其它 QP 选项叠加在预设之上。不带预设时回落
+`WholeBodyQpConfig()` 默认值，与历史行为位级一致（所有新策略默认关闭）。
+
+| 预设 | 后端 | 主要特点 |
+|---|---|---|
+| `legacy` | osqp | 与 `wbcmimic_legacy()` 相同，即默认配置 |
+| `daqp` | daqp | 与 `wbcmimic_daqp()` 相同：可操作度项关闭，用 daqp 求解（需把 `.deps` 加入 `PYTHONPATH`） |
+| `pink_t11` | daqp | 吸收 Pink T11 四项策略：分层速度阻尼、inward 越限恢复、肘部弯曲余量、舒适姿态回归 |
+
+四项策略各有独立开关，默认全部关闭：`trunk_yaw_weight` / `arm_proximal_weight` / `arm_wrist_weight`
+（分层阻尼）、`limit_recovery="inward"`、`elbow_min_bend_rad`、`trunk_posture_cost` /
+`arm_posture_cost` / `posture_gain`。`record.json::qp_config` 保存全部生效字段与 `preset` 名；
+`posture.json` 追加大臂/手腕细分峰峰值与 `wrist_share`，可直接用于预设间的姿势客观对照。
+
 第一代 close_drawer 的五条 CLI（生成、源回放、独立回放、初态批筛、离线三道门）与位置扫描入口
 连同其 `wbog/flows/` 实现已于 2026-11-27 归档到
 [`deprecated/legacy_close_drawer_pipeline_20261127/`](deprecated/legacy_close_drawer_pipeline_20261127/README.md)，
@@ -165,7 +181,7 @@ $P -m unittest discover -s tests
 | `wbog/evaluation/` | `wbog/evaluation/trajectory_integrity.py` | **离线第一道门（结构与映射安检）**：校验 $N$ 个动作配 $N+1$ 个状态、无非有限值，并验算 21→23 维动作单步积分无偏差。 |
 | `wbog/evaluation/` | `wbog/evaluation/run_acceptance.py` | **离线第三道门（生成+回放综合验收）**：汇总生成完成态、第一道门结构检查、第二道门 R05 接触打分及独立回放末帧跟踪误差，写出 `acceptance.json`。 |
 | 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/flows/batch/`<br/>`deprecated/legacy_close_drawer_pipeline_20261127/scripts/` | 第一代位置扫描状态机与全部旧 CLI（启动器、四条主管道薄壳、离线三道门、扫描入口）。2026-11-27 移出主干；`scripts/` 主干只留 `pipeline/`、`eval/`、`tools/` 三个包与阶段 2 重建的三个薄入口。 |
-| `scripts/pipeline/` | `scripts/pipeline/run_task.py` | **通用执行入口**：按 `--task` 经 `wbog/tasks/task_registry.py` 分派到任务 runner，顶层只暴露跨任务通用参数（QP 后端、权重、底盘封顶、避障、录帧），默认值与 `WholeBodyQpConfig`／`SolverConfig` 一致；`--cap-base-linear` 缺省不传，避免覆盖任务自身线速基线。任务专属参数写在 `--` 之后。 |
+| `scripts/pipeline/` | `scripts/pipeline/run_task.py` | **通用执行入口**：按 `--task` 经 `wbog/tasks/task_registry.py` 分派到任务 runner，顶层只暴露跨任务通用参数（QP 预设、后端、权重、底盘封顶、避障、录帧）；QP 选项除 `--base-radius` 外缺省都是 `None` 且不转发，由 `--qp-preset` 或 `WholeBodyQpConfig` 默认值决定，避免 CLI 缺省静默覆盖预设。任务专属参数写在 `--` 之后。 |
 | `scripts/eval/` | `scripts/eval/assess_run.py` | **通用离线评估入口**：按 `--task` 经同一注册表分派到任务评估适配器，退出码 0／1 表通过与不通过，`--` 之后透传任务参数（如 `--geom`、`--out`）。 |
 | `scripts/tools/` | `scripts/tools/export_video.py` | **视频导出入口**：`source` 可为 run 目录（自动识别 `frames/<cam>/`，多相机需 `--camera`）或纯帧目录；帧率取 `--fps` → `camera.json::encode_fps` → `video_capture.json` → 30.0；已有输出默认拒绝覆盖（`--overwrite`），打印 `path/frame_count/fps/md5/bytes/camera`。 |
 
@@ -176,7 +192,7 @@ $P -m unittest discover -s tests
 | **调整静置容差或 R05 5+1 验收阈值** | `configs/tasks/close_drawer_r05.yaml`（或 `close_drawer_random_placement.yaml`） | 无需改 `.py`；直接修改 YAML 中的 `initialization.parameters` 或 `acceptance_config`。 |
 | **固定家具、改变机器人或物体初始位姿** | `configs/tasks/close_drawer_random_placement.yaml` + `configs/sweeps/ep543_random_initial_states/*.json` | 无需改 `.py`；在请求 JSON 中配置 `explicit_task_poses` 或 `random_task_poses` 的平移与偏航角范围。批量体检入口 `screen_room_candidates` 已归档，需重跑时从归档目录恢复。 |
 | **接入新遥操作/公开示范种子** | `configs/seeds/<新种子>.yaml` | 无需改 `.py`；参照 `ep543.yaml` 填写 `.parquet`、`instance_id` 与起止帧，再跑源回放导出场景快照（归档入口 `scripts.tools.launch_source_replay`）。 |
-| **修改 QP 目标权重、动态权重 $k$ 或约束** | `wbog/core/control/whole_body_velocity_qp.py` | 修改 `WholeBodyQpConfig` 默认权重、`solve_whole_body_velocity` 中的动态松弛权重 $k$ 公式或 OSQP 矩阵组装。 |
+| **修改 QP 目标权重、动态权重 $k$ 或约束** | `wbog/core/control/whole_body_velocity_qp.py` | 修改 `WholeBodyQpConfig` 默认权重（平铺字段）、`solve_whole_body_velocity` 中的动态松弛权重 $k$ 公式或 OSQP 矩阵组装；四项 Pink T11 策略（分层阻尼、inward 越限恢复、肘部余量、姿态回归）与 `pink_t11_inspired` 预设也在此文件，改实验用预设加开关，不改默认值。 |
 | **修改双层循环追点或起点路点裁剪逻辑** | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/flows/pipelines/trajectory_generation.py` | 旧实现只读参考；需要在 `transformed` 目标计算后的路点预处理、或 `solve_waypoints` 阶段的外层/内层追点循环做改动时，按新分层重建后再改，不直接修改归档文件。 |
 | **新增全新操作子任务（如关冰箱门）** | 1. `configs/tasks/<新任务>.yaml`<br/>2. `wbog/tasks/<新任务>/` 四段骨架<br/>3. `wbog/tasks/task_registry.py` | 通用层（`runtime/sim/`、`core/control/`、`runtime/robots/`、`data/storage/`）无需改动，仅编写任务插件并在 `task_registry.py` 登记一行；现有插件可参照 `wbog/tasks/close_drawer/`。 |
 

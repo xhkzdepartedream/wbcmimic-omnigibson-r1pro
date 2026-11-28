@@ -109,7 +109,8 @@ class PnpPhaseWaitTests(unittest.TestCase):
         flow.solve_whole_body_velocity = self.original_solve
         flow.map_body_velocity_to_environment_action = self.original_map
 
-    def _run(self, wait_steps, start_index=0, manipulability_weight=None, qp_backend=None):
+    def _run(self, wait_steps, start_index=0, manipulability_weight=None, qp_backend=None,
+             qp_preset=None):
         sand = _Object("club_sandwich_209", (0., 0., 0.))
         box = _Object("packing_box_210", (1., 0., 0.))
         env = _Env(_Scene(_Robot(), [sand, box]))
@@ -118,6 +119,8 @@ class PnpPhaseWaitTests(unittest.TestCase):
                  else {"manipulability_weight": manipulability_weight})
         if qp_backend is not None:
             extra["qp_backend"] = qp_backend
+        if qp_preset is not None:
+            extra["qp_preset"] = qp_preset
         with tempfile.TemporaryDirectory() as run_dir:
             record = run_controller_trajectory(
                 env, _Runtime(), source, source.targets, run_dir,
@@ -197,6 +200,44 @@ class PnpPhaseWaitTests(unittest.TestCase):
         # 桩化 solve 不关心后端名，只要名字被原样记录即可（真实后端由 QP 层单测覆盖）。
         override, _, _ = self._run(wait_steps=3, qp_backend="daqp")
         self.assertEqual(override["qp_config"]["solver"]["backend"], "daqp")
+
+    def test_qp_preset_reaches_recorded_config(self):
+        """显式预设原样落盘：记录预设名与预设生效值，显式覆盖项仍压过预设。
+
+        输入: ``qp_preset="pink_t11"`` 与已显式给出的 cap/base_weight。
+        输出: ``qp_config`` 含 preset 名、daqp 后端与预设策略值，显式 cap 生效。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        record, _, _ = self._run(wait_steps=3, qp_preset="pink_t11")
+        qp = record["qp_config"]
+        self.assertEqual(qp["preset"], "pink_t11")
+        self.assertEqual(qp["solver"]["backend"], "daqp")
+        self.assertEqual(qp["trunk_yaw_weight"], 0.015)
+        self.assertEqual(qp["arm_proximal_weight"], 0.08)
+        self.assertEqual(qp["arm_wrist_weight"], 0.002)
+        self.assertEqual(qp["limit_recovery"], "inward")
+        self.assertEqual(qp["elbow_min_bend_rad"], 0.10)
+        self.assertEqual(qp["trunk_posture_cost"], 0.003)
+        self.assertEqual(qp["arm_posture_cost"], 0.001)
+        self.assertEqual(qp["manipulability_weight"], 0.0)
+        self.assertEqual(qp["cap_base_linear"], 0.35)
+
+    def test_posture_json_splits_arm_into_proximal_and_wrist(self):
+        """``posture.json`` 增记大臂/手腕细分与手腕占比，原有分组保持不变。
+
+        输入: 一次默认配置运行（关节角全零，故峰峰值全为 0）。
+        输出: 四组细分索引正确、手腕占比为 0.0，且整臂分组仍是 7 轴。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        _, _, posture = self._run(wait_steps=3)
+        groups = posture["groups"]
+        self.assertEqual(groups["arm_left_proximal"]["indices"], [7, 8, 9, 10])
+        self.assertEqual(groups["arm_left_wrist"]["indices"], [11, 12, 13])
+        self.assertEqual(groups["arm_right_proximal"]["indices"], [14, 15, 16, 17])
+        self.assertEqual(groups["arm_right_wrist"]["indices"], [18, 19, 20])
+        self.assertEqual(groups["arm_left"]["indices"], list(range(7, 14)))
+        self.assertEqual(groups["arm_right"]["indices"], list(range(14, 21)))
+        self.assertEqual(posture["wrist_share"], {"left": 0.0, "right": 0.0})
 
 
 if __name__ == "__main__":

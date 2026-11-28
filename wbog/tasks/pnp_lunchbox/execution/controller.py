@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any, Sequence
 
 import numpy as np
@@ -11,6 +11,7 @@ import numpy as np
 from wbog.core.control.whole_body_velocity_qp import (
     WholeBodyQpConfig,
     SolverConfig,
+    resolve_qp_preset,
     solve_whole_body_velocity,
 )
 from wbog.core.geometry.planar_clearance import (
@@ -79,11 +80,25 @@ def _joint_block_summary(q: np.ndarray, cols: tuple[int, ...]) -> dict[str, dict
     return out
 
 
+def _peak_to_peak(q: np.ndarray, cols: tuple[int, ...]) -> float:
+    """返回一组关节列的整体峰峰值（各列最大值 - 各列最小值）。
+
+    输入: q 为 (T, 21) 关节角；cols 为要统计的列号。
+    输出: 峰峰值的标量（float）；列集合为空时返回 0.0。
+    """
+    if not cols:
+        return 0.0
+    block = q[:, list(cols)]
+    return float(block.max() - block.min())
+
+
 def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index: Any) -> None:
     """逐帧关节角与姿势汇总落盘：``posture.npz``（q21/tilt/source_index）+ ``posture.json``。
 
-    记录腰部（躯干 4 轴）、左右臂（各 7 轴）与底盘倾角的起止/极值/峰峰值，用于客观比较
-    不同 QP 权重下的姿势，而不是只看视频。执行步为 0 时不写文件。
+    记录腰部（躯干 4 轴）、左右臂（各 7 轴，并拆成大臂 4 轴与手腕 3 轴）与底盘倾角的
+    起止/极值/峰峰值，用于客观比较不同 QP 权重（含 Pink T11 分层阻尼）下的姿势，而不是
+    只看视频。分组细分与 ``wrist_share`` 只增不改：原有 ``waist``/``arm_left``/``arm_right``
+    字段保持原样，旧消费者不受影响。执行步为 0 时不写文件。
     """
     q = np.asarray(q21, dtype=np.float64)
     if q.size == 0:
@@ -91,7 +106,16 @@ def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index
     base = np.asarray(base_pose, dtype=np.float64)
     tilt_deg = np.degrees(np.arccos(np.clip(base[:, 2, 2], -1.0, 1.0)))
     groups = {"waist": _WAIST_COLS, "arm_left": _ARM_COLS["left"],
-              "arm_right": _ARM_COLS["right"]}
+              "arm_right": _ARM_COLS["right"],
+              "arm_left_proximal": _ARM_COLS["left"][:4],
+              "arm_left_wrist": _ARM_COLS["left"][4:],
+              "arm_right_proximal": _ARM_COLS["right"][:4],
+              "arm_right_wrist": _ARM_COLS["right"][4:]}
+    wrist_share = {}
+    for side in ("left", "right"):
+        whole = _peak_to_peak(q, _ARM_COLS[side])
+        wrist = _peak_to_peak(q, _ARM_COLS[side][4:])
+        wrist_share[side] = float(wrist / whole) if whole > 0.0 else 0.0
     summary = {
         "steps": int(q.shape[0]),
         "joint_names": list(Q21_NAMES),
@@ -99,6 +123,7 @@ def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index
             name: {"indices": list(cols), "joints": _joint_block_summary(q, cols)}
             for name, cols in groups.items()
         },
+        "wrist_share": wrist_share,
         "base": {
             "tilt_max_deg": float(tilt_deg.max()),
             "tilt_mean_deg": float(tilt_deg.mean()),
@@ -113,6 +138,48 @@ def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index
         json.dump(summary, handle, ensure_ascii=False, indent=2)
 
 
+def build_qp_config(control_dt: float = 1.0 / 30.0, *, qp_preset: str | None = None,
+                    cap_base_linear: float | None = None, base_weight: float | None = None,
+                    base_weight_cap: float | None = None, waist_weight: float | None = None,
+                    manipulability_weight: float | None = None, qp_backend: str | None = None,
+                    track_left: bool = True, track_right: bool = True,
+                    lock_base: bool = False) -> WholeBodyQpConfig:
+    """按预设与显式覆盖构造速度 QP 配置，未传的项不覆盖预设。
+
+    过程:
+      · 先取 ``qp_preset`` 对应的配置（None 时用 ``WholeBodyQpConfig()``）；
+      · 再只对非 None 的显式参数做 ``dataclasses.replace``，因此不传参就保留预设值；
+      · 未给预设时，把旧调用约定（cap 0.35 / y 0.01 / 可操作度 1.0 / 底盘乘子上限
+        1000.0 / osqp）作为回落值，保证不带预设的旧调用行为不变；
+      · 底盘线速度上限是平台与任务层属性，预设不负责它：若预设把它留在库默认值（0.10）
+        而调用方也没显式给，则回落 PnP 历史值 0.35，避免“换预设就把底盘降速一半”；预设显式
+        改过该字段时不覆盖。
+    输入: control_dt 为控制周期；其余参数为任务层可覆盖的 QP 字段，None 表示“用预设/默认”。
+    输出: 新的 WholeBodyQpConfig，不修改任何全局状态。
+    失败行为: 预设名未知、或覆盖后数值非法时抛 ValueError（由预设解析与字段校验抛出）。
+    """
+    cfg = resolve_qp_preset(qp_preset) if qp_preset else WholeBodyQpConfig()
+    legacy = qp_preset is None
+    if (not legacy and cap_base_linear is None
+            and cfg.cap_base_linear == WholeBodyQpConfig().cap_base_linear):
+        cap_base_linear = 0.35
+    resolved = {
+        'cap_base_linear': 0.35 if (legacy and cap_base_linear is None) else cap_base_linear,
+        'y_weight': 0.01 if (legacy and base_weight is None) else base_weight,
+        'base_weight_cap': 1000.0 if (legacy and base_weight_cap is None) else base_weight_cap,
+        'manipulability_weight': (1.0 if (legacy and manipulability_weight is None)
+                                  else manipulability_weight),
+        'waist_weight': waist_weight,
+    }
+    overrides = {name: value for name, value in resolved.items() if value is not None}
+    overrides.update({'dt': float(control_dt), 'track_left': bool(track_left),
+                      'track_right': bool(track_right), 'lock_base': bool(lock_base)})
+    backend = 'osqp' if (legacy and qp_backend is None) else qp_backend
+    if backend is not None:
+        overrides['solver'] = SolverConfig(**{**asdict(cfg.solver), 'backend': str(backend)})
+    return replace(cfg, **overrides)
+
+
 def run_controller_trajectory(
     env: Any,
     runtime: Any,
@@ -124,18 +191,19 @@ def run_controller_trajectory(
     cameras: dict[str, Any] | None = None,
     control_dt: float = 1.0 / 30.0,
     wait_steps: int = 500,
-    cap_base_linear: float = 0.35,
-    base_weight: float = 0.01,
+    cap_base_linear: float | None = None,
+    base_weight: float | None = None,
     start_index: int = 0,
     save_all_frames: bool = False,
     approach_replay: bool = False,
     track_left: bool = True,
     track_right: bool = True,
     lock_base: bool = False,
-    base_weight_cap: float = 1000.0,
+    base_weight_cap: float | None = None,
     waist_weight: float | None = None,
-    manipulability_weight: float = 1.0,
-    qp_backend: str = "osqp",
+    manipulability_weight: float | None = None,
+    qp_backend: str | None = None,
+    qp_preset: str | None = None,
     contact_probe: Any = None,
     base_obstacles: Sequence[PlanarObstacle2D] | None = None,
     base_radius_m: float = 0.40,
@@ -150,6 +218,11 @@ def run_controller_trajectory(
     base_obstacles 非空时，每步用实测底盘位姿与场景二维障碍重建底盘避障半空间，
     以 ``extra_inequalities`` 注入 QP；约束取 ``n_b^T u_base >= -gain * max(0, clearance)``，
     因此 ``u_base = 0`` 恒可行，关掉开关时与原有行为位级一致。
+
+    ``qp_preset`` 非空时先取该预设（legacy/daqp/pink_t11），再只叠加显式非 None 的覆盖项；
+    不传预设时回落旧调用约定（cap 0.35、y_weight 0.01、可操作度 1.0、osqp）。
+    启用姿态回归时，以回合第 0 步的 ``q21`` 作为 ``posture_reference``；两个姿态成本都为 0
+    时整项跳过，行为与旧版逐位一致。
     """
     by_name = {obj.name: obj for obj in env.scene.objects}
     sand, box = by_name[object_name], by_name.get(box_name)
@@ -157,12 +230,12 @@ def run_controller_trajectory(
     count = len(command_targets)
     if not 0 <= start_index < count:
         raise ValueError("start_index 越界")
-    qp = WholeBodyQpConfig(dt=control_dt, cap_base_linear=cap_base_linear,
-                           y_weight=base_weight, track_left=track_left,
-                           track_right=track_right, lock_base=lock_base,
-                           waist_weight=waist_weight,
-                           manipulability_weight=manipulability_weight,
-                           solver=SolverConfig(backend=qp_backend))
+    qp = build_qp_config(control_dt, qp_preset=qp_preset, cap_base_linear=cap_base_linear,
+                         base_weight=base_weight, base_weight_cap=base_weight_cap,
+                         waist_weight=waist_weight, manipulability_weight=manipulability_weight,
+                         qp_backend=qp_backend, track_left=track_left,
+                         track_right=track_right, lock_base=lock_base)
+    posture_reference: np.ndarray | None = None
     buffers: dict[str, list[Any]] = {
         "targets": [], "measured_eef": [], "object_pose": [], "box_pose": [],
         "base_pose": [], "position_error_m": [], "rotation_error_rad": [],
@@ -192,6 +265,9 @@ def run_controller_trajectory(
         reading = runtime.read()
         state = capture_robot_state(runtime, reading=reading)
         q21 = runtime.q21(reading)
+        nonlocal posture_reference
+        if posture_reference is None:
+            posture_reference = np.asarray(q21, dtype=float).copy()
         goals = {"left": left_target, "right": right_target}
         extra = None
         active_obstacles = 0
@@ -206,7 +282,8 @@ def run_controller_trajectory(
                 active_obstacles = int(sum(1 for item in debug if item.get("active")))
         solution = solve_whole_body_velocity(
             runtime.kinematic_model, qp, state.base_pose_world, q21, goals,
-            base_weight_cap=base_weight_cap, extra_inequalities=extra)
+            base_weight_cap=qp.base_weight_cap, extra_inequalities=extra,
+            posture_reference=posture_reference)
         if solution.get("status") != "SOLVED" or solution.get("u") is None:
             failure = f"SOLVER_{solution.get('status')}"
             failure_message = solution.get("message")
@@ -330,12 +407,14 @@ def run_controller_trajectory(
                                            _numpy(sand.get_orientation()))
     final_position = final_object[:3, 3]
     box_position = _numpy(box.get_position()) if box is not None else None
-    # 自描述：config 全字段 + 实际生效的 cap + 后端固定设置，避免以后加字段漏记。
+    # 自描述：config 全字段 + 实际生效的 cap/后端/预设，避免以后加字段漏记。
     qp_config = asdict(qp)
     qp_config.update({
         "control_dt": float(control_dt),
         "approach_replay": bool(approach_replay),
-        "base_weight_cap": float(base_weight_cap),
+        "cap_base_linear": float(qp.cap_base_linear),
+        "base_weight_cap": float(qp.base_weight_cap),
+        "preset": qp_preset,
     })
     avoidance = {
         "enabled": bool(base_obstacles),

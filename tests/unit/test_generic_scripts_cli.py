@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,8 +20,13 @@ import numpy as np
 
 from scripts.eval import assess_run
 from scripts.pipeline import run_task
-from wbog.core.control.whole_body_velocity_qp import SolverConfig, WholeBodyQpConfig
+from wbog.core.control.whole_body_velocity_qp import (
+    SolverConfig,
+    WholeBodyQpConfig,
+    resolve_qp_preset,
+)
 from wbog.tasks import task_registry
+from wbog.tasks.pnp_lunchbox.execution.controller import build_qp_config
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TASK_ID = "pnp_lunchbox"
@@ -105,23 +111,60 @@ class GenericScriptsCliTests(unittest.TestCase):
             self.assertEqual(
                 assess_run.main(["--task", "nope", directory]), 2)
 
-    def test_run_task_defaults_mirror_qp_config(self):
-        """通用参数的默认值与 ``WholeBodyQpConfig`` / ``SolverConfig`` 完全一致。
+    def test_run_task_qp_defaults_defer_to_task_layer(self):
+        """通用入口的 QP 选项缺省全为 None，任务层用旧 PnP 等价默认值回落。
+
         输入: 空命令行解析结果。
-        输出: 逐项相等；两个“缺省不传”的选项保持 None。
+        输出: 全部 QP 选项为 None；``build_qp_config()`` 除四项历史覆盖
+          （cap_base_linear/base_weight/base_weight_cap/manipulability_weight）外与 ``WholeBodyQpConfig()``
+          逐字段相等，四项等于旧入口常量。
         失败行为: 断言不成立时由 assert 抛 AssertionError。
         """
         args = run_task.build_parser().parse_args([])
-        config = WholeBodyQpConfig()
-        self.assertEqual(args.qp_backend, SolverConfig().backend)
-        self.assertEqual(args.manipulability_weight, config.manipulability_weight)
-        self.assertEqual(args.base_weight_cap, config.base_weight_cap)
-        self.assertEqual(args.base_weight, config.y_weight)
-        self.assertEqual(args.waist_weight, config.waist_weight)
-        self.assertIsNone(args.cap_base_linear)
+        for name in ("qp_preset", "qp_backend", "manipulability_weight", "base_weight_cap",
+                     "base_weight", "waist_weight", "cap_base_linear"):
+            self.assertIsNone(getattr(args, name), name)
+        self.assertEqual(float(args.base_radius), 0.40)
         for name in ("approach_replay", "avoid_base_obstacles", "lock_base",
                      "no_track_left", "no_track_right", "save_all_frames"):
             self.assertFalse(getattr(args, name))
+        config = WholeBodyQpConfig()
+        legacy = replace(config, cap_base_linear=0.35, base_weight_cap=1000.0,
+                         manipulability_weight=1.0)
+        self.assertEqual(legacy.y_weight, 0.01)
+        self.assertEqual(asdict(build_qp_config()), asdict(legacy))
+        self.assertEqual(build_qp_config().solver, SolverConfig())
+
+    def test_qp_preset_is_not_clobbered_by_cli_defaults(self):
+        """只传 ``--qp-preset`` 时不带出任何 QP 覆盖项，预设原样到达任务层。
+
+        输入: ``--task <id> --qp-preset pink_t11``。
+        输出: argv 含 ``--qp-preset pink_t11``，且不含其它 QP 选项；任务层该预设不被覆盖。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        recorded = {}
+
+        def entry(argv):
+            recorded["argv"] = list(argv)
+            return 0
+
+        with patch.object(run_task, "task_run_entry", return_value=entry):
+            self.assertEqual(run_task.main(["--task", TASK_ID, "--qp-preset", "pink_t11"]), 0)
+        argv = recorded["argv"]
+        self.assertEqual(flag_value(argv, "--qp-preset"), "pink_t11")
+        for option in ("--qp-backend", "--manipulability-weight", "--base-weight-cap",
+                       "--base-weight", "--waist-weight", "--cap-base-linear"):
+            self.assertNotIn(option, argv)
+        config = build_qp_config(qp_preset="pink_t11")
+        preset = resolve_qp_preset("pink_t11")
+        self.assertEqual(asdict(replace(config, cap_base_linear=preset.cap_base_linear)),
+                         asdict(preset))
+        self.assertEqual(config.cap_base_linear, 0.35)
+        self.assertEqual(build_qp_config(qp_preset="pink_t11", cap_base_linear=0.12).cap_base_linear, 0.12)
+        explicit = run_task.build_task_arguments(run_task.build_parser().parse_args(
+            ["--qp-preset", "pink_t11", "--base-weight", "0.02"]))
+        self.assertEqual(flag_value(explicit, "--base-weight"), "0.02")
+        self.assertEqual(flag_value(explicit, "--qp-preset"), "pink_t11")
 
     def test_run_task_forwards_common_and_extra_arguments(self):
         """通用参数按统一拼写转发，缺省不传项不出现，``--`` 之后原样透传。
@@ -142,14 +185,12 @@ class GenericScriptsCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         argv = recorded["argv"]
         self.assertEqual(argv[:2], ["--out", "/tmp/x"])
-        self.assertEqual(flag_value(argv, "--qp-backend"), "osqp")
-        self.assertEqual(float(flag_value(argv, "--manipulability-weight")), 1.0)
-        self.assertEqual(float(flag_value(argv, "--base-weight-cap")), 1000.0)
-        self.assertEqual(float(flag_value(argv, "--base-weight")), 0.01)
         self.assertEqual(float(flag_value(argv, "--base-radius")), 0.40)
         self.assertIn("--lock-base", argv)
-        self.assertNotIn("--cap-base-linear", argv)
-        self.assertNotIn("--waist-weight", argv)
+        for option in ("--qp-preset", "--qp-backend", "--manipulability-weight",
+                       "--base-weight-cap", "--base-weight", "--cap-base-linear",
+                       "--waist-weight"):
+            self.assertNotIn(option, argv)
         self.assertEqual(argv[-2:], ["--task-option", "7"])
 
     def test_separator_is_stripped_before_downstream_parsing(self):
@@ -182,7 +223,7 @@ class GenericScriptsCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("--", run_calls["argv"])
         self.assertEqual(run_calls["parsed"].candidates_json, "a.json")
-        self.assertEqual(run_calls["parsed"].qp_backend, "osqp")
+        self.assertIsNone(run_calls["parsed"].qp_backend)
         self.assertIsNone(run_calls["parsed"].run_dir)
 
         assess_calls = {}

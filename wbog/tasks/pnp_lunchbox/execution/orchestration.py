@@ -38,24 +38,29 @@ def run_pnp_augmentation(
     cameras: dict[str, Any] | None = None,
     run_baseline: bool = True,
     wait_steps: int = 500,
-    cap_base_linear: float = 0.35,
-    base_weight: float = 0.01,
+    cap_base_linear: float | None = None,
+    base_weight: float | None = None,
     save_all_frames: bool = False,
     approach_replay: bool = False,
     track_left: bool = True,
     track_right: bool = True,
     lock_base: bool = False,
-    base_weight_cap: float = 1000.0,
+    base_weight_cap: float | None = None,
     waist_weight: float | None = None,
-    manipulability_weight: float = 1.0,
-    qp_backend: str = "osqp",
+    manipulability_weight: float | None = None,
+    qp_backend: str | None = None,
+    qp_preset: str | None = None,
     avoid_base_obstacles: bool = False,
     base_radius_m: float = 0.40,
     base_obstacle_margin_m: float = 0.03,
     base_obstacle_influence_m: float = 0.25,
     base_obstacle_gain: float = 3.0,
 ) -> dict[str, Any]:
-    """回放源动作、构造分段增量并在候选初态上执行 WBC 增广。"""
+    """回放源动作、构造分段增量并在候选初态上执行 WBC 增广。
+
+    ``qp_preset`` 非空时由 ``controller.build_qp_config`` 先取预设（legacy/daqp/pink_t11），
+    再叠加显式传入的覆盖项；未传的覆盖项保持 None，不静默覆盖预设值。
+    """
     import omnigibson as og
 
     os.makedirs(out_dir, exist_ok=True)
@@ -83,16 +88,19 @@ def run_pnp_augmentation(
         },
         "baseline_wbc": None,
         "control": {"wait_steps": int(wait_steps),
-                    "cap_base_linear": float(cap_base_linear),
-                    "base_weight": float(base_weight),
+                    "cap_base_linear": None if cap_base_linear is None else float(cap_base_linear),
+                    "base_weight": None if base_weight is None else float(base_weight),
                     "approach_replay": bool(approach_replay),
                     "track_left": bool(track_left),
                     "track_right": bool(track_right),
                     "lock_base": bool(lock_base),
-                    "base_weight_cap": float(base_weight_cap),
+                    "base_weight_cap": (None if base_weight_cap is None
+                                        else float(base_weight_cap)),
                     "waist_weight": None if waist_weight is None else float(waist_weight),
-                    "manipulability_weight": float(manipulability_weight),
-                    "qp_backend": str(qp_backend),
+                    "manipulability_weight": (None if manipulability_weight is None
+                                              else float(manipulability_weight)),
+                    "qp_backend": None if qp_backend is None else str(qp_backend),
+                    "qp_preset": qp_preset,
                     "avoid_base_obstacles": bool(avoid_base_obstacles),
                     "base_radius_m": float(base_radius_m),
                     "base_obstacle_margin_m": float(base_obstacle_margin_m),
@@ -137,6 +145,7 @@ def run_pnp_augmentation(
             track_left=track_left, track_right=track_right, lock_base=lock_base,
             base_weight_cap=base_weight_cap, waist_weight=waist_weight,
             manipulability_weight=manipulability_weight, qp_backend=qp_backend,
+            qp_preset=qp_preset,
             base_obstacles=base_obstacles, base_radius_m=base_radius_m,
             base_obstacle_margin_m=base_obstacle_margin_m,
             base_obstacle_influence_m=base_obstacle_influence_m,
@@ -178,6 +187,7 @@ def run_pnp_augmentation(
             track_left=track_left, track_right=track_right, lock_base=lock_base,
             base_weight_cap=base_weight_cap, waist_weight=waist_weight,
             manipulability_weight=manipulability_weight, qp_backend=qp_backend,
+            qp_preset=qp_preset,
             base_obstacles=base_obstacles, base_radius_m=base_radius_m,
             base_obstacle_margin_m=base_obstacle_margin_m,
             base_obstacle_influence_m=base_obstacle_influence_m,
