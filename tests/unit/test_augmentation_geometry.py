@@ -13,6 +13,13 @@ from wbog.core.geometry.end_effector_targets import (
     transform_end_effector_targets,
     transform_end_effector_targets_per_frame,
 )
+from wbog.core.geometry.entity_group_transforms import (
+    planar_pose,
+    pose_difference,
+    relative_pose_world,
+    rigid_delta,
+    transform_group_poses,
+)
 
 
 def pose(xyz, yaw=0.):
@@ -72,6 +79,25 @@ class AugmentationGeometryTests(unittest.TestCase):
             transform_end_effector_targets_per_frame(targets, np.eye(4)[None])
         with self.assertRaises(ValueError):
             transform_end_effector_targets_per_frame(targets, np.stack([np.eye(4)]))
+
+    def test_member_relative_pose_preserved(self):
+        """偏心成员随柜体搬移后，成员相对柜体的位姿必须保持不变。"""
+        cabinet = pose((4., 6., 0.), .2)
+        member = pose((4.6, 6.3, .4), -.7)
+        delta = rigid_delta(cabinet, planar_pose(cabinet, [0.12, -0.07, 0.0], .15))
+        moved = transform_group_poses({"m": member}, delta)["m"]
+        position, rotation = pose_difference(relative_pose_world(cabinet, member),
+                                            relative_pose_world(planar_pose(cabinet, [0.12, -0.07, 0.0], .15), moved))
+        self.assertLess(position, 1e-12)
+        self.assertLess(rotation, 1e-12)
+
+    def test_yaw_does_not_rotate_about_world_origin(self):
+        """只改偏航时实体位置必须原地不动，不能把实体绕世界原点转。"""
+        cabinet = pose((4., 6., 0.), .3)
+        target = planar_pose(cabinet, [0.0, 0.0, 0.0], .5)
+        around_world_origin = pose((0., 0., 0.), .5) @ cabinet
+        np.testing.assert_allclose(target[:3, 3], [4., 6., 0.])
+        self.assertFalse(np.allclose(target[:3, 3], around_world_origin[:3, 3]))
 
 
 if __name__ == "__main__":

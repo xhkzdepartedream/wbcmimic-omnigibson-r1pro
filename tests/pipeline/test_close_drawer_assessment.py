@@ -35,6 +35,17 @@ RUN_NAMES = (
 RUN_KINDS = ("generation", "replay")
 
 
+def require_baseline_workspace(case: unittest.TestCase) -> None:
+    """基线工作区缺失时跳过当前测试，断言本身不做降级。
+
+    输入: case: 正在运行的 TestCase 实例。
+    输出: 无返回值；工作区存在时立即返回。
+    失败行为: 无；目录缺失时通过 ``skipTest`` 结束当前测试。
+    """
+    if not WORKSPACE.is_dir():
+        case.skipTest(f"缺少基线工作区 {WORKSPACE}（需从服务器取回 outputs/runs 产物）")
+
+
 def deep_differences(old: object, new: object, path: str = "") -> list[tuple[str, object]]:
     """递归比较两个字典/列表/数值结构，返回差异列表。
 
@@ -119,6 +130,7 @@ class CloseDrawerAssessmentTest(unittest.TestCase):
 
         失败行为: 任一字段不一致时断言失败并给出路径。
         """
+        require_baseline_workspace(self)
         for run_name in RUN_NAMES:
             with self.subTest(run=run_name):
                 diffs, max_abs, _, _ = self.compare_run("generation", run_name)
@@ -130,6 +142,7 @@ class CloseDrawerAssessmentTest(unittest.TestCase):
 
         失败行为: 任一字段不一致时断言失败并给出路径。
         """
+        require_baseline_workspace(self)
         for run_name in RUN_NAMES:
             with self.subTest(run=run_name):
                 diffs, max_abs, _, _ = self.compare_run("replay", run_name)
@@ -141,6 +154,7 @@ class CloseDrawerAssessmentTest(unittest.TestCase):
 
         失败行为: 字段不一致时断言失败。
         """
+        require_baseline_workspace(self)
         for run_kind in RUN_KINDS:
             for run_name in RUN_NAMES:
                 with self.subTest(kind=run_kind, run=run_name):
@@ -165,6 +179,7 @@ class CloseDrawerAssessmentTest(unittest.TestCase):
 
         失败行为: 阈值不一致时断言失败。
         """
+        require_baseline_workspace(self)
         directory = WORKSPACE / "generation" / RUN_NAMES[0]
         with np.load(directory / "trajectory.npz") as npz:
             arrays = {k: np.asarray(npz[k]) for k in npz.files}
@@ -181,6 +196,7 @@ class CloseDrawerAssessmentTest(unittest.TestCase):
         """
         from wbog.core.contracts.trajectory_records import TrajectoryFormatError
 
+        require_baseline_workspace(self)
         directory = WORKSPACE / "generation" / RUN_NAMES[0]
         with np.load(directory / "trajectory.npz") as npz:
             arrays = {k: np.asarray(npz[k]) for k in npz.files}

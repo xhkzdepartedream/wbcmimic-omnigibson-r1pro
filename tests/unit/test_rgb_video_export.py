@@ -17,6 +17,18 @@ from wbog.data.media.rgb_video_export import (
 )
 
 
+def flag_value(command: list[str], flag: str) -> str:
+    """返回命令行中 ``flag`` 后紧跟的取值。
+
+    输入: command: 参数列表；flag: 要查找的选项。
+    失败行为: flag 不在列表内或位于末位时抛 ValueError。
+    """
+    index = command.index(flag) + 1
+    if index >= len(command):
+        raise ValueError(f"{flag} 缺少取值")
+    return command[index]
+
+
 class RgbVideoExportTests(unittest.TestCase):
     """RGB 帧保存与命令构造测试，不执行 ffmpeg。"""
 
@@ -40,17 +52,16 @@ class RgbVideoExportTests(unittest.TestCase):
                 self.assertEqual(np.asarray(image)[0, 0].tolist(), [255, 255, 255])
 
     def test_build_command(self):
-        """命令含 ffmpeg、framerate、输入模式与输出路径。
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
+        """命令含 ffmpeg、帧率、按序号拼接的输入模式与输出路径。
+
         失败行为: 断言不成立或输入非法时抛异常。
         """
         command = build_rgb_video_export_command(
             ["00000001.png", "00000002.png"], "/tmp/out.mp4", fps=30.0
         )
         self.assertEqual(command[0], "ffmpeg")
-        self.assertIn("30.0", command)
-        self.assertIn("%08d.png", command)
+        self.assertEqual(float(flag_value(command, "-framerate")), 30.0)
+        self.assertTrue(flag_value(command, "-i").endswith("%08d.png"))
         self.assertEqual(command[-1], "/tmp/out.mp4")
 
     def test_capture_consistency(self):
@@ -64,7 +75,7 @@ class RgbVideoExportTests(unittest.TestCase):
         command = build_rgb_video_export_command(
             ["a.png"], "/tmp/out.mp4", fps=15.0, capture=capture
         )
-        self.assertIn("15.0", command)
+        self.assertEqual(float(flag_value(command, "-framerate")), 15.0)
         with self.assertRaises(ValueError):
             build_rgb_video_export_command(
                 ["a.png"], "/tmp/out.mp4", fps=30.0, capture=capture

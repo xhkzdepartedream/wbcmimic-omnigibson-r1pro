@@ -14,12 +14,11 @@ class ProjectPathsTests(unittest.TestCase):
 
     def test_module_paths_are_cwd_independent(self):
         """模块根由文件位置推导，换工作目录也不改变。
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
+
+        失败行为: 推导结果与文件位置不符时断言失败。
         """
-        self.assertTrue(pp.PROJECT.is_absolute())
-        self.assertEqual(pp.PROJECT.name, "wbcmimic_og")
+        self.assertEqual(pp.PROJECT, Path(pp.__file__).resolve().parents[3])
+        self.assertTrue((pp.PROJECT / "wbog").is_dir())
         self.assertEqual(pp.CONFIGS, pp.PROJECT / "configs")
         self.assertEqual(pp.RETAINED, pp.OUTPUTS / "retained")
 

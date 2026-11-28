@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 
-from wbog.flows.pipelines.action_replay import validate_replay_input
 from wbog.data.storage.scene_snapshots import (
     count_scene_snapshots,
     read_scene_snapshot,
@@ -138,34 +137,21 @@ class ReadSnapshotAtTests(unittest.TestCase):
 
 
 class ReplayPreflightTests(unittest.TestCase):
-    """回放前置检查：帧数计数与缺失归档拒绝。"""
+    """回放前置检查里属于存储层的那一半：两种快照布局都要能数出真实帧数。"""
 
     def test_replay_preflight_counts_frames_in_both_archive_formats(self):
-        """两种布局都要数出 4 帧并放行。
+        """等长与变长两种布局都要数出 4 帧，防止偏移表只在其中一种布局下正确。
 
         失败行为: 断言不成立时抛 AssertionError。
         """
-        original = {"actions": np.zeros((3, 23)), "q": np.zeros((4, 18))}
         for lengths in ((5, 5, 5, 5), (5, 9, 5, 12)):
             with self.subTest(lengths=lengths), tempfile.TemporaryDirectory() as directory:
-                path = Path(directory) / "states.npz"
+                path = Path(directory) / "sim_states.npz"
                 save_scene_snapshots(path, [np.arange(n) for n in lengths])
                 with np.load(path, allow_pickle=False) as archive:
                     self.assertEqual(count_scene_snapshots(archive), 4)
-                    self.assertIs(validate_replay_input(original, archive), original["actions"])
-
-    def test_replay_preflight_rejects_missing_scene_or_robot_state(self):
-        """帧数不足 N+1 或缺少机器人状态时必须抛 ValueError。
-
-        失败行为: 断言不成立时抛 AssertionError。
-        """
-        original = {"actions": np.zeros((3, 23)), "q": np.zeros((4, 18))}
-        with self.assertRaisesRegex(ValueError, r"N\+1"):
-            validate_replay_input(original, {"states": np.zeros((3, 5))})
-        with self.assertRaisesRegex(ValueError, r"N\+1"):
-            validate_replay_input(
-                {**original, "q": np.zeros((3, 18))}, {"states": np.zeros((4, 5))}
-            )
+                    np.testing.assert_array_equal(read_snapshot_at(directory, 3),
+                                                 np.arange(lengths[3]))
 
 
 if __name__ == "__main__":

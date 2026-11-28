@@ -1,14 +1,13 @@
-"""速度 QP 新模块对 7 组基线的数值等价与结构自查测试。
+"""速度 QP 模块的权重开关、后端路由与依赖方向自查测试。
 
-用 outputs/runs/wbog_package_refactor/baseline 下的 cases.json/outputs.json 逐组重建
-问题矩阵与速度解，矩阵与速度界用 atol=1e-12、速度解用 atol=1e-7 对照；同时验证
-新符号与旧 wbc_qp 的函数级等价、失败路径返回结构，以及新代码的依赖方向。
+覆盖以步为单位的权重开关（腰/基座权重、操纵度权重、半权重线性缩放）、求解后端路由与失败返回结构、
+以及 `core/geometry` / `runtime/robots` / `core/control` 三个子包的依赖方向约束。
+对照旧 `outputs/runs/wbog_package_refactor/baseline` 数值的等价用例已不再随仓库分发，
+该基线目录仅在服务器上存在，因此本文件不再引用它。
 """
 import ast
 import importlib.util
-import json
 import unittest
-from dataclasses import fields
 from unittest import mock
 
 import numpy as np
@@ -16,32 +15,8 @@ import numpy as np
 from wbog.core.control import whole_body_velocity_qp as new
 from wbog.runtime.robots.r1pro_kinematics import R1ProKinematicModel
 
-BASE = "/home/binjie/yyl/wbcmimic_og/outputs/runs/wbog_package_refactor/baseline"
-CASES = BASE + "/cases.json"
-OUTPUTS = BASE + "/outputs.json"
 # daqp 只在把项目 .deps 加入 PYTHONPATH 时可用；缺失时相关用例跳过而不是失败。
 DAQP_AVAILABLE = importlib.util.find_spec("daqp") is not None
-
-
-def to_array(x):
-    """把基线 JSON 中的数值/形状-数据编码还原成 NumPy 数组。
-    输入: x: 数值列表，或含 shape/data 的字典，或标量字符串。
-    输出: 返回 float64 数组或标量 float。
-    失败行为: 字典缺 shape/data 或元素不可转 float 时抛 KeyError 或 ValueError。
-    """
-    if isinstance(x, dict) and "shape" in x and "data" in x:
-        return np.asarray([float(v) for v in x["data"]], dtype=np.float64).reshape(x["shape"])
-    if isinstance(x, list):
-        return np.asarray([float(v) for v in x], dtype=np.float64)
-    return float(x)
-
-
-def load_baseline():
-    """加载 7 组用例与基线输出。
-    输出: 返回二元组 (cases 列表, outputs 列表)。
-    失败行为: 文件不存在时抛 OSError。
-    """
-    return json.load(open(CASES)), json.load(open(OUTPUTS))
 
 
 class SelfCheckTests(unittest.TestCase):

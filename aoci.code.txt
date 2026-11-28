@@ -3,38 +3,23 @@
 ===/<repository>/===
 
 ===/<repository>/scripts/===
-__init__.py[SZ3T]: F:Declares the scripts package layout and module invocation rule | R:- | A:scripts | S:-
-
-===/<repository>/scripts/batch/===
-__init__.py[SZ3T]: F:Declares the batch entry layer and points its state machine to wbog.flows.batch.position_sweep | R:- | A:batch | S:-
-sweep_positions.py[EW5S]: F:Runs a saved position sweep or rebuilds its recorded results | R:code:wbog/flows/batch/position_sweep.py,code:wbog/data/config/project_paths.py | A:main | S:Rebuild requires --retained-seed; a retained-seed without --rebuild is rejected before any write
+__init__.py[SZ3T]: F:Declares the scripts package layout where pipeline, eval and tools are the only entry subpackages | R:- | A:scripts | S:batch and checks subpackages removed 2026-11-27
 
 ===/<repository>/scripts/eval/===
-__init__.py[SZ3T]: F:Declares the offline evaluation layer and its read-only rule | R:- | A:eval | S:-
-assess_contact.py[EQ5T]: F:Computes contact following for a saved close-drawer trajectory | R:code:wbog/data/config/task_manifest.py,code:wbog/evaluation/trajectory_integrity.py,code:wbog/tasks/task_registry.py | A:main | S:Reads trajectory and summary; writes only contact_assessment.json
-finalize_acceptance.py[EQ5T]: F:Combines generation, validation, task and replay results into one verdict | R:code:wbog/data/config/task_manifest.py,code:wbog/evaluation/run_acceptance.py,code:wbog/tasks/task_registry.py | A:main | S:Overwrites contact_assessment.json in both runs before deciding
-validate_trajectory.py[EQ5T]: F:Validates saved trajectory structure and action mapping offline | R:code:wbog/data/config/task_manifest.py,code:wbog/evaluation/trajectory_integrity.py,code:wbog/tasks/task_registry.py | A:main | S:Overwrites acceptance.json with overall=INCOMPLETE pending final acceptance
+__init__.py[SZ3T]: F:Declares the read-only offline evaluation entry rule and records that only the package skeleton remains | R:- | A:eval | S:Skeleton only; entries stay read-only
 
 ===/<repository>/scripts/pipeline/===
-__init__.py[SZ3T]: F:Declares the generation and replay entry conventions | R:- | A:pipeline | S:-
-_setup.py[EA5T]: F:Assembles seeds, task manifests, environment config and task components | R:code:wbog/data/config/seed_manifest.py,code:wbog/data/config/task_manifest.py,code:wbog/tasks/task_registry.py | A:load_source_seed,load_task_components,environment_config,segment_from_source | S:-
-generate_trajectory.py[EW7S]: F:Parses CLI arguments, validates the initialization strategy early, and runs one target-replay generation | R:code:wbog/flows/pipelines/trajectory_generation.py,code:scripts/pipeline/_setup.py,code:wbog/core/contracts/task_hooks.py | A:main | S:Rejects --translation with --initialization-request and checks the strategy before any scene is built. Targets are forward kinematics of source joint commands, not source observed poses.
-replay_source.py[EW5T]: F:Replays saved source demonstration actions with world targets retained | R:code:wbog/flows/pipelines/source_replay.py | A:main | S:A truncated close-drawer prefix is not task success
-replay_trajectory.py[EW5T]: F:Restores a saved initial state and replays a trajectory for error comparison | R:code:wbog/flows/pipelines/action_replay.py | A:main | S:Reuses the generation config.json and adds one oblique camera
-screen_room_candidates.py[EW5S]: F:Builds candidate requests and runs the room screening orchestration | R:code:wbog/flows/pipelines/room_candidate_screening.py | A:_candidates_from_seeds,_candidates_from_directory,main | S:-
+__init__.py[SZ3T]: F:Declares the generation and replay entry conventions and states that the package is an empty skeleton | R:- | A:pipeline | S:Skeleton only since the 2026-11-27 archive
 
 ===/<repository>/scripts/tools/===
-__init__.py[SZ3T]: F:Declares the execution support layer and its non-scientific role | R:- | A:tools | S:-
-_common.py[EO6S]: F:Reserves run directories, launches detached workers and validates reservations | R:code:wbog/data/config/project_paths.py | A:reserve,launch_child,run_worker,run_export_video | S:A new external call with an existing run name is refused even if it owns the reservation token
+__init__.py[SZ3T]: F:Declares the execution support subpackage whose only live entry is export_video | R:- | A:tools | S:Launchers moved to the 2026-11-27 archive
 export_video.py[EO4T]: F:Encodes captured frames to video and writes export metadata | R:- | A:main | S:Sparse recordings stay sparse; no frame interpolation is applied
-launch_generation.py[EO5T]: F:Launches a bounded generation attempt and records its true exit code | R:code:scripts/tools/_common.py | A:main | S:Worker must report COMPLETED; a Python rc=0 alone is not success
-launch_source_replay.py[EO5T]: F:Launches a bounded source replay and records PID, log and exit code | R:code:scripts/tools/_common.py | A:checked_source_rc,main | S:-
 
 ===/<repository>/wbog/===
-__init__.py[SZ3T]: F:Declares the reusable library layout by dependency layer: core, data, runtime and flows, with evaluation and tasks at top level | R:- | A:wbog | S:-
+__init__.py[SZ3T]: F:Declares the reusable library layout: core, data and runtime by dependency direction, with evaluation and tasks at top level | R:- | A:wbog | S:flows archived; active code must not import it
 
 ===/<repository>/wbog/evaluation/===
-__init__.py[SZ3T]: F:Declares the offline evaluation layer and its separation from scripts | R:- | A:evaluation | S:-
+__init__.py[SZ3T]: F:Declares the offline evaluation layer that reads saved arrays without starting simulation | R:- | A:evaluation | S:Entry parsing stays in scripts.eval
 run_acceptance.py[EQ6M]: F:Combines execution, integrity, task and replay evidence into acceptance | R:code:wbog/core/contracts/task_hooks.py | A:combine_run_acceptance,finalize_run_acceptance | S:Generic layer writes no drawer- or R05-specific thresholds
 trajectory_integrity.py[EQ6M]: F:Checks task-independent trajectory structure and action mapping | R:- | A:check_trajectory_integrity,load_trace_arrays,load_seed_targets | S:Does not judge drawer state and writes no files
 contact_semantics.py[EV7M]: F:Evaluates two-stage PhysX contact semantics distinguishing active-gripper pre-grasp touch from illegal collisions | R:- | A:evaluate_two_stage_contact_semantics,summarize_contact_parts,step_contact_parts | S:Fail-closed when per-step contact pairs are missing; active gripper touch is exempt only while stage-1 object displacement stays within tolerance
@@ -91,24 +76,6 @@ scene_snapshots.py[CL5T]: F:Stores and reads scene snapshots in equal- or variab
 source_video.py[KO3T]: F:Reads a source video frame at an episode start time | R:- | A:read_source_frame | S:-
 trajectory_arrays.py[CL7L]: F:Loads and records trajectory arrays driven by task layout | R:code:wbog/core/contracts/trajectory_records.py | A:load_trajectory_arrays,LayoutDrivenTrajectoryRecorder,validate_trajectory_arrays | S:Task-specific fields come from the layout, not hardcoded names
 behavior_hdf5_demonstrations.py[CL5T]: F:Loads a BEHAVIOR HDF5 episode slice into 23-dim actions plus the start serialized state | R:- | A:load_hdf5_episode_arrays | S:The returned state is truncated to the recorded state_size, so it can be shorter than the stored state array
-
-===/<repository>/wbog/flows/===
-__init__.py[SZ3T]: F:Declares the orchestration layer for pipelines and batch runs | R:- | A:flows | S:-
-
-===/<repository>/wbog/flows/batch/===
-__init__.py[SZ3T]: F:Declares the batch state-machine layer and dependency direction | R:- | A:batch | S:-
-position_sweep.py[AW7L]: F:Advances, resumes, rebuilds and summarizes a multi-position sweep | R:code:wbog/flows/batch/subprocess_execution.py | A:scan_one,run_offline_stages,write_outputs,rebuild_rows | S:Infrastructure failure stops the sweep; scientific rejection of one point continues it; results record the configs/sweeps/ep543_position_sweep.json path
-subprocess_execution.py[RR5S]: F:Runs stage subprocesses with timeouts and bounded process-tree cleanup | R:- | A:StageTimeout,terminate_tree,run_command | S:Only the spawned process tree is terminated on timeout
-
-===/<repository>/wbog/flows/pipelines/===
-__init__.py[SZ3T]: F:Declares injectable pipeline implementations without CLI branching | R:- | A:pipelines | S:-
-action_replay.py[EW6M]: F:Replays a saved initial snapshot and saved actions without QP, writing progress frames through the shared saver | R:code:wbog/flows/pipelines/requests.py,code:wbog/flows/pipelines/runtime_factory.py,code:wbog/data/storage/scene_snapshots.py,code:wbog/data/media/rgb_video_export.py | A:replay_saved_environment_actions,validate_replay_input,oblique_review_camera | S:No reset occurs between steps. The initial snapshot is read at frame 0 through the shared scene_snapshots reader; the session is closed via close_pipeline_runtime and frames use save_rgb_frame.
-requests.py[CL5S]: F:Defines configuration-only request objects and the RunResult execution result for the three pipelines | R:- | A:SourceReplayRequest,GenerationRequest,ActionReplayRequest,RunResult | S:components is required and injected by the caller. RunResult carries no quality verdict, and no request declares a video_config field.
-room_candidate_screening.py[EW7L]: F:Screens many room candidates in one session with snapshot reload and shared state/close helpers | R:code:wbog/core/contracts/task_hooks.py,code:wbog/data/storage/scene_snapshots.py,code:wbog/data/storage/behavior_r1pro_demonstrations.py,code:wbog/flows/pipelines/runtime_factory.py | A:screen_room_candidates,ScreeningCandidate,RoomScreeningRequest | S:Initial-state rejection continues; snapshot or backend errors stop the batch.
-runtime_factory.py[IR5S]: F:Creates the scene, robot and session held by one pipeline run and closes a run session | R:code:wbog/flows/pipelines/requests.py | A:ProductionRuntime,create_production_runtime,merge_external_assets,close_pipeline_runtime | S:Never returns a success object with a null scene or robot; close_pipeline_runtime tolerates fake sessions exposing close().
-source_replay.py[EW6M]: F:Replays source actions and records world targets, measured states and scene snapshots | R:code:wbog/flows/pipelines/source_restore.py,code:wbog/flows/pipelines/runtime_factory.py,code:wbog/data/storage/source_video.py,code:wbog/data/storage/behavior_r1pro_demonstrations.py,code:wbog/data/media/rgb_video_export.py | A:replay_source_demonstration | S:Partial runs are saved on failure; the flow does not judge augmentation.
-source_restore.py[EW4T]: F:Restores source TRO state and robot on an existing session using the seed resolved TRO path | R:code:wbog/data/config/seed_manifest.py | A:restore_source_demonstration_initial_state | S:The TRO path comes from the seed own scene, activity and instance, never a hardcoded default scene name.
-trajectory_generation.py[EW7L]: F:Generates augmented trajectories in restore-init-transform-solve order, split into phase helpers | R:code:wbog/flows/pipelines/requests.py,code:wbog/flows/pipelines/runtime_factory.py,code:wbog/data/storage/scene_snapshots.py,code:wbog/data/storage/behavior_r1pro_demonstrations.py,code:wbog/data/media/rgb_video_export.py,code:wbog/core/geometry/rigid_transforms.py | A:generate_augmented_trajectory,_solve_waypoints,_initialize_and_transform | S:Each control step reads robot state and q21 from a single read(); end_effector_error is a re-export of the geometry layer, not a local definition, so edits belong there
 
 ===/<repository>/wbog/runtime/===
 __init__.py[SZ3T]: F:Declares the runtime layer for robot and OmniGibson adapters | R:- | A:runtime | S:-
