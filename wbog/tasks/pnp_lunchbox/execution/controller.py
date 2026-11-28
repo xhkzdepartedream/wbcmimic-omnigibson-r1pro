@@ -18,10 +18,6 @@ from wbog.core.geometry.planar_clearance import (
     PlanarObstacle2D,
     build_base_obstacle_inequalities,
 )
-from wbog.core.geometry.end_effector_targets import (
-    compute_object_pose_transform,
-    transform_end_effector_targets_per_frame,
-)
 from wbog.core.geometry.rigid_transforms import end_effector_error, pose_to_matrix_xyzw
 from wbog.data.media.rgb_video_export import save_camera_frames
 from wbog.runtime.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
@@ -41,9 +37,28 @@ def build_delta_profile(
     release_step: int | None,
     count: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """构造逐帧左乘变换 D(k)：抓取段用物体增量，搬运段平滑回到单位阵。"""
-    delta = compute_object_pose_transform(source_pose, candidate_pose)
-    translation = delta[:3, 3]
+    """构造纯平移逐帧左乘变换 D(k)：抓取段用物体中心平移差，搬运段平滑回到单位阵。
+
+    算法与依据:
+      · 本剖面仅做纯平移增广（旋转恒为单位阵），平移增量直接取
+        ``candidate_pose[:3, 3] - source_pose[:3, 3]``；
+        不取 SE(3) 刚体差 ``T_cand @ inv(T_src)`` 的平移列 ``p_cand - R_delta @ p_src``，
+        否则候选沉降产生的微小倾角（<1°）乘以世界原点距离（数米）会引入数厘米伪平移。
+    输入:
+      · source_pose / candidate_pose: 形状为 (4, 4) 的源与候选物体世界位姿。
+      · grasp_step: 抓取步；release_step: 释放步（None 时回落末帧）；count: 总帧数。
+    输出:
+      · ``(transforms, delta)``：``transforms`` 形状为 (count, 4, 4)，``delta`` 为实际生效的
+        (4, 4) 纯平移刚体变换矩阵。
+    失败行为: 位姿形状非 (4, 4)、含非有限值或阶段步号越界时抛 ValueError。
+    """
+    src = np.asarray(source_pose, dtype=np.float64)
+    cand = np.asarray(candidate_pose, dtype=np.float64)
+    if src.shape != (4, 4) or cand.shape != (4, 4) or not (np.all(np.isfinite(src)) and np.all(np.isfinite(cand))):
+        raise ValueError("source_pose 与 candidate_pose 必须是有限的 (4, 4) 矩阵")
+    translation = cand[:3, 3] - src[:3, 3]
+    delta = np.eye(4, dtype=np.float64)
+    delta[:3, 3] = translation
     if not 0 <= grasp_step < count:
         raise ValueError("grasp_step 越界")
     release = count - 1 if release_step is None else int(release_step)

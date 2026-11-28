@@ -558,6 +558,31 @@ class RegressionBugFixTest(unittest.TestCase):
         self.assertIsNotNone(result["first_collision"])
         self.assertIn("displacement", result["first_collision"]["reason"])
 
+    def test_base_tilt_exceeded_fails_and_backfills_earliest_step(self):
+        """底盘倾角超过红线时判失败并定位首个超限步号，且同步带出 warnings 字段。"""
+        with tempfile.TemporaryDirectory() as d:
+            _write_run(d, n=10, close=4, grasp=5, release=8, obj_disp=0.0)
+            path = os.path.join(d, "trajectory.npz")
+            with np.load(path) as loaded:
+                arrays = {k: loaded[k].copy() for k in loaded.files}
+            base_pose = np.repeat(np.eye(4)[None], 10, axis=0)
+            angle = np.deg2rad(30.0)
+            rot_x = np.array([
+                [1.0, 0.0, 0.0],
+                [0.0, np.cos(angle), -np.sin(angle)],
+                [0.0, np.sin(angle), np.cos(angle)],
+            ])
+            base_pose[3:, :3, :3] = rot_x
+            arrays["base_pose"] = base_pose
+            np.savez_compressed(path, **arrays)
+            result = assess_run_collisions(d)
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["base"]["tilt_clear"])
+        self.assertGreater(result["base"]["max_tilt_deg"], 29.0)
+        self.assertEqual(result["first_collision"]["reason"], "base_tilt_exceeded")
+        self.assertEqual(result["first_collision"]["step"], 3)
+        self.assertEqual(result["warnings"], [])
+
 
 class ScreenNoObjectPoseTest(unittest.TestCase):
     """无 object_pose 的筛查不得把候选偏移重复叠加两次。"""

@@ -24,7 +24,14 @@ from wbog.core.geometry.oriented_boxes import (
     open_top_box_walls,
 )
 from wbog.data.storage.json_files import write_json
-from wbog.evaluation.contact_semantics import evaluate_two_stage_contact_semantics
+from wbog.evaluation.contact_semantics import (
+    BASE_TILT_TOL_DEG,
+    STAGE1_BOX_DISP_TOL_M,
+    STAGE1_OBJECT_DISP_TOL_M,
+    STAGE1_OBJECT_DISP_WARN_M,
+    STAGE2_BOX_DISP_TOL_M,
+    evaluate_two_stage_contact_semantics,
+)
 from wbog.tasks.task_registry import AssessmentOutcome
 from .._common import link_object_map, object_for_prim
 
@@ -135,6 +142,24 @@ def _first_displacement_step(poses: np.ndarray, reference: np.ndarray,
                 float(np.linalg.norm(poses[i, :3, 3] - reference)) > tolerance:
             return int(i)
     return None
+
+
+def _base_tilt_series_deg(data: Mapping[str, np.ndarray], count: int) -> np.ndarray | None:
+    """从 ``base_pose`` 序列计算逐帧底盘倾角（度）；缺字段或为空时返回 None。"""
+    if count <= 0 or "base_pose" not in data:
+        return None
+    base_poses = np.asarray(data["base_pose"], dtype=np.float64)
+    if base_poses.ndim != 3 or base_poses.shape[0] < count or base_poses.shape[1:] != (4, 4):
+        return None
+    return np.degrees(np.arccos(np.clip(base_poses[:count, 2, 2], -1.0, 1.0)))
+
+
+def _first_tilt_step(tilt_deg: np.ndarray | None, tolerance_deg: float) -> int | None:
+    """返回底盘倾角首次严格超过红线的执行步，未超限时返回 None。"""
+    if tilt_deg is None or tilt_deg.size == 0:
+        return None
+    exceeded = np.flatnonzero(tilt_deg > float(tolerance_deg))
+    return int(exceeded[0]) if exceeded.size else None
 
 
 def _read_npz(path: str) -> dict[str, np.ndarray]:
@@ -302,6 +327,18 @@ def _geometry_assess(data: Mapping[str, np.ndarray], geometry: Mapping[str, Any]
     box_ok1 = bool(box_clear1 and box_disp1 <= thresholds["stage1_box_disp_tol_m"])
     object_ok1 = bool(object_clear1 and obj_disp1 <= thresholds["stage1_obj_disp_tol_m"])
     box_ok2 = bool(box_clear2 and box_disp2 <= thresholds["stage2_box_disp_tol_m"])
+    tilt_deg = _base_tilt_series_deg(data, count)
+    max_tilt_deg = float(np.max(tilt_deg)) if tilt_deg is not None and tilt_deg.size else None
+    base_ok = max_tilt_deg is None or max_tilt_deg <= thresholds["base_tilt_tol_deg"]
+    warnings: list[dict[str, Any]] = []
+    if object_ok1 and obj_disp1 > thresholds["stage1_obj_disp_warn_m"]:
+        warnings.append({
+            "stage": "stage1",
+            "reason": "stage1_object_minor_displacement",
+            "displacement_m": float(obj_disp1),
+            "warn_tol_m": float(thresholds["stage1_obj_disp_warn_m"]),
+            "hard_tol_m": float(thresholds["stage1_obj_disp_tol_m"]),
+        })
     for ok, reason, indices, field, tol_key, pose_arr, ref in (
         (box_ok1, "stage1_box_displacement_exceeded", stage1_idx,
          "stage1_box_displacement_m", "stage1_box_disp_tol_m", box_poses, box_ref),
@@ -318,10 +355,19 @@ def _geometry_assess(data: Mapping[str, np.ndarray], geometry: Mapping[str, Any]
                      "source_index": int(source_index[step]) if len(source_index) > step else 0,
                      "reason": reason, "pairs": [],
                      field: thresholds[tol_key]}
+    if not base_ok and first is None:
+        tilt_step = _first_tilt_step(tilt_deg, thresholds["base_tilt_tol_deg"])
+        step = 0 if tilt_step is None else tilt_step
+        first = {"stage": "base", "step": step,
+                 "source_index": int(source_index[step]) if len(source_index) > step else 0,
+                 "reason": "base_tilt_exceeded", "pairs": [],
+                 "max_base_tilt_deg": max_tilt_deg}
     return {
-        "passed": bool(box_ok1 and object_ok1 and box_ok2),
+        "passed": bool(box_ok1 and object_ok1 and box_ok2 and base_ok),
         "mode": "offline_geometry_fallback",
         "thresholds": {key: float(value) for key, value in thresholds.items()},
+        "warnings": warnings,
+        "base": {"tilt_clear": bool(base_ok), "max_tilt_deg": max_tilt_deg},
         "phases": {
             **_phase_report(record, count, stage1_idx, stage2_idx),
             "close_start": record.get("close_start"),
@@ -352,9 +398,11 @@ def assess_run_collisions(
     close_start: int | None = None,
     grasp_step: int | None = None,
     release_step: int | None = None,
-    stage1_box_disp_tol_m: float = 0.005,
-    stage1_obj_disp_tol_m: float = 0.010,
-    stage2_box_disp_tol_m: float = 0.020,
+    stage1_box_disp_tol_m: float = STAGE1_BOX_DISP_TOL_M,
+    stage1_obj_disp_warn_m: float = STAGE1_OBJECT_DISP_WARN_M,
+    stage1_obj_disp_tol_m: float = STAGE1_OBJECT_DISP_TOL_M,
+    stage2_box_disp_tol_m: float = STAGE2_BOX_DISP_TOL_M,
+    base_tilt_tol_deg: float = BASE_TILT_TOL_DEG,
     active_gripper_parts: Iterable[str] = ("right_gripper",),
 ) -> dict[str, Any]:
     """对一次 PnP 运行做两阶段碰撞判定，优先使用 PhysX 只读接触记录。
@@ -363,17 +411,20 @@ def assess_run_collisions(
       · run_dir: 含 ``trajectory.npz`` 与可选 ``contacts.json`` 的运行目录。
       · geometry: 无 PhysX 接触记录时使用的场景几何（键为物体名，值为 AABB）。
       · close_start/grasp_step/release_step: 覆盖 record.json 中的阶段边界。
-      · 各 ``*_tol_m``: 盒子与物体的位移容差。
+      · 各 ``*_tol_m`` / ``*_warn_m`` / ``base_tilt_tol_deg``: 默认直接引用通用层
+        ``wbog.evaluation.contact_semantics`` 的位移与倾角容差常量。
       · active_gripper_parts: 本次执行负责抓取的夹爪部位名，仅 PhysX 接触分支使用；
         该部位与物体的接触允许（记为活动夹爪贴合），其余部位撞物判撞。
-    输出: 判定字典，含 ``passed`` / ``mode`` / ``thresholds`` / ``phases`` /
-      ``stage1`` / ``stage2`` / ``first_collision``。
+    输出: 判定字典，含 ``passed`` / ``mode`` / ``thresholds`` / ``warnings`` / ``base`` /
+      ``phases`` / ``stage1`` / ``stage2`` / ``first_collision``。
     失败行为: 无接触记录且未给 geometry 时抛 ValueError。
     """
     thresholds = {
         "stage1_box_disp_tol_m": float(stage1_box_disp_tol_m),
+        "stage1_obj_disp_warn_m": float(stage1_obj_disp_warn_m),
         "stage1_obj_disp_tol_m": float(stage1_obj_disp_tol_m),
         "stage2_box_disp_tol_m": float(stage2_box_disp_tol_m),
+        "base_tilt_tol_deg": float(base_tilt_tol_deg),
     }
     data = _read_npz(os.path.join(run_dir, "trajectory.npz"))
     record = _load_record(run_dir, {
@@ -413,6 +464,8 @@ def assess_run_collisions(
     box_disp1 = _max_displacement(box_poses, box_poses[0][:3, 3], stage1_idx)
     obj_disp1 = _max_displacement(object_poses, object_poses[0][:3, 3], stage1_idx)
     box_disp2 = _max_displacement(box_poses, box_poses[0][:3, 3], stage2_idx)
+    tilt_deg = _base_tilt_series_deg(data, count)
+    max_tilt_deg = float(np.max(tilt_deg)) if tilt_deg is not None and tilt_deg.size else None
     pairs_by_step = {int(event.get("step", -1)): event
                      for event in contacts.get("events", [])
                      if isinstance(event, Mapping) and "step" in event}
@@ -427,15 +480,18 @@ def assess_run_collisions(
         active_gripper_parts=active_gripper_parts,
         release_step=record.get("release_step"),
         stage1_box_disp_tol_m=thresholds["stage1_box_disp_tol_m"],
+        stage1_obj_disp_warn_m=thresholds["stage1_obj_disp_warn_m"],
         stage1_obj_disp_tol_m=thresholds["stage1_obj_disp_tol_m"],
         stage2_box_disp_tol_m=thresholds["stage2_box_disp_tol_m"],
         stage1_box_displacement_m=box_disp1,
         stage1_object_displacement_m=obj_disp1,
         stage2_box_displacement_m=box_disp2,
+        max_base_tilt_deg=max_tilt_deg,
+        base_tilt_tol_deg=thresholds["base_tilt_tol_deg"],
     )
     first: dict[str, Any] | None = semantics["first_collision"]
-    # 综合比较接触违例与位移首次超限步号，使 first_collision 始终报告时间上最早的违例；
-    # 避免阶段二晚步接触盖住阶段一更早发生的位移超限。
+    # 综合比较接触违例、位移超限与底盘倾角超限步号，使 first_collision 始终报告时间上最早的违例；
+    # 避免阶段二晚步接触盖住阶段一更早发生的位移或倾角超限。
     if not semantics["passed"]:
         box_ref = box_poses[0][:3, 3] if count else np.zeros(3)
         object_ref = object_poses[0][:3, 3] if count else np.zeros(3)
@@ -459,6 +515,16 @@ def assess_run_collisions(
                     "reason": reason,
                     "pairs": pairs_by_step.get(int(step), {}).get("pairs", {}),
                 })
+        tilt_step = _first_tilt_step(tilt_deg, thresholds["base_tilt_tol_deg"])
+        if tilt_step is not None:
+            candidates.append({
+                "stage": "base",
+                "step": int(tilt_step),
+                "source_index": int(source_index[tilt_step]),
+                "reason": "base_tilt_exceeded",
+                "pairs": pairs_by_step.get(int(tilt_step), {}).get("pairs", {}),
+                "tilt_deg": float(tilt_deg[tilt_step]),
+            })
         if candidates:
             first = min(candidates, key=lambda item: int(item["step"]))
     return {
@@ -466,6 +532,8 @@ def assess_run_collisions(
         "mode": "physx_contacts",
         "contact_semantics": semantics["mode"],
         "thresholds": thresholds,
+        "warnings": semantics["warnings"],
+        "base": semantics["base"],
         "phases": {
             **_phase_report(record, count, stage1_idx, stage2_idx),
             "close_start": record.get("close_start"),

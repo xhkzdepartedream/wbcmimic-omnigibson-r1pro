@@ -35,7 +35,8 @@ class ContactSemanticsTests(unittest.TestCase):
 
     def _evaluate(self, *, robot_box=(), robot_object=(), object_box=(), pairs=None,
                   active=("right_gripper",), count=20, release_step=15,
-                  stage1_obj_disp=0.0, stage1_box_disp=0.0, stage2_box_disp=0.0):
+                  stage1_obj_disp=0.0, stage1_box_disp=0.0, stage2_box_disp=0.0,
+                  max_base_tilt_deg=None):
         """按给定接触步号调用裁判，阶段一为 [0,10)、阶段二为 [10,20)。"""
         return evaluate_two_stage_contact_semantics(
             robot_box_contact=_flags(count, robot_box),
@@ -50,6 +51,7 @@ class ContactSemanticsTests(unittest.TestCase):
             stage1_box_displacement_m=stage1_box_disp,
             stage1_object_displacement_m=stage1_obj_disp,
             stage2_box_displacement_m=stage2_box_disp,
+            max_base_tilt_deg=max_base_tilt_deg,
         )
 
     def test_no_contact_passes(self):
@@ -95,12 +97,35 @@ class ContactSemanticsTests(unittest.TestCase):
         self.assertFalse(result["passed"])
         self.assertEqual(result["first_collision"]["reason"], "robot_box_contact")
 
+    def test_stage1_object_minor_displacement_warns_and_passes(self):
+        """阶段一物体位移落在 (10 mm, 30 mm] 区间且无非法接触时记告警并放行。"""
+        result = self._evaluate(stage1_obj_disp=0.020)
+        self.assertTrue(result["passed"])
+        self.assertIsNone(result["first_collision"])
+        self.assertEqual(len(result["warnings"]), 1)
+        self.assertEqual(result["warnings"][0]["reason"], "stage1_object_minor_displacement")
+        self.assertAlmostEqual(result["warnings"][0]["displacement_m"], 0.020)
+
     def test_stage1_object_displacement_exceeded(self):
-        """物体位移超过容差时判撞，步号交由调用方补齐。"""
-        result = self._evaluate(stage1_obj_disp=0.02)
+        """物体位移超过 30 mm 硬容差时判撞，步号交由调用方补齐。"""
+        result = self._evaluate(stage1_obj_disp=0.035)
         self.assertFalse(result["passed"])
         self.assertEqual(result["first_collision"]["reason"], "stage1_object_displacement_exceeded")
         self.assertEqual(result["first_collision"]["step"], -1)
+        self.assertEqual(result["warnings"], [])
+
+    def test_base_tilt_threshold_blocks_tipover_and_allows_small_tilt(self):
+        """底盘倾角超过 15° 判失稳失败，小倾角与未传倾角时通过。"""
+        ok = self._evaluate(max_base_tilt_deg=5.0)
+        self.assertTrue(ok["passed"])
+        self.assertTrue(ok["base"]["tilt_clear"])
+        self.assertAlmostEqual(ok["base"]["max_tilt_deg"], 5.0)
+
+        tipped = self._evaluate(max_base_tilt_deg=20.0)
+        self.assertFalse(tipped["passed"])
+        self.assertFalse(tipped["base"]["tilt_clear"])
+        self.assertEqual(tipped["first_collision"]["reason"], "base_tilt_exceeded")
+        self.assertEqual(tipped["first_collision"]["stage"], "base")
 
     def test_stage1_box_displacement_exceeded(self):
         """盒子位移超过容差时判撞。"""

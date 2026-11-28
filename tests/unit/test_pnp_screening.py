@@ -41,6 +41,27 @@ class DeltaProfileTest(unittest.TestCase):
         profile = delta_profile(np.array([0.1, 0.0]), 20, 5, 10)
         np.testing.assert_allclose(profile[:, 2], 0.0, atol=0.0)
 
+    def test_small_candidate_tilt_far_from_origin_has_no_lever_arm_z_drift(self):
+        """远离世界原点的候选发生微小沉降倾斜时，纯平移剖面不得引入杠杆伪平移。"""
+        source_pose = np.eye(4)
+        source_pose[:3, 3] = np.array([4.35, 0.15, 0.972])
+        angle = np.deg2rad(0.5)
+        rot_y = np.array([
+            [np.cos(angle), 0.0, np.sin(angle)],
+            [0.0, 1.0, 0.0],
+            [-np.sin(angle), 0.0, np.cos(angle)],
+        ])
+        candidate_pose = np.eye(4)
+        candidate_pose[:3, :3] = rot_y
+        candidate_pose[:3, 3] = np.array([4.49, 0.01, 0.972])
+
+        transforms, delta = build_delta_profile(source_pose, candidate_pose, 10, 20, 30)
+        expected_t = candidate_pose[:3, 3] - source_pose[:3, 3]
+        np.testing.assert_allclose(delta[:3, :3], np.eye(3), atol=1e-15)
+        np.testing.assert_allclose(delta[:3, 3], expected_t, atol=1e-15)
+        np.testing.assert_allclose(transforms[0, :3, 3], expected_t, atol=1e-15)
+        self.assertAlmostEqual(float(transforms[0, 2, 3]), 0.0, places=12)
+
 
 class BoxTests(unittest.TestCase):
     """AABB 与足迹判定覆盖边值。"""

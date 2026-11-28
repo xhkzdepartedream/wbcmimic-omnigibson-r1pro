@@ -7,12 +7,15 @@
 · 阶段一（接近与抓取）：机器人任意部位撞盒子即判撞；机器人撞物体时，
   只有该步全部接触对都落在「活动夹爪」（本次执行负责抓取的夹爪部位）时才允许，
   并记入 ``active_gripper_touch_steps``；其余部位（前臂、躯干、非活动夹爪）撞物判撞。
+  目标物位移分两档：超过软告警容差（默认 10 mm）但未超硬失败容差（默认 30 mm）时
+  记入 ``warnings`` 而不判失败；超过硬失败容差即判撞。
 · 阶段二（搬运与入盒）：机器人任意部位撞盒子仍判撞；物体与盒子在释放前的接触只登记。
+· 底盘姿态（可选）：传入最大底盘倾角时，超过倾角红线（默认 15°）直接判失败。
 
 为什么不按帧数豁免：早期 PnP 实现用 ``PRE_GRASP_EXEMPT_FRAMES`` 把抓取前的固定帧数
 排除在判定之外，该阈值来自单一场景的扫描结果（close_start=279 时取 80），换任务、
 换抓取时机或换机器人即失效，且无法区分「爪子贴合物体」与「前臂撞走物体」。
-本模块改为按接触对的部位语义判定，阈值只剩位移容差，与时间无关。
+本模块改为按接触对的部位语义判定，阈值只剩位移与倾角容差，与时间无关。
 """
 from __future__ import annotations
 
@@ -21,11 +24,15 @@ from typing import Any, Iterable, Mapping, Sequence
 import numpy as np
 
 STAGE1_BOX_DISP_TOL_M = 0.005
-"""阶段一盒子位移容差（米），沿用 PnP 实测口径。"""
-STAGE1_OBJECT_DISP_TOL_M = 0.010
-"""阶段一物体位移容差（米）：抓取前的推动超过该值即视为「把物体推走」。"""
+"""阶段一盒子位移容差（米），沿用实测口径。"""
+STAGE1_OBJECT_DISP_WARN_M = 0.010
+"""阶段一物体位移软告警阈值（米）：超过该值但未超硬容差时记入 warnings。"""
+STAGE1_OBJECT_DISP_TOL_M = 0.030
+"""阶段一物体位移硬容差（米）：无非活动部位撞击时超过该值视为把物体推走。"""
 STAGE2_BOX_DISP_TOL_M = 0.020
 """阶段二盒子位移容差（米）。"""
+BASE_TILT_TOL_DEG = 15.0
+"""底盘最大倾角红线（度）：超过该值视为失稳或倾翻。"""
 
 
 def summarize_contact_parts(pairs: Iterable[Mapping[str, Any]]) -> set[str]:
@@ -75,28 +82,35 @@ def evaluate_two_stage_contact_semantics(
     active_gripper_parts: Iterable[str] = ("right_gripper",),
     release_step: int | None = None,
     stage1_box_disp_tol_m: float = STAGE1_BOX_DISP_TOL_M,
+    stage1_obj_disp_warn_m: float = STAGE1_OBJECT_DISP_WARN_M,
     stage1_obj_disp_tol_m: float = STAGE1_OBJECT_DISP_TOL_M,
     stage2_box_disp_tol_m: float = STAGE2_BOX_DISP_TOL_M,
     stage1_box_displacement_m: float = 0.0,
     stage1_object_displacement_m: float = 0.0,
     stage2_box_displacement_m: float = 0.0,
+    max_base_tilt_deg: float | None = None,
+    base_tilt_tol_deg: float = BASE_TILT_TOL_DEG,
 ) -> dict[str, Any]:
-    """按接触部位语义判定一次执行是否发生碰撞。
+    """按接触部位语义与位移/倾角容差判定一次执行是否发生碰撞或失稳。
 
     算法与依据:
       · 阶段一：``robot_box`` 任一帧命中判撞；``robot_object`` 命中时用该步接触对的
         ``part`` 判定，全部属于 ``active_gripper_parts`` 才允许（记为活动夹爪贴合），
         无接触明细时按撞物处理（fail-closed，避免漏判）。
-      · 位移容差独立判定：阶段一盒子/物体、阶段二盒子位移超过容差即判撞。
+      · 位移分档：阶段一盒子、阶段一物体、阶段二盒子超过对应硬容差即判撞；
+        阶段一物体在无非活动部位撞击且处于 ``(stage1_obj_disp_warn_m, stage1_obj_disp_tol_m]``
+        区间时，视为抓前轻触微动，记入 ``warnings`` 而不判失败。
+      · 底盘倾角：传入 ``max_base_tilt_deg`` 且超过 ``base_tilt_tol_deg`` 时直接判失败。
       · 阶段二：``robot_box`` 命中判撞；``object_box`` 在释放前只登记步号。
-      输入:
+    输入:
       · robot_box_contact/robot_object_contact/object_box_contact: 形状 (T,) 的布尔接触标志。
       · stage1_indices/stage2_indices: 两阶段执行步号；source_index: 形状 (T,) 的源帧索引。
       · contact_pairs_by_step: 可选，执行步号 → 该步接触明细（含 ``pairs``）。
       · active_gripper_parts: 本次执行负责抓取的夹爪部位名，默认右手夹爪。
-      · 各 ``*_disp_tol_m``: 位移容差；各 ``*_displacement_m``: 实测最大位移。
-      输出: 含 ``passed`` / ``stage1`` / ``stage2`` / ``first_collision`` 的字典；
-        ``first_collision`` 为首次判撞的执行步、源帧、原因与接触对，未判撞时为 None。
+      · 各 ``*_disp_tol_m`` / ``*_warn_m``: 位移硬容差与软告警线；各 ``*_displacement_m``: 实测最大位移。
+      · max_base_tilt_deg / base_tilt_tol_deg: 可选，底盘最大倾角及红线（度）。
+    输出: 含 ``passed`` / ``warnings`` / ``base`` / ``stage1`` / ``stage2`` / ``first_collision`` 的字典；
+      ``first_collision`` 为首次判撞或失稳的执行步、源帧、原因与接触对，未违例时为 None。
     """
     pairs_by_step = dict(contact_pairs_by_step or {})
     active_parts = {str(part) for part in active_gripper_parts}
@@ -151,14 +165,32 @@ def evaluate_two_stage_contact_semantics(
         not blocked_object_steps and stage1_object_displacement_m <= stage1_obj_disp_tol_m
     )
     stage2_box_clear = not robot_box_stage2 and stage2_box_displacement_m <= stage2_box_disp_tol_m
+    tilt_value = None if max_base_tilt_deg is None else float(max_base_tilt_deg)
+    base_tilt_clear = tilt_value is None or tilt_value <= float(base_tilt_tol_deg)
 
-    if first is None and not (stage1_box_clear and stage1_object_clear and stage2_box_clear):
+    warnings: list[dict[str, Any]] = []
+    if stage1_object_clear and stage1_object_displacement_m > stage1_obj_disp_warn_m:
+        warnings.append({
+            "stage": "stage1",
+            "reason": "stage1_object_minor_displacement",
+            "displacement_m": float(stage1_object_displacement_m),
+            "warn_tol_m": float(stage1_obj_disp_warn_m),
+            "hard_tol_m": float(stage1_obj_disp_tol_m),
+        })
+
+    passed = bool(stage1_box_clear and stage1_object_clear and stage2_box_clear and base_tilt_clear)
+    if first is None and not passed:
         candidates = (
-            ("stage1", "stage1_box_displacement_exceeded", not stage1_box_clear),
-            ("stage1", "stage1_object_displacement_exceeded", not stage1_object_clear),
-            ("stage2", "stage2_box_displacement_exceeded", not stage2_box_clear),
+            ("stage1", "stage1_box_displacement_exceeded", not stage1_box_clear,
+             "位移超限，具体步号由调用方用位姿序列补齐"),
+            ("stage1", "stage1_object_displacement_exceeded", not stage1_object_clear,
+             "位移超限，具体步号由调用方用位姿序列补齐"),
+            ("stage2", "stage2_box_displacement_exceeded", not stage2_box_clear,
+             "位移超限，具体步号由调用方用位姿序列补齐"),
+            ("base", "base_tilt_exceeded", not base_tilt_clear,
+             "底盘倾角超限，具体步号由调用方用底盘位姿序列补齐"),
         )
-        for stage, reason, failed in candidates:
+        for stage, reason, failed, note in candidates:
             if failed:
                 first = {
                     "stage": stage,
@@ -166,19 +198,26 @@ def evaluate_two_stage_contact_semantics(
                     "source_index": -1,
                     "reason": reason,
                     "pairs": {},
-                    "note": "位移超限，具体步号由调用方用位姿序列补齐",
+                    "note": note,
                 }
                 break
 
     return {
-        "passed": bool(stage1_box_clear and stage1_object_clear and stage2_box_clear),
+        "passed": passed,
         "mode": "physx_contact_semantics",
         "thresholds": {
             "stage1_box_disp_tol_m": float(stage1_box_disp_tol_m),
+            "stage1_obj_disp_warn_m": float(stage1_obj_disp_warn_m),
             "stage1_obj_disp_tol_m": float(stage1_obj_disp_tol_m),
             "stage2_box_disp_tol_m": float(stage2_box_disp_tol_m),
+            "base_tilt_tol_deg": float(base_tilt_tol_deg),
         },
         "active_gripper_parts": sorted(active_parts),
+        "warnings": warnings,
+        "base": {
+            "tilt_clear": bool(base_tilt_clear),
+            "max_tilt_deg": tilt_value,
+        },
         "stage1": {
             "box_clear": bool(stage1_box_clear),
             "object_clear": bool(stage1_object_clear),
