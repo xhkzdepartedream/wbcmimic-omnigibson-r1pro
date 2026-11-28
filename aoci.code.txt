@@ -48,7 +48,9 @@ trajectory_records.py[SI6M]: F:Defines trajectory, run-context and archive-layou
 
 ===/<repository>/wbog/core/control/===
 __init__.py[SZ3T]: F:Declares the velocity QP package split into qp_config, qp_backends and whole_body_velocity_qp | R:- | A:control | S:Strategies opt-in; no import side effects
-whole_body_velocity_qp.py[KA6L]: F:Builds and solves a velocity-level whole-body QP with grouped config views, three presets, layered damping, inward limit recovery and posture regression | R:code:wbog/core/geometry/rigid_transforms.py | A:WholeBodyQpConfig,to_groups,from_groups,resolve_qp_preset,build_whole_body_velocity_problem,solve_whole_body_velocity | S:Every strategy stays opt-in so the default path remains bit-identical
+whole_body_velocity_qp.py[KA6M]: F:Assembles the velocity-level whole-body QP problem, exposes solve_whole_body_velocity and re-exports qp_config and qp_backends | R:code:wbog/core/control/qp_config.py,code:wbog/core/control/qp_backends.py | A:end_effector_pose_error,compute_manipulability_gradient,build_whole_body_velocity_problem,solve_whole_body_velocity | S:Re-exports qp_config and qp_backends symbols for backward-compatible imports
+qp_config.py[SI6M]: F:Defines the velocity kinematic protocol, flat and grouped QP configs, three presets and strategy validation | R:- | A:VelocityKinematicModel,SolverConfig,WholeBodyQpConfig,JointWeightConfig,resolve_qp_preset,validate_strategy_config | S:No solver imports; all 33 flat fields and defaults stay unchanged
+qp_backends.py[KA6S]: F:Wraps OSQP and optional DAQP solvers, backend dispatch and residual-checked velocity QP solve loop | R:code:wbog/core/control/qp_config.py | A:shared_osqp_backend,shared_daqp_backend,QP_BACKENDS,resolve_qp_backend,solve_velocity_qp | S:DAQP loads lazily when selected and needs .deps on PYTHONPATH
 
 ===/<repository>/wbog/core/geometry/===
 __init__.py[SZ3T]: F:Declares the backend-independent geometry layer | R:- | A:geometry | S:-
