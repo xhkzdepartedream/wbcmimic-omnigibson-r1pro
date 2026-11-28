@@ -81,15 +81,19 @@ def _joint_block_summary(q: np.ndarray, cols: tuple[int, ...]) -> dict[str, dict
 
 
 def _peak_to_peak(q: np.ndarray, cols: tuple[int, ...]) -> float:
-    """返回一组关节列的整体峰峰值（各列最大值 - 各列最小值）。
+    """返回各关节列峰峰值之和（每列先各自求 最大值 - 最小值，再逐列累加）。
+
+    按列求极差而不是跨列取全局极差：跨列全局极差会被“某个关节恰好覆盖整组最大/最小角”放大，
+    例如手腕某个关节角度整体偏移到大臂区间之外时，全局极差会把偏移量算成手腕运动量，
+    使 ``wrist_share`` 失真到 1.0；逐列求和只保留每个关节自身的运动幅度。
 
     输入: q 为 (T, 21) 关节角；cols 为要统计的列号。
-    输出: 峰峰值的标量（float）；列集合为空时返回 0.0。
+    输出: 各列峰峰值之和（float）；列集合为空时返回 0.0。
     """
     if not cols:
         return 0.0
     block = q[:, list(cols)]
-    return float(block.max() - block.min())
+    return float(np.sum(block.max(axis=0) - block.min(axis=0)))
 
 
 def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index: Any) -> None:

@@ -239,6 +239,52 @@ class PnpPhaseWaitTests(unittest.TestCase):
         self.assertEqual(groups["arm_right"]["indices"], list(range(14, 21)))
         self.assertEqual(posture["wrist_share"], {"left": 0.0, "right": 0.0})
 
+    def test_peak_to_peak_sums_per_column_instead_of_global_range(self):
+        """峰峰值必须逐列求极差再累加，不能被某列的全局极值放大。
+
+        输入: 大臂 4 列各摆 0.5 rad，手腕 3 列各摆 0.5 rad 但整体带 2.0 rad 偏移
+              （于是手腕覆盖了整条手臂的全局最大与最小角）。
+        输出: ``_peak_to_peak`` 对整臂返回 7×0.5 = 3.5，对腕部返回 3×0.5 = 1.5，
+              对应 ``wrist_share = 1.5 / 3.5 = 3/7``；旧实现（跨列全局极差）会得到 1.0。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        steps = 5
+        swing = np.linspace(-0.25, 0.25, steps)
+        q = np.zeros((steps, 21), dtype=float)
+        q[:, 7:11] = swing[:, None]
+        q[:, 11:14] = swing[:, None] + 2.0
+        whole = flow._peak_to_peak(q, tuple(range(7, 14)))
+        wrist = flow._peak_to_peak(q, tuple(range(11, 14)))
+        self.assertAlmostEqual(whole, 3.5, places=12)
+        self.assertAlmostEqual(wrist, 1.5, places=12)
+        self.assertAlmostEqual(wrist / whole, 3.0 / 7.0, places=12)
+        self.assertEqual(flow._peak_to_peak(q, ()), 0.0)
+
+    def test_wrist_share_ignores_global_offset_of_wrist_joints(self):
+        """端到端校验 ``posture.json::wrist_share`` 不被手腕关节的整体偏移污染。
+
+        输入: 10 步关节角，大臂 4 列各摆 0.5 rad、手腕 3 列各摆 0.5 rad 但整体偏移 +2.0 rad。
+        输出: ``wrist_share == {"left": 3/7, "right": 0.0}``（右侧全零故为 0.0）。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        steps = 10
+        swing = np.linspace(-0.25, 0.25, steps)
+        q = np.zeros((steps, 21), dtype=float)
+        q[:, 7:11] = swing[:, None]
+        q[:, 11:14] = swing[:, None] + 2.0
+        base = np.repeat(np.eye(4, dtype=float)[None, :, :], steps, axis=0)
+        with tempfile.TemporaryDirectory() as tmp:
+            flow.write_posture_artifacts(tmp, q, base, np.arange(steps))
+            with open(f"{tmp}/posture.json", encoding="utf-8") as handle:
+                posture = json.load(handle)
+        self.assertAlmostEqual(posture["wrist_share"]["left"], 3.0 / 7.0, places=12)
+        self.assertEqual(posture["wrist_share"]["right"], 0.0)
+        proximal = posture["groups"]["arm_left_proximal"]["joints"]
+        wrist = posture["groups"]["arm_left_wrist"]["joints"]
+        self.assertAlmostEqual(proximal["left_arm_joint1"]["peak_to_peak"], 0.5, places=12)
+        self.assertAlmostEqual(wrist["left_arm_joint5"]["peak_to_peak"], 0.5, places=12)
+        self.assertAlmostEqual(wrist["left_arm_joint5"]["start"], 1.75, places=12)
+
 
 if __name__ == "__main__":
     unittest.main()
