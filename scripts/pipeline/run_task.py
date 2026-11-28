@@ -103,6 +103,21 @@ def build_task_arguments(args: argparse.Namespace) -> list[str]:
     return argv
 
 
+def _strip_separator(extra: Sequence[str]) -> list[str]:
+    """去掉 ``parse_known_args`` 留在余参首位的字面 ``--``。
+
+    算法与依据:
+      · argparse 把首个 ``--`` 之后的参数全部当作位置参数，因此余参可能以 ``--`` 开头；
+        原样拼给下游 ``parse_args`` 会让下游把后面的选项误判为位置参数并报错。
+    输入: extra: ``parse_known_args`` 返回的余参序列。
+    输出: 去掉首个 ``--`` 后的新列表，不修改输入。
+    """
+    forwarded = list(extra)
+    if forwarded and forwarded[0] == "--":
+        forwarded = forwarded[1:]
+    return forwarded
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """命令行入口：解析通用参数、拼接透传参数并按任务分派。
 
@@ -124,7 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except UnknownTaskCliError as exc:
         print(f"run_task: {exc}", file=sys.stderr)
         return 2
-    return int(entry(build_task_arguments(args) + list(extra)))
+    return int(entry(build_task_arguments(args) + _strip_separator(extra)))
 
 
 if __name__ == "__main__":

@@ -7,11 +7,11 @@ __init__.py[SZ3T]: F:Declares the scripts package layout where pipeline, eval an
 
 ===/<repository>/scripts/eval/===
 __init__.py[SZ3T]: F:Declares the offline evaluation entry package whose live entry is assess_run | R:- | A:eval | S:Task specifics stay behind task_registry
-assess_run.py[EQ6T]: F:Dispatches offline assessment to the task named by --task and maps passed to the exit code | R:code:wbog/tasks/task_registry.py | A:main,build_parser | S:Unknown task exits 2; extra task flags pass after --
+assess_run.py[EQ6T]: F:Dispatches offline assessment to the task named by --task and maps passed to the exit code | R:code:wbog/tasks/task_registry.py | A:main,build_parser,_strip_separator | S:Unknown task exits 2; literal -- not forwarded
 
 ===/<repository>/scripts/pipeline/===
 __init__.py[SZ3T]: F:Declares the generation and replay entry conventions whose live entry is run_task | R:- | A:pipeline | S:Generic flags only; task args pass after --
-run_task.py[EW6S]: F:Forwards cross-task control flags to the task runner named by --task and passes extra flags after -- | R:code:wbog/tasks/task_registry.py,code:wbog/core/control/whole_body_velocity_qp.py | A:main,build_parser,build_task_arguments | S:Defaults mirror QP config; cap-base-linear stays unset unless given
+run_task.py[EW6S]: F:Forwards cross-task control flags to the task runner named by --task and passes extra flags after -- | R:code:wbog/tasks/task_registry.py,code:wbog/core/control/whole_body_velocity_qp.py | A:main,build_parser,build_task_arguments,_strip_separator | S:Defaults mirror QP; literal -- not forwarded
 
 ===/<repository>/scripts/tools/===
 __init__.py[SZ3T]: F:Declares the execution support subpackage whose live entry is export_video | R:- | A:tools | S:Export stays task-agnostic; no entity names

@@ -4,6 +4,7 @@
 以及 ``scripts/`` 目录零单任务关键字与注册表不发仿真依赖两条结构纪律。
 不启动 OmniGibson，也不真正编码视频。
 """
+import argparse
 import io
 import json
 import subprocess
@@ -150,6 +151,52 @@ class GenericScriptsCliTests(unittest.TestCase):
         self.assertNotIn("--cap-base-linear", argv)
         self.assertNotIn("--waist-weight", argv)
         self.assertEqual(argv[-2:], ["--task-option", "7"])
+
+    def test_separator_is_stripped_before_downstream_parsing(self):
+        """命令行带 ``--`` 分隔符时，字面 ``--`` 不进入下游 argv，下游能真解析选项。
+        输入: 两个入口都按 docstring 示例在 ``--`` 后跟真实选项。
+        输出: 转发列表无 ``--``；下游 argparse 把选项解析成属性而非位置参数。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        def downstream(*option_names):
+            parser = argparse.ArgumentParser(add_help=False)
+            for name in option_names:
+                parser.add_argument(name)
+            parser.add_argument("run_dir", nargs="?")
+            return parser
+
+        run_calls = {}
+
+        def run_entry(argv):
+            run_calls["parsed"] = downstream("--candidates-json").parse_args(argv)
+            return 0
+
+        with patch.object(run_task, "task_run_entry", return_value=run_entry):
+            code = run_task.main([
+                "--task", TASK_ID, "--out", "/tmp/x",
+                "--", "--candidates-json", "a.json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(run_calls["parsed"].candidates_json, "a.json")
+        self.assertIsNone(run_calls["parsed"].run_dir)
+
+        assess_calls = {}
+
+        def assess_entry(run_dir, argv):
+            assess_calls["parsed"] = downstream("--geom", "--out").parse_args(argv)
+            return task_registry.AssessmentOutcome(
+                payload={"passed": True}, out_path=assess_calls["parsed"].out,
+                passed=True)
+
+        with patch.object(assess_run, "task_assess_entry", return_value=assess_entry):
+            buffer = io.StringIO()
+            with redirect_stdout(buffer):
+                code = assess_run.main([
+                    "--task", TASK_ID, "/tmp/run",
+                    "--", "--geom", "g.json", "--out", "/tmp/o.json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(assess_calls["parsed"].geom, "g.json")
+        self.assertEqual(assess_calls["parsed"].out, "/tmp/o.json")
+        self.assertIsNone(assess_calls["parsed"].run_dir)
 
     def test_assess_run_dispatches_on_synthetic_run(self):
         """``assess_run`` 经注册表把合成运行目录交给真实任务评估器并透传 ``--geom``。

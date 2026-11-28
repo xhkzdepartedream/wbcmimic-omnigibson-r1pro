@@ -42,6 +42,21 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _strip_separator(extra: Sequence[str]) -> list[str]:
+    """去掉 ``parse_known_args`` 留在余参首位的字面 ``--``。
+
+    算法与依据:
+      · argparse 把首个 ``--`` 之后的参数全部当作位置参数，因此余参可能以 ``--`` 开头；
+        原样拼给下游 ``parse_args`` 会让下游把后面的选项误判为位置参数并报错。
+    输入: extra: ``parse_known_args`` 返回的余参序列。
+    输出: 去掉首个 ``--`` 后的新列表，不修改输入。
+    """
+    forwarded = list(extra)
+    if forwarded and forwarded[0] == "--":
+        forwarded = forwarded[1:]
+    return forwarded
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """命令行入口：分派离线评估、打印摘要并按判定结果给退出码。
 
@@ -63,7 +78,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except UnknownTaskCliError as exc:
         print(f"assess_run: {exc}", file=sys.stderr)
         return 2
-    forwarded = list(extra)
+    forwarded = _strip_separator(extra)
     if args.out is not None:
         forwarded += ["--out", str(args.out)]
     outcome = entry(args.run_dir, forwarded)
