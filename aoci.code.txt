@@ -6,14 +6,16 @@
 __init__.py[SZ3T]: F:Declares the scripts package layout where pipeline, eval and tools are the only entry subpackages | R:- | A:scripts | S:batch and checks subpackages removed 2026-11-27
 
 ===/<repository>/scripts/eval/===
-__init__.py[SZ3T]: F:Declares the read-only offline evaluation entry rule and records that only the package skeleton remains | R:- | A:eval | S:Skeleton only; entries stay read-only
+__init__.py[SZ3T]: F:Declares the offline evaluation entry package whose live entry is assess_run | R:- | A:eval | S:Task specifics stay behind task_registry
+assess_run.py[EQ6T]: F:Dispatches offline assessment to the task named by --task and maps passed to the exit code | R:code:wbog/tasks/task_registry.py | A:main,build_parser | S:Unknown task exits 2; extra task flags pass after --
 
 ===/<repository>/scripts/pipeline/===
-__init__.py[SZ3T]: F:Declares the generation and replay entry conventions and states that the package is an empty skeleton | R:- | A:pipeline | S:Skeleton only since the 2026-11-27 archive
+__init__.py[SZ3T]: F:Declares the generation and replay entry conventions whose live entry is run_task | R:- | A:pipeline | S:Generic flags only; task args pass after --
+run_task.py[EW6S]: F:Forwards cross-task control flags to the task runner named by --task and passes extra flags after -- | R:code:wbog/tasks/task_registry.py,code:wbog/core/control/whole_body_velocity_qp.py | A:main,build_parser,build_task_arguments | S:Defaults mirror QP config; cap-base-linear stays unset unless given
 
 ===/<repository>/scripts/tools/===
-__init__.py[SZ3T]: F:Declares the execution support subpackage whose only live entry is export_video | R:- | A:tools | S:Launchers moved to the 2026-11-27 archive
-export_video.py[EO4T]: F:Encodes captured frames to video and writes export metadata | R:- | A:main | S:Sparse recordings stay sparse; no frame interpolation is applied
+__init__.py[SZ3T]: F:Declares the execution support subpackage whose live entry is export_video | R:- | A:tools | S:Export stays task-agnostic; no entity names
+export_video.py[EO4M]: F:Resolves a run or frame directory into an MP4 and reports path, frame count, fps, md5 and size | R:code:wbog/data/media/rgb_video_export.py | A:export_video,main,build_parser,resolve_frame_source,resolve_fps,numbered_frames | S:Refuses to overwrite by default; multi-camera runs must name --camera
 
 ===/<repository>/wbog/===
 __init__.py[SZ3T]: F:Declares the reusable library layout: core, data and runtime by dependency direction, with evaluation and tasks at top level | R:- | A:wbog | S:flows archived; active code must not import it
@@ -26,7 +28,7 @@ contact_semantics.py[EV7M]: F:Evaluates two-stage PhysX contact semantics distin
 
 ===/<repository>/wbog/tasks/===
 __init__.py[SZ3T]: F:Declares the task implementation package and its lazy factories | R:- | A:tasks | S:-
-task_registry.py[AW5T]: F:Maps task types to component factories through an explicit table | R:- | A:load_task_components,register_task_components,registered_task_types | S:Unknown strategies raise before any simulation object is created
+task_registry.py[AW5M]: F:Maps task types to component factories and dispatches generic CLI entries to lazily imported task adapters | R:code:wbog/tasks/pnp_lunchbox/execution/run_augmented.py,code:wbog/tasks/pnp_lunchbox/assessment/collision.py | A:load_task_components,register_task_cli,registered_run_tasks,registered_assess_tasks,task_run_entry,task_assess_entry | S:Adapters import on demand; importing the registry starts no simulation
 
 ===/<repository>/wbog/tasks/close_drawer/===
 __init__.py[AW5T]: F:Assembles R05 close-drawer task components lazily, validating the strategy at assembly time | R:code:wbog/tasks/task_registry.py,code:wbog/core/contracts/task_hooks.py | A:build_close_drawer_components | S:The initialization strategy is validated at assembly, before any simulation object is created.
@@ -66,7 +68,7 @@ task_manifest.py[CL6M]: F:Loads and validates the task manifest from YAML into a
 ===/<repository>/wbog/data/media/===
 __init__.py[SZ3T]: F:Declares the media layer and its lazy heavy imports | R:- | A:media | S:-
 review_camera.py[KO4T]: F:Computes camera orientation quaternions for two conventions | R:code:wbog/core/geometry/rigid_transforms.py | A:look_at_quat_wxyz,usd_look_at_quat_wxyz | S:-
-rgb_video_export.py[KO5S]: F:Saves RGB frames per external camera and builds ffmpeg export commands with a derived encode rate | R:- | A:save_rgb_frame,save_camera_frames,describe_frame_pattern,encode_fps_from_capture,build_rgb_video_export_command | S:PIL is imported inside functions and no command is executed here; save_camera_frames collects per-camera errors instead of raising
+rgb_video_export.py[KO5S]: F:Saves RGB frames per external camera and builds ffmpeg export commands with a derived encode rate and frame pattern | R:- | A:save_rgb_frame,save_camera_frames,describe_frame_pattern,frame_pattern_for_first_file,encode_fps_from_capture,build_rgb_video_export_command | S:PIL is imported inside functions and no command is executed here; the pattern derives from the first file's digits
 
 ===/<repository>/wbog/data/storage/===
 __init__.py[SZ3T]: F:Declares the structured trajectory and evidence storage layer | R:- | A:storage | S:-
@@ -98,13 +100,13 @@ r1pro_robot_runtime.py[IR7L]: F:Reads measured R1Pro state and executes actions 
 scene_obstacles.py[RS6S]: F:Extracts fixed planar base-height obstacle AABBs from OmniGibson scenes while filtering dynamic objects and enclosing shells | R:code:wbog/core/geometry/planar_clearance.py | A:extract_planar_obstacles,aabb_min_max | S:Read-only scene scan; skips robot, excluded task objects, floor/ceiling categories and large enclosing shells
 
 ===/<repository>/wbog/tasks/pnp_lunchbox/===
-__init__.py[EG3T]: F:Exposes the PnP lunchbox package and re-exports phase, target and orchestration entry points | R:code:wbog/tasks/pnp_lunchbox/setup/phases.py,code:wbog/tasks/pnp_lunchbox/execution/controller.py,code:wbog/tasks/pnp_lunchbox/execution/orchestration.py,code:wbog/tasks/pnp_lunchbox/setup/source_path.py | A:build_delta_profile,detect_phase_steps,record_source_path,run_pnp_augmentation | S:Re-export only; importing must not load assets
+__init__.py[EG3T]: F:Exposes the PnP lunchbox package and re-exports phase, target and orchestration entry points | R:code:wbog/tasks/pnp_lunchbox/setup/phases.py,code:wbog/tasks/pnp_lunchbox/execution/orchestration.py | A:build_delta_profile,detect_phase_steps,record_source_path,run_pnp_augmentation | S:Re-export only; importing must not load assets
 _common.py[CG4T]: F:Provides PnP-local NumPy conversion, fixed arm order and shared prim-to-object mapping helpers | R:- | A:_numpy,_arm_targets,link_object_map,object_for_prim | S:Arm order is fixed to left then right; prim mapping uses longest-prefix matching
 README.md[SG5S]: F:Documents PnP lunchbox augmentation, correct environment setup and the four-stage task layout | R:code:wbog/tasks/pnp_lunchbox/candidates/screen.py,code:wbog/tasks/pnp_lunchbox/execution/run_augmented.py | A:setup,candidates,execution,assessment | S:Direct HDF5 replay with include_robot_control=False freezes the arms; this package is not wired into task_registry
 
 ===/<repository>/wbog/tasks/pnp_lunchbox/assessment/===
 __init__.py[EG2T]: F:Declares the PnP collision assessment subpackage for contact sampling and offline verdicts | R:- | A:- | S:-
-collision.py[TQ7L]: F:Samples PhysX contacts read-only and judges two-stage collisions via generic contact semantics or offline OBB fallback | R:code:wbog/core/geometry/oriented_boxes.py,code:wbog/evaluation/contact_semantics.py,code:wbog/data/storage/json_files.py | A:sample_pnp_contacts,assess_run_collisions,_load_record,_phase_indices,_geometry_assess,main | S:PhysX mode delegates to contact_semantics and picks the earliest step across contact and displacement violations
+collision.py[TQ7L]: F:Samples PhysX contacts read-only and judges two-stage collisions via generic contact semantics or offline OBB fallback | R:code:wbog/core/geometry/oriented_boxes.py,code:wbog/evaluation/contact_semantics.py,code:wbog/data/storage/json_files.py,code:wbog/tasks/task_registry.py | A:sample_pnp_contacts,assess_run_collisions,assess_with_overrides,_assess_from_args,_geometry_assess,main | S:PhysX mode delegates to contact_semantics; assess_with_overrides returns AssessmentOutcome for the registry adapter
 
 ===/<repository>/wbog/tasks/pnp_lunchbox/candidates/===
 __init__.py[EG2T]: F:Declares the PnP candidate screening subpackage | R:- | A:- | S:-

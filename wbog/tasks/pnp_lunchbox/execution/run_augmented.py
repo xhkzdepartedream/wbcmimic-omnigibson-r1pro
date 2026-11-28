@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import time
+from typing import Sequence
 
 import torch
 
@@ -51,7 +52,15 @@ def _load_candidates(path: str, tags: str | None, use_all: bool) -> tuple[list[d
     return proposals, counter
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
+    """解析参数、建环境并执行一次 PnP 候选增广。
+
+    输入: argv: 参数列表；None 时读 ``sys.argv``。
+    输出: 无返回值（推送到标准输出的 JSON 摘要即结果）。
+    失败行为:
+      · 运行目录已存在且非空、无可用相机、候选 JSON 缺 tag 时抛 ``SystemExit`` / ``ValueError``；
+        仿真异常原样上抛，并在 ``finally`` 里关闭环境。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hdf5", default="/home/binjie/pnp_stage/episode_00120020.hdf5")
     parser.add_argument("--out", default=None, help="新运行目录；默认按时间戳生成")
@@ -101,7 +110,7 @@ def main() -> None:
                         help="任务 YAML；含 base_follow_camera 与固定世界系 review_camera")
     parser.add_argument("--camera", choices=("base", "world"), default="base",
                         help="回放取帧相机；默认随底盘 540x540，world 为固定世界机位")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     out_dir = args.out or time.strftime("outputs/runs/pnp_tabletop_augmented_%Y%m%d_%H%M%S")
     if os.path.exists(out_dir) and os.listdir(out_dir):
@@ -206,4 +215,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

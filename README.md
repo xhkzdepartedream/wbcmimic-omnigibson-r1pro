@@ -18,10 +18,11 @@ wbcmimic_og/
 ├── README.md                    本文件
 ├── wbog/                        分层实现，见「代码分层」
 ├── scripts/                     命令入口，全部用 python -m scripts.<子包>.<module>
-│   ├── pipeline/                生成与回放入口（阶段 1 归档后仅留包骨架，阶段 2 重建）
-│   ├── eval/                    离线检查与验收入口（同上，仅留包骨架）
-│   └── tools/                   执行外围工具，当前只有 export_video.py
-│      （scripts/ 只放任务无关入口；单任务实验的入口放 wbog/tasks/<任务名>/）
+│   ├── pipeline/                run_task.py：按任务注册表分派执行（通用参数 + `--` 透传）
+│   ├── eval/                    assess_run.py：按任务注册表分派离线评估
+│   └── tools/                   export_video.py：任务无关满帧 MP4 导出与 md5 摘要
+│      （scripts/ 只放任务无关入口，不出现单任务实体名或专属参数；
+│        单任务实现放 wbog/tasks/<任务名>/，入口在此薄壳分派）
 ├── deprecated/                  历史归档：房间级实验、早期 A/B/C 组台架自检，以及第一代
 │                                close_drawer 管道（legacy_close_drawer_pipeline_20261127/）
 ├── configs/                     platform／seeds／tasks／sweeps
@@ -40,7 +41,15 @@ wbcmimic_og/
 ```bash
 P=/home/binjie/anaconda3/envs/behavior/bin/python
 
-# 单个运行导出视频（scripts/ 当前唯一在用的入口）
+# 通用执行入口：通用控制参数在此，任务专属参数放 -- 之后原样透传
+$P -m scripts.pipeline.run_task --list-tasks
+$P -m scripts.pipeline.run_task --task pnp_lunchbox --out outputs/runs/<运行> -- --candidates-json <json>
+
+# 通用离线评估入口（--list-tasks 看支持的任务；退出码 0 = 通过，1 = 不通过）
+$P -m scripts.eval.assess_run --list-tasks
+$P -m scripts.eval.assess_run --task pnp_lunchbox outputs/runs/<运行> -- --geom <geom.json>
+
+# 视频导出：run 目录、frames/<cam>/ 目录或纯帧目录都可，输出 JSON 含帧数与 md5
 $P -m scripts.tools.export_video outputs/runs/<运行>
 
 # 全量测试（本地无 pytest 依赖时也可用标准库 discover）
@@ -50,7 +59,7 @@ $P -m unittest discover -s tests
 第一代 close_drawer 的五条 CLI（生成、源回放、独立回放、初态批筛、离线三道门）与位置扫描入口
 连同其 `wbog/flows/` 实现已于 2026-11-27 归档到
 [`deprecated/legacy_close_drawer_pipeline_20261127/`](deprecated/legacy_close_drawer_pipeline_20261127/README.md)，
-命令原文与回退方式见该归档 README；阶段 2 在新分层上重建入口。
+命令原文与回退方式见该归档 README；新分层上的通用入口见「离线评估与 CLI 入口」一节。
 
 启动器把配置、stdout、launcher 日志、PID 和 `exit_code` 写在 `outputs/runs/<name>/`，并用 `run_reservation.json`
 里的令牌原子预留运行目录；同名运行的再次调用会被拒绝，已有目录既不复用也不覆写。
@@ -132,7 +141,7 @@ $P -m unittest discover -s tests
 | `wbog/tasks/` | `wbog/tasks/close_drawer/scene_binding.py` | 关抽屉插件第 1 块：按角色绑定柜体与左抽屉，每步采集抽屉开度 `cabinet_q`、位姿、谓词与手部接触事件，并编码输出字典。 | **新增子任务时仿照编写** |
 | `wbog/tasks/` | `wbog/tasks/close_drawer/initialization.py` | 关抽屉插件第 2 块：采集挪动前基线、生成“单移柜体”或“柜体+柜内成员+机器人整组搬移”计划、执行撞墙与 2 mm 静置体检。 | **调整初态采样与体检逻辑时修改** |
 | `wbog/tasks/` | `wbog/tasks/close_drawer/trajectory_assessment.py` | 关抽屉插件第 3 块：纯 CPU 离线裁判，按 R05 的“5 项过程指标 + 1 项终点指标”搜索连续接触合格窗口。 | **修改任务业务合格判据时修改** |
-| `wbog/tasks/` | `wbog/tasks/pnp_lunchbox/` | PnP 初始位姿增广任务包（实验实现，暂未接 `task_registry` / `TaskHooks`）：环境与相机、源路径解码、`D(k)` 剖面、候选初态检查、QP 执行、几何筛查。入口 `python -m wbog.tasks.pnp_lunchbox.execution.run_augmented`，说明见包内 `README.md`。 | **只在改 PnP 实验时修改** |
+| `wbog/tasks/` | `wbog/tasks/pnp_lunchbox/` | PnP 初始位姿增广任务包（实验实现，已登记执行／评估适配器，`TaskHooks` 角色清单仍未接）：环境与相机、源路径解码、`D(k)` 剖面、候选初态检查、QP 执行、几何筛查。可直接跑 `python -m wbog.tasks.pnp_lunchbox.execution.run_augmented`，也可经通用入口 `python -m scripts.pipeline.run_task --task pnp_lunchbox`／`python -m scripts.eval.assess_run --task pnp_lunchbox`；说明见包内 `README.md`。 | **只在改 PnP 实验时修改** |
 
 ### 3. 数学控制内核与媒体导出（`wbog/core/geometry/`、`wbog/core/control/`、`wbog/runtime/robots/`、`wbog/data/media/`）
 
@@ -147,7 +156,7 @@ $P -m unittest discover -s tests
 | `wbog/runtime/robots/` | `wbog/runtime/robots/r1pro_action_mapping.py` | 21 维全身速度 → 23 维环境动作映射：底盘按 `±[0.75, 0.75, 1.0]` 归一化，上身 18 关节基于当前实测关节角做单步积分 $q + \dot{q}\Delta t$，拼入 2 维夹爪。 | 不用改 |
 | `wbog/core/control/` | `wbog/core/control/whole_body_velocity_qp.py` | 33 变量速度级全身 QP 求解器：按当前位置误差计算动态松弛权重 $k = \min(1/\max(e_t, 0.001)^4, \text{cap})$，组装 $P, q, A, l, u$ 并调用 OSQP。 | **调整 QP 目标权重、动态 $k$ 公式或约束时修改** |
 | 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/flows/pipelines/` | 第一代四条主管道（WBC 增广生成、源示范回放、新进程独立回放、单会话初态批筛）及其配套支撑，2026-11-27 整体移出主干，只读参考，不参与运行与默认测试。 | 不修改；重建时迁回新分层 |
-| `wbog/data/media/` | `wbog/data/media/review_camera.py`<br/>`wbog/data/media/rgb_video_export.py` | 计算外部审阅相机朝向四元数、保存单帧 PNG 并构造 FFmpeg 命令合成 30 fps 的 `contact_rollout.mp4`。 | 不用改 |
+| `wbog/data/media/` | `wbog/data/media/review_camera.py`<br/>`wbog/data/media/rgb_video_export.py` | 计算外部审阅相机朝向四元数、保存单帧 PNG 并构造 FFmpeg 命令合成 30 fps 的 `contact_rollout.mp4`；`build_rgb_video_export_command` 可显式传 `input_pattern`，缺省按首帧位数推导 `%05d`／`%08d`。 | 不用改 |
 
 ### 4. 离线评估与 CLI 入口（`wbog/evaluation/`、`scripts/`）
 
@@ -155,8 +164,10 @@ $P -m unittest discover -s tests
 |---|---|---|
 | `wbog/evaluation/` | `wbog/evaluation/trajectory_integrity.py` | **离线第一道门（结构与映射安检）**：校验 $N$ 个动作配 $N+1$ 个状态、无非有限值，并验算 21→23 维动作单步积分无偏差。 |
 | `wbog/evaluation/` | `wbog/evaluation/run_acceptance.py` | **离线第三道门（生成+回放综合验收）**：汇总生成完成态、第一道门结构检查、第二道门 R05 接触打分及独立回放末帧跟踪误差，写出 `acceptance.json`。 |
-| 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/flows/batch/`<br/>`deprecated/legacy_close_drawer_pipeline_20261127/scripts/` | 第一代位置扫描状态机与全部旧 CLI（启动器、四条主管道薄壳、离线三道门、扫描入口）。2026-11-27 移出主干；`scripts/` 主干只留 `pipeline/`、`eval/`、`tools/` 三个包文件与 `tools/export_video.py`。 |
-| `scripts/tools/` | `scripts/tools/export_video.py` | **视频导出入口**：把一次运行保存的帧编码成 MP4，是当前唯一在用的命令行入口。 |
+| 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/flows/batch/`<br/>`deprecated/legacy_close_drawer_pipeline_20261127/scripts/` | 第一代位置扫描状态机与全部旧 CLI（启动器、四条主管道薄壳、离线三道门、扫描入口）。2026-11-27 移出主干；`scripts/` 主干只留 `pipeline/`、`eval/`、`tools/` 三个包与阶段 2 重建的三个薄入口。 |
+| `scripts/pipeline/` | `scripts/pipeline/run_task.py` | **通用执行入口**：按 `--task` 经 `wbog/tasks/task_registry.py` 分派到任务 runner，顶层只暴露跨任务通用参数（QP 后端、权重、底盘封顶、避障、录帧），默认值与 `WholeBodyQpConfig`／`SolverConfig` 一致；`--cap-base-linear` 缺省不传，避免覆盖任务自身线速基线。任务专属参数写在 `--` 之后。 |
+| `scripts/eval/` | `scripts/eval/assess_run.py` | **通用离线评估入口**：按 `--task` 经同一注册表分派到任务评估适配器，退出码 0／1 表通过与不通过，`--` 之后透传任务参数（如 `--geom`、`--out`）。 |
+| `scripts/tools/` | `scripts/tools/export_video.py` | **视频导出入口**：`source` 可为 run 目录（自动识别 `frames/<cam>/`，多相机需 `--camera`）或纯帧目录；帧率取 `--fps` → `camera.json::encode_fps` → `video_capture.json` → 30.0；已有输出默认拒绝覆盖（`--overwrite`），打印 `path/frame_count/fps/md5/bytes/camera`。 |
 
 ### 5. 常见开发与实验改码速查表
 

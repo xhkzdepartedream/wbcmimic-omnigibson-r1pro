@@ -25,6 +25,7 @@ from wbog.core.geometry.oriented_boxes import (
 )
 from wbog.data.storage.json_files import write_json
 from wbog.evaluation.contact_semantics import evaluate_two_stage_contact_semantics
+from wbog.tasks.task_registry import AssessmentOutcome
 from .._common import link_object_map, object_for_prim
 
 GRIPPER_HALF_EXTENTS_M = (0.05, 0.05, 0.05)
@@ -477,30 +478,72 @@ def assess_run_collisions(
     }
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """命令行入口：对单个 PnP run 做两阶段碰撞判定并打印摘要。"""
-    parser = argparse.ArgumentParser(description="PnP 运行碰撞离线裁判")
-    parser.add_argument("run_dir", help="包含 trajectory.npz 的运行目录")
+def _add_assess_arguments(parser: argparse.ArgumentParser) -> None:
+    """给评估参数解析器加上几何与阶段覆盖选项，供本模块 CLI 与任务注册器共用。
+
+    输入: parser: 待追加选项的解析器。
+    输出: 无返回值，直接修改解析器。
+    失败行为: 选项重复添加时由 argparse 抛 ``ArgumentError``。
+    """
     parser.add_argument("--geom", default=None, help="场景几何 JSON（无 PhysX 接触时的回退模式必需）")
     parser.add_argument("--close-start", type=int, default=None, help="覆盖阶段边界 close_start")
     parser.add_argument("--grasp-step", type=int, default=None, help="覆盖抓起步 grasp_step")
     parser.add_argument("--release-step", type=int, default=None, help="覆盖释放步 release_step")
     parser.add_argument("--out", default=None, help="输出 JSON 路径，默认 <run_dir>/collision_assessment.json")
-    args = parser.parse_args(argv)
 
+
+def _assess_from_args(run_dir: str, args: argparse.Namespace) -> AssessmentOutcome:
+    """按已解析参数执行一次两阶段碰撞判定并落盘。
+
+    输入: run_dir: 运行目录；args: 含 ``geom`` / ``close_start`` / ``grasp_step`` /
+      ``release_step`` / ``out`` 的解析结果。
+    输出: 返回含判定字典、落盘路径与是否通过的 ``AssessmentOutcome``。
+    失败行为: 几何文件不可读、缺几何且无接触记录、轨迹字段缺失时抛 ``OSError`` / ``ValueError``。
+    """
     geometry = None
     if args.geom:
         with open(args.geom, encoding="utf-8") as handle:
             geometry = json.load(handle)
     result = assess_run_collisions(
-        args.run_dir, geometry=geometry,
+        run_dir, geometry=geometry,
         close_start=args.close_start, grasp_step=args.grasp_step,
         release_step=args.release_step)
-    out_path = args.out or f"{args.run_dir.rstrip('/')}/collision_assessment.json"
+    out_path = args.out or f"{run_dir.rstrip('/')}/collision_assessment.json"
     write_json(out_path, result)
+    return AssessmentOutcome(payload=result, out_path=out_path, passed=bool(result["passed"]))
+
+
+def assess_with_overrides(run_dir: str, argv: Sequence[str] = ()) -> AssessmentOutcome:
+    """接受透传参数执行离线判定，供 ``scripts/eval/assess_run.py`` 经注册表调用。
+
+    输入:
+      · run_dir: 待评估运行目录。
+      · argv: 评估专属参数，与 ``main`` 的同名选项一致（``--geom`` 等）。
+    输出: 返回 ``AssessmentOutcome``，其中 ``passed`` 直接取自判定字典。
+    失败行为: 参数不认识、几何文件不可读或轨迹字段缺失时抛 ``SystemExit`` / ``OSError`` / ``ValueError``。
+    """
+    parser = argparse.ArgumentParser(prog="pnp_lunchbox assess", add_help=False)
+    _add_assess_arguments(parser)
+    return _assess_from_args(run_dir, parser.parse_args(list(argv)))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """命令行入口：对单个 PnP run 做两阶段碰撞判定并打印摘要。
+
+    输入: argv: 参数列表；None 时读 ``sys.argv``。
+    输出: 固定返回 0（保持旧入口行为）；判定结论看打印的 ``passed`` 与落盘 JSON。
+    失败行为: 参数或轨迹非法时由 argparse 与 ``assess_run_collisions`` 抛异常。
+    """
+    parser = argparse.ArgumentParser(description="PnP 运行碰撞离线裁判")
+    parser.add_argument("run_dir", help="包含 trajectory.npz 的运行目录")
+    _add_assess_arguments(parser)
+    args = parser.parse_args(argv)
+
+    outcome = _assess_from_args(args.run_dir, args)
     summary = {
-        "out": out_path, "passed": result["passed"], "mode": result["mode"],
-        "first_collision": result["first_collision"],
+        "out": outcome.out_path, "passed": outcome.passed,
+        "mode": outcome.payload["mode"],
+        "first_collision": outcome.payload["first_collision"],
     }
     print(json.dumps(summary, ensure_ascii=False))
     return 0

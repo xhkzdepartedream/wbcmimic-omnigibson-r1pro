@@ -1,0 +1,232 @@
+"""跨任务通用入口与任务注册表的离线单元测试。
+
+覆盖两个入口的 ``--list-tasks`` / 未知任务退出码 / 通用参数默认值与透传行为、注册表查询，
+以及 ``scripts/`` 目录零单任务关键字与注册表不发仿真依赖两条结构纪律。
+不启动 OmniGibson，也不真正编码视频。
+"""
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+from scripts.eval import assess_run
+from scripts.pipeline import run_task
+from wbog.core.control.whole_body_velocity_qp import SolverConfig, WholeBodyQpConfig
+from wbog.tasks import task_registry
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+TASK_ID = "pnp_lunchbox"
+
+FORBIDDEN_TOKENS = (
+    "sandwich", "board", "box", "drawer", "cabinet_q", "clip", "lunchbox",
+)
+"""``scripts/`` 内禁止出现的单任务实体名。"""
+
+FORBIDDEN_OPTIONS = (
+    "--hdf5", "--candidates-json", "--tags", "--object", "--counter",
+    "--settle-steps", "--wait-steps", "--review-camera-config",
+    "--skip-baseline", "--baseline-only",
+)
+"""``scripts/`` 内禁止出现的单任务专属选项名。"""
+
+ARCHIVE_REFERENCE = "deprecated/legacy_close_drawer_pipeline_20261127"
+"""归档目录名自带旧任务实体名，扫描前整体剔除，只保留作为指针的路径。"""
+
+
+def flag_value(argv, flag):
+    """返回参数列表中 ``flag`` 之后紧跟的取值。"""
+    return argv[argv.index(flag) + 1]
+
+
+def assert_poses(position):
+    """生成一个平移为 ``position`` 的 4x4 位姿。"""
+    pose = np.eye(4)
+    pose[:3, 3] = position
+    return pose
+
+
+def write_synthetic_run(run_dir, geometry_path, frames=3):
+    """写一个只含几何回退所需数组的合成运行目录。
+
+    几何 JSON 里的盒体 AABB 决定盒子的世界位置（几何回退不用 ``box_pose`` 定位盒子，
+    只用它算位移），因此盒子摆在 x≈1.05 m，机械臂与夹爪留在原点，二者不接触。
+    """
+    run_dir.mkdir(parents=True, exist_ok=True)
+    identity = np.tile(np.eye(4), (frames, 1, 1))
+    box = np.tile(assert_poses([1.0, 0.0, 0.0]), (frames, 1, 1))
+    np.savez(
+        run_dir / "trajectory.npz",
+        measured_eef=np.stack([identity, identity], axis=1),
+        object_pose=identity,
+        box_pose=box,
+        source_index=np.arange(frames),
+    )
+    (run_dir / "record.json").write_text(json.dumps({"close_start": 2}), encoding="utf-8")
+    geometry_path.write_text(json.dumps({
+        "club_sandwich_209": {"aabb_min": [-0.05, -0.05, -0.05],
+                              "aabb_max": [0.05, 0.05, 0.05]},
+        "packing_box_210": {"aabb_min": [0.95, -0.1, -0.05],
+                            "aabb_max": [1.15, 0.1, 0.05]},
+    }), encoding="utf-8")
+
+
+class GenericScriptsCliTests(unittest.TestCase):
+    """两个通用入口的分派、默认值与退出码测试。"""
+
+    def test_list_tasks_lists_registered_task(self):
+        """两个入口的 ``--list-tasks`` 打出已注册任务并返回 0。
+        输入: 无参数依赖。
+        输出: 标准输出含已注册任务名，退出码为 0。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        for module in (run_task, assess_run):
+            buffer = io.StringIO()
+            with redirect_stdout(buffer):
+                code = module.main(["--list-tasks"])
+            self.assertEqual(code, 0)
+            self.assertIn(TASK_ID, buffer.getvalue())
+
+    def test_unknown_task_exits_two(self):
+        """未注册任务给出可读错误并以退出码 2 结束。
+        输入: ``--task nope``。
+        输出: 退出码 2。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(run_task.main(["--task", "nope"]), 2)
+            self.assertEqual(
+                assess_run.main(["--task", "nope", directory]), 2)
+
+    def test_run_task_defaults_mirror_qp_config(self):
+        """通用参数的默认值与 ``WholeBodyQpConfig`` / ``SolverConfig`` 完全一致。
+        输入: 空命令行解析结果。
+        输出: 逐项相等；两个“缺省不传”的选项保持 None。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        args = run_task.build_parser().parse_args([])
+        config = WholeBodyQpConfig()
+        self.assertEqual(args.qp_backend, SolverConfig().backend)
+        self.assertEqual(args.manipulability_weight, config.manipulability_weight)
+        self.assertEqual(args.base_weight_cap, config.base_weight_cap)
+        self.assertEqual(args.base_weight, config.y_weight)
+        self.assertEqual(args.waist_weight, config.waist_weight)
+        self.assertIsNone(args.cap_base_linear)
+        for name in ("approach_replay", "avoid_base_obstacles", "lock_base",
+                     "no_track_left", "no_track_right", "save_all_frames"):
+            self.assertFalse(getattr(args, name))
+
+    def test_run_task_forwards_common_and_extra_arguments(self):
+        """通用参数按统一拼写转发，缺省不传项不出现，``--`` 之后原样透传。
+        输入: 带 ``--out`` / ``--lock-base`` / 透传参数的命令行。
+        输出: 记录到的 argv 顺序与内容符合约定。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        recorded = {}
+
+        def entry(argv):
+            recorded["argv"] = list(argv)
+            return 0
+
+        with patch.object(run_task, "task_run_entry", return_value=entry):
+            code = run_task.main([
+                "--task", TASK_ID, "--out", "/tmp/x", "--lock-base",
+                "--", "--task-option", "7"])
+        self.assertEqual(code, 0)
+        argv = recorded["argv"]
+        self.assertEqual(argv[:2], ["--out", "/tmp/x"])
+        self.assertEqual(flag_value(argv, "--qp-backend"), "osqp")
+        self.assertEqual(float(flag_value(argv, "--manipulability-weight")), 1.0)
+        self.assertEqual(float(flag_value(argv, "--base-weight-cap")), 1000.0)
+        self.assertEqual(float(flag_value(argv, "--base-weight")), 0.01)
+        self.assertEqual(float(flag_value(argv, "--base-radius")), 0.40)
+        self.assertIn("--lock-base", argv)
+        self.assertNotIn("--cap-base-linear", argv)
+        self.assertNotIn("--waist-weight", argv)
+        self.assertEqual(argv[-2:], ["--task-option", "7"])
+
+    def test_assess_run_dispatches_on_synthetic_run(self):
+        """``assess_run`` 经注册表把合成运行目录交给真实任务评估器并透传 ``--geom``。
+        输入: 只含几何回退数组的合成运行目录。
+        输出: 退出码 0，落盘 JSON 的 passed 为真。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "run"
+            geometry = Path(directory) / "geom.json"
+            out = Path(directory) / "assess.json"
+            write_synthetic_run(run_dir, geometry)
+            buffer = io.StringIO()
+            with redirect_stdout(buffer):
+                code = assess_run.main([
+                    "--task", TASK_ID, str(run_dir),
+                    "--", "--geom", str(geometry), "--out", str(out)])
+            self.assertEqual(code, 0)
+            payload = json.loads(out.read_text(encoding="utf-8"))
+            self.assertTrue(payload["passed"])
+            self.assertEqual(payload["mode"], "offline_geometry_fallback")
+            self.assertIn('"passed": true', buffer.getvalue())
+
+    def test_scripts_directory_has_no_task_specific_names(self):
+        """``scripts/`` 内不出现单任务实体名或单任务专属选项。
+        输入: 递归读取 ``scripts/**/*.py``。
+        输出: 命中列表为空。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        offenders = []
+        for path in sorted((PROJECT_ROOT / "scripts").rglob("*.py")):
+            text = path.read_text(encoding="utf-8").replace(ARCHIVE_REFERENCE, "")
+            for token in FORBIDDEN_TOKENS + FORBIDDEN_OPTIONS:
+                if token in text:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)}: {token}")
+        self.assertEqual(offenders, [])
+
+
+class TaskRegistryCliTests(unittest.TestCase):
+    """注册表的登记内容、查询错误与导入副作用测试。"""
+
+    def test_registered_entries(self):
+        """执行与评估适配器各登记一个任务，且二者一致。
+        输入: 导入后的注册表。
+        输出: 两个列表都只含已接入的任务。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        self.assertEqual(task_registry.registered_run_tasks(), (TASK_ID,))
+        self.assertEqual(task_registry.registered_assess_tasks(), (TASK_ID,))
+        self.assertTrue(callable(task_registry.task_run_entry(TASK_ID)))
+        self.assertTrue(callable(task_registry.task_assess_entry(TASK_ID)))
+
+    def test_unknown_entry_raises(self):
+        """查询未登记任务抛 ``UnknownTaskCliError`` 并列出已登记任务。
+        输入: 未登记的任务标识。
+        输出: 异常消息含已登记任务名。
+        失败行为: 断言不成立时由 assert 抛 AssertionError。
+        """
+        for lookup in (task_registry.task_run_entry, task_registry.task_assess_entry):
+            with self.assertRaises(task_registry.UnknownTaskCliError) as raised:
+                lookup("absent_task")
+            self.assertIn(TASK_ID, str(raised.exception))
+
+    def test_registry_import_does_not_load_simulation(self):
+        """导入注册表不加载 omnigibson 等仿真依赖。
+        输入: 子进程内单独导入注册表。
+        输出: 子进程退出码 0。
+        失败行为: 子进程非零退出时断言失败并打印其输出。
+        """
+        code = (
+            "import sys; import wbog.tasks.task_registry; "
+            "assert 'omnigibson' not in sys.modules, 'omnigibson 随注册表被导入'")
+        completed = subprocess.run(
+            [sys.executable, "-c", code], cwd=PROJECT_ROOT,
+            capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

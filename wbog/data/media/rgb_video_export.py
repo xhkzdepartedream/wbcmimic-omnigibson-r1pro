@@ -1,8 +1,9 @@
 """RGB 单帧保存与视频导出命令构造。
 
-本模块承接旧 ``util.save_rgb`` 与 ``scripts/tools/export_video.py`` 的命令构造部分：
+本模块承接旧 ``util.save_rgb`` 与旧 ``scripts/tools/export_video.py`` 的命令构造部分：
 ``save_rgb_frame`` 保存单帧；``build_rgb_video_export_command`` 只构造把抓到的帧按
-记录节奏编码成视频的 ffmpeg 参数列表，ffmpeg 执行仍留在 CLI。
+记录节奏编码成视频的 ffmpeg 参数列表，ffmpeg 执行仍留在 CLI。输入帧模式默认按首帧
+文件名的补零位数推导，避免 ``save_camera_frames`` 的 ``%05d.png`` 与实际模式不符。
 重量级依赖（PIL）在函数内 import，本模块不创建仿真环境、不执行命令。
 """
 from __future__ import annotations
@@ -74,11 +75,27 @@ def save_camera_frames(
     return errors
 
 
+def frame_pattern_for_first_file(path: str | Path) -> str:
+    """按首帧文件名的数字部分推导 ffmpeg 的输入帧模式。
+
+    算法与依据:
+      · ffmpeg 的 image2 解复用器要求输入模式本身就带补零位数，位数写错会把
+        ``00012.png`` 解析成第 12 帧以外的文件名，故位数必须与实际文件名一致。
+    输入: path: 首帧图片路径。
+    输出: 返回 ``%0<N>d.png``；文件名主干不是纯数字时回退 ``%08d.png``。
+    失败行为: 本函数不做 I/O，正常路径不抛异常。
+    """
+    stem = Path(path).stem
+    digits = len(stem) if stem.isdigit() else 0
+    return f"%0{digits}d.png" if digits else "%08d.png"
+
+
 def build_rgb_video_export_command(
     image_files: Sequence[str | Path],
     output: str | Path,
     fps: float,
     capture: Mapping[str, object] | None = None,
+    input_pattern: str | None = None,
 ) -> list[str]:
     """构造 ffmpeg 视频编码命令参数列表。
 
@@ -87,6 +104,7 @@ def build_rgb_video_export_command(
       · output: 输出视频路径。
       · fps: 编码帧率；大于 0。
       · capture: 可选采集元数据，含 ``control_dt`` 与 ``frame_stride``。
+      · input_pattern: 可选输入帧模式；缺省按 ``image_files[0]`` 的补零位数推导。
     输出: 返回可直接交给 ffmpeg 的参数列表，帧文件按序号拼接。
     失败行为: ``image_files`` 为空、fps 非正或 capture 元数据字段非法时抛 ``ValueError``。
     """
@@ -109,7 +127,7 @@ def build_rgb_video_export_command(
         "-framerate",
         str(fps),
         "-i",
-        "%08d.png",
+        input_pattern or frame_pattern_for_first_file(files[0]),
         "-c:v",
         "libx264",
         "-pix_fmt",
