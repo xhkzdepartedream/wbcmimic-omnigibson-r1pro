@@ -47,7 +47,7 @@ task_hooks.py[SI7L]: F:Defines task runtime, initializer and evaluator protocols
 trajectory_records.py[SI6M]: F:Defines trajectory, run-context and archive-layout contracts plus a shared RunContext factory | R:- | A:TrajectoryArrays,RunContext,TaskArtifactLayout,TrajectoryRecorder,make_run_context,merge_execution_summary | S:make_run_context is the sole constructor for source, generation and replay. Replay identity fields come from the saved generation context, which also carries the real controller_contract.
 
 ===/<repository>/wbog/core/control/===
-__init__.py[SZ3T]: F:Declares the velocity-level whole-body QP layer with four grouped config views, presets and optional daqp backend | R:- | A:control | S:All new strategies off; flat fields unchanged
+__init__.py[SZ3T]: F:Declares the velocity QP package split into qp_config, qp_backends and whole_body_velocity_qp | R:- | A:control | S:Strategies opt-in; no import side effects
 whole_body_velocity_qp.py[KA6L]: F:Builds and solves a velocity-level whole-body QP with grouped config views, three presets, layered damping, inward limit recovery and posture regression | R:code:wbog/core/geometry/rigid_transforms.py | A:WholeBodyQpConfig,to_groups,from_groups,resolve_qp_preset,build_whole_body_velocity_problem,solve_whole_body_velocity | S:Every strategy stays opt-in so the default path remains bit-identical
 
 ===/<repository>/wbog/core/geometry/===
