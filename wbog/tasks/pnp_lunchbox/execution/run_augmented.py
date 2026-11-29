@@ -27,6 +27,7 @@ from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw  # noqa: E40
 from wbog.data.storage.behavior_hdf5_demonstrations import (  # noqa: E402
     load_hdf5_episode_arrays,
     load_hdf5_episode_states,
+    load_hdf5_prefix_states,
 )
 from wbog.tasks.pnp_lunchbox import run_pnp_augmentation  # noqa: E402
 from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime  # noqa: E402
@@ -155,11 +156,16 @@ def main(argv: Sequence[str] | None = None) -> None:
             raise SystemExit("没有可用展示相机，无法保留关键帧")
         if args.source_mode == "hdf5_states":
             actions, hdf5_states = load_hdf5_episode_states(args.hdf5, args.start, args.end)
-            state = hdf5_states[0]
+            if args.start > 0:
+                # 增量 state_size 场景下从 f=0 累积恢复到 start，确保已休眠物体位姿与真值完全一致。
+                for prefix_state in load_hdf5_prefix_states(args.hdf5, args.start):
+                    og.sim.load_state(torch.tensor(prefix_state, dtype=torch.float32), serialized=True)
+            else:
+                og.sim.load_state(torch.tensor(hdf5_states[0], dtype=torch.float32), serialized=True)
         else:
             actions, state = load_hdf5_episode_arrays(args.hdf5, args.start, args.end)
             hdf5_states = None
-        og.sim.load_state(torch.tensor(state, dtype=torch.float32), serialized=True)
+            og.sim.load_state(torch.tensor(state, dtype=torch.float32), serialized=True)
         sandwich = next(obj for obj in env.scene.objects if obj.name == args.object)
         source_pos = np.asarray(sandwich.get_position().detach().cpu())
         source_orn = np.asarray(sandwich.get_orientation().detach().cpu())

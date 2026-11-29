@@ -89,3 +89,41 @@ def load_hdf5_episode_states(
             raise ValueError(f"HDF5 状态帧 {start + index} 含非有限值")
         states.append(frame_state)
     return actions, states
+
+
+def load_hdf5_prefix_states(
+    hdf5_path: str,
+    end_inclusive: int,
+    demo: str = "demo_0",
+) -> list[np.ndarray]:
+    """读取从第 0 帧到 ``end_inclusive`` 帧（含）的逐帧截断状态列表，用于增量 ``state_size`` 初态精确恢复。
+
+    算法与依据:
+      · BEHAVIOR-1K HDF5 仅首帧通常写入完整场景状态，后续帧可能只记录增量状态（``state_size[k] < state_size[0]``）；
+      · 跳帧至 ``k > 0`` 前依次对 ``0..k`` 调用 ``og.sim.load_state`` 可避免漏掉中间已休眠物体的位姿变化。
+    输入: hdf5_path 为 HDF5 路径；end_inclusive 为目标帧号（>= 0）；demo 为示范组名。
+    输出: 长度为 ``end_inclusive + 1`` 的一维 float32 状态数组列表。
+    失败行为: 帧号越界、``state_size`` 非法或含非有限值时抛 ``ValueError``。
+    """
+    import h5py
+
+    if end_inclusive < 0:
+        raise ValueError("end_inclusive 必须 >= 0")
+    with h5py.File(hdf5_path, "r") as handle:
+        group = handle[f"data/{demo}"]
+        count = int(end_inclusive) + 1
+        raw_states = np.asarray(group["state"][:count], dtype=np.float32)
+        state_sizes = np.asarray(group["state_size"][:count], dtype=np.int64).reshape(-1)
+    if raw_states.shape[0] != count or state_sizes.shape[0] != count:
+        raise ValueError("HDF5 状态帧数不足以覆盖目标前缀区间")
+    max_width = raw_states.shape[1]
+    states: list[np.ndarray] = []
+    for index in range(count):
+        size = int(state_sizes[index])
+        if not 0 < size <= max_width:
+            raise ValueError(f"HDF5 state_size[{index}] 越界: {size}")
+        frame_state = raw_states[index, :size]
+        if not np.isfinite(frame_state).all():
+            raise ValueError(f"HDF5 状态帧 {index} 含非有限值")
+        states.append(frame_state)
+    return states

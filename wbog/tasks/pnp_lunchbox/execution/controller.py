@@ -322,6 +322,7 @@ def run_controller_trajectory(
     qp_preset: str | None = None,
     qp_config_path: str | None = None,
     frozen: Sequence[int] | None = None,
+    active_arm: str = "right",
     contact_probe: Any = None,
     base_obstacles: Sequence[PlanarObstacle2D] | None = None,
     base_radius_m: float = 0.40,
@@ -460,13 +461,14 @@ def run_controller_trajectory(
             release_source = int(source_index)
         held_before = held
         executed += 1
+        active_arm_index = 0 if str(active_arm).strip().lower() == "left" else 1
         if cameras and (save_all_frames or executed == 1
                         or (grasp_step is not None and executed == grasp_step + 1)):
             save_camera_frames(run_dir, executed - 1, cameras)
         if terminated or truncated:
             failure = "ENVIRONMENT_TERMINATED"
             return None
-        return float(positions[1]), float(rotations[1])
+        return float(positions[active_arm_index]), float(rotations[active_arm_index])
 
     def converge(left_target, right_target, gripper_values, source_index):
         """在给定路点上重复 QP 步，直到右臂到位或达到 ``wait_steps``。"""
@@ -560,6 +562,8 @@ def run_controller_trajectory(
         "first_wait": first_wait,
         "pre_release_wait": pre_release_wait,
         "qp_config": qp_config,
+        "max_left_position_error_m": float(np.max(positions[:, 0])) if executed else None,
+        "max_left_rotation_error_rad": float(np.max(rotations[:, 0])) if executed else None,
         "max_right_position_error_m": float(np.max(positions[:, 1])) if executed else None,
         "max_right_rotation_error_rad": float(np.max(rotations[:, 1])) if executed else None,
         "final_object_pos": final_position.tolist(),

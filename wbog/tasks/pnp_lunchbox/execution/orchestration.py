@@ -164,6 +164,7 @@ def run_pnp_augmentation(
             base_weight_cap=base_weight_cap, waist_weight=waist_weight,
             manipulability_weight=manipulability_weight, qp_backend=qp_backend,
             qp_preset=qp_preset, qp_config_path=qp_config_path, frozen=frozen,
+            active_arm=active_arm,
             base_obstacles=base_obstacles, base_radius_m=base_radius_m,
             base_obstacle_margin_m=base_obstacle_margin_m,
             base_obstacle_influence_m=base_obstacle_influence_m,
@@ -196,6 +197,12 @@ def run_pnp_augmentation(
         np.savez_compressed(os.path.join(candidate_dir, "delta_profile.npz"),
                             transforms=transforms, delta=delta)
         record["delta_translation_m"] = delta[:3, 3].tolist()
+        place_delta_raw = candidate.get("place_delta_m")
+        record["place_delta_m"] = (
+            [float(v) for v in place_delta_raw] if place_delta_raw is not None else [0.0, 0.0, 0.0]
+        )
+        goal_object_pos = source.object_pose[-1][:3, 3] + np.asarray(record["place_delta_m"], dtype=np.float64)
+        record["goal_object_pos"] = goal_object_pos.tolist()
         record["transformed_targets"] = True
         record["wbc"] = run_controller_trajectory(
             env, runtime, source, transformed_targets, candidate_dir,
@@ -207,11 +214,15 @@ def run_pnp_augmentation(
             base_weight_cap=base_weight_cap, waist_weight=waist_weight,
             manipulability_weight=manipulability_weight, qp_backend=qp_backend,
             qp_preset=qp_preset, qp_config_path=qp_config_path, frozen=frozen,
+            active_arm=active_arm,
             base_obstacles=base_obstacles, base_radius_m=base_radius_m,
             base_obstacle_margin_m=base_obstacle_margin_m,
             base_obstacle_influence_m=base_obstacle_influence_m,
             base_obstacle_gain=base_obstacle_gain)
         wbc = record["wbc"]
+        if wbc.get("final_object_pos") is not None:
+            record["final_error_vs_goal_m"] = float(np.linalg.norm(
+                np.asarray(wbc["final_object_pos"], dtype=np.float64) - goal_object_pos))
         record["timing"] = {
             "source_grasp_step": source.grasp_step,
             "candidate_grasp_step": wbc.get("grasp_step"),
