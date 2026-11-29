@@ -305,9 +305,10 @@ class GroupedConfigTests(unittest.TestCase):
             track_right=False, lock_base=True, max_solver_calls=3, cap_joint_prismatic=0.04,
             base_xy_weight=0.02, trunk_yaw_weight=0.03, arm_proximal_weight=0.06,
             arm_wrist_weight=0.001, limit_recovery='inward', elbow_min_bend_rad=0.1,
+            chest_pitch_min_rad=-0.05, chest_pitch_max_rad=0.35, chest_pitch_gain=0.4,
             trunk_posture_cost=0.004, arm_posture_cost=0.002, posture_gain=0.4,
             solver=new.SolverConfig(backend='daqp', max_iter=1000))
-        self.assertEqual(len(asdict(cfg)), 33)
+        self.assertEqual(len(asdict(cfg)), 36)
         tracking, weights, safety, posture, solver = cfg.to_groups()
         self.assertEqual(weights.base_xy_weight, 0.02)
         self.assertEqual(weights.base_yaw_multiplier, cfg.yaw_extra_weight)
@@ -631,11 +632,13 @@ class PinkT11StrategyTests(unittest.TestCase):
             chest_pitch_max_rad=0.35,
             chest_pitch_gain=0.5,
         )
-        # 正常微前倾 pitch = 0.45 - 0.40 - (-0.08) = +0.13 rad
+        # 正常微前倾 pitch = 0.45 - 0.40 - (-0.08) = +0.13 rad（同构型对照不带胸俯仰角约束行数）
         q_ok = np.zeros(21)
         q_ok[3:6] = [0.45, -0.40, -0.08]
+        plain_ok = new.build_whole_body_velocity_problem(
+            self.model, new.WholeBodyQpConfig(), self.base, q_ok, self.goals)
         p_ok = new.build_whole_body_velocity_problem(self.model, cfg, self.base, q_ok, self.goals)
-        self.assertEqual(p_ok['A'].shape[0], plain['A'].shape[0] + 1)
+        self.assertEqual(p_ok['A'].shape[0], plain_ok['A'].shape[0] + 1)
         np.testing.assert_allclose(p_ok['A'][-1, 3:7], [1.0, 1.0, -1.0, 0.0])
         self.assertLess(float(p_ok['lo'][-1]), 0.0)
         self.assertGreater(float(p_ok['hi'][-1]), 0.0)
