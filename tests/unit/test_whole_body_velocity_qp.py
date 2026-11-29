@@ -617,6 +617,44 @@ class PinkT11StrategyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._problem(cfg, posture_reference=np.zeros(20))
 
+    def test_chest_pitch_bounds_enforce_inward_safe_linear_row(self):
+        """胸俯仰角约束仅在显式配置时追加 1 行线性不等式，并在 inward 模式下保持 u=0 恒可行。
+
+        过程: 分别验证默认关闭（不加行）、正常区间、已越界后仰（q 对应 -0.4 rad）与非法配置。
+        输出: 正常区间给出双边速度界；越界后仰时 inward 下界钳为 0、禁止继续后仰且 u=0 可行；min>max 抛 ValueError。
+        失败行为: 行数、符号或可行性不符时断言失败。
+        """
+        plain = self._problem(new.WholeBodyQpConfig())
+        cfg = new.WholeBodyQpConfig(
+            limit_recovery='inward',
+            chest_pitch_min_rad=-0.035,
+            chest_pitch_max_rad=0.35,
+            chest_pitch_gain=0.5,
+        )
+        # 正常微前倾 pitch = 0.45 - 0.40 - (-0.08) = +0.13 rad
+        q_ok = np.zeros(21)
+        q_ok[3:6] = [0.45, -0.40, -0.08]
+        p_ok = new.build_whole_body_velocity_problem(self.model, cfg, self.base, q_ok, self.goals)
+        self.assertEqual(p_ok['A'].shape[0], plain['A'].shape[0] + 1)
+        np.testing.assert_allclose(p_ok['A'][-1, 3:7], [1.0, 1.0, -1.0, 0.0])
+        self.assertLess(float(p_ok['lo'][-1]), 0.0)
+        self.assertGreater(float(p_ok['hi'][-1]), 0.0)
+
+        # 已严重后仰 pitch = 0.1 - 0.3 - 0.2 = -0.4 rad (< -0.035)：inward 下界钳至 0.0，禁继续后仰
+        q_back = np.zeros(21)
+        q_back[3:6] = [0.1, -0.3, 0.2]
+        p_back = new.build_whole_body_velocity_problem(self.model, cfg, self.base, q_back, self.goals)
+        self.assertEqual(float(p_back['lo'][-1]), 0.0)
+        self.assertGreater(float(p_back['hi'][-1]), 0.0)
+        solved = new.solve_velocity_qp(p_back, cfg, backend=new.shared_osqp_backend)
+        self.assertEqual(solved['status'], 'SOLVED')
+        self.assertGreaterEqual(float(solved['u'][3] + solved['u'][4] - solved['u'][5]), -1e-6)
+
+        with self.assertRaises(ValueError):
+            self._problem(new.WholeBodyQpConfig(chest_pitch_min_rad=0.4, chest_pitch_max_rad=0.1))
+        with self.assertRaises(ValueError):
+            self._problem(new.WholeBodyQpConfig(chest_pitch_gain=0.0))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -207,6 +207,34 @@ class MobilePnpHooksAndCameraTests(unittest.TestCase):
             "center",
         )
 
+    def test_repo_pink_t11_upright_yaml_and_chest_pitch_posture_summary(self):
+        """pink_t11_upright.yaml 可加载且 write_posture_artifacts 落盘 chest_pitch_deg 统计。"""
+        import json
+        from wbog.tasks.pnp_lunchbox.execution.controller import write_posture_artifacts
+
+        yaml_path = REPO_ROOT / "configs" / "control" / "pink_t11_upright.yaml"
+        bundle = load_qp_config_yaml(yaml_path)
+        self.assertEqual(bundle.preset, "pink_t11")
+        self.assertEqual(bundle.config.cap_joint_revolute, 1.2)
+        self.assertEqual(bundle.config.trunk_posture_cost, 0.03)
+        self.assertAlmostEqual(bundle.config.chest_pitch_min_rad, -0.035)
+        self.assertAlmostEqual(bundle.config.chest_pitch_max_rad, 0.35)
+        self.assertAlmostEqual(bundle.config.chest_pitch_gain, 0.5)
+
+        q21 = np.zeros((3, 21), dtype=np.float64)
+        q21[0, 3:6] = [0.45, -0.40, -0.08]
+        q21[1, 3:6] = [0.20, -0.30, 0.10]
+        q21[2, 3:6] = [0.50, -0.20, -0.10]
+        base = np.repeat(np.eye(4)[None], 3, axis=0)
+        with tempfile.TemporaryDirectory() as directory:
+            write_posture_artifacts(directory, q21, base, [0, 1, 2])
+            summary = json.loads((Path(directory) / "posture.json").read_text(encoding="utf-8"))
+            self.assertIn("chest_pitch_deg", summary)
+            self.assertEqual(summary["chest_pitch_deg"]["min_step"], 1)
+            self.assertEqual(summary["chest_pitch_deg"]["max_step"], 2)
+            self.assertAlmostEqual(summary["chest_pitch_deg"]["min"], np.degrees(-0.20), places=5)
+            self.assertAlmostEqual(summary["chest_pitch_deg"]["max"], np.degrees(0.40), places=5)
+
 
 if __name__ == "__main__":
     unittest.main()

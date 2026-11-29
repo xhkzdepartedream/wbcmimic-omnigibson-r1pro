@@ -146,6 +146,7 @@ def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index
         return
     base = np.asarray(base_pose, dtype=np.float64)
     tilt_deg = np.degrees(np.arccos(np.clip(base[:, 2, 2], -1.0, 1.0)))
+    chest_pitch_deg = np.degrees(q[:, 3] + q[:, 4] - q[:, 5])
     groups = {"waist": _WAIST_COLS, "arm_left": _ARM_COLS["left"],
               "arm_right": _ARM_COLS["right"],
               "arm_left_proximal": _ARM_COLS["left"][:4],
@@ -157,6 +158,8 @@ def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index
         whole = _peak_to_peak(q, _ARM_COLS[side])
         wrist = _peak_to_peak(q, _ARM_COLS[side][4:])
         wrist_share[side] = float(wrist / whole) if whole > 0.0 else 0.0
+    min_pitch_step = int(np.argmin(chest_pitch_deg))
+    max_pitch_step = int(np.argmax(chest_pitch_deg))
     summary = {
         "steps": int(q.shape[0]),
         "joint_names": list(Q21_NAMES),
@@ -165,6 +168,14 @@ def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index
             for name, cols in groups.items()
         },
         "wrist_share": wrist_share,
+        "chest_pitch_deg": {
+            "start": float(chest_pitch_deg[0]),
+            "min": float(chest_pitch_deg[min_pitch_step]),
+            "max": float(chest_pitch_deg[max_pitch_step]),
+            "end": float(chest_pitch_deg[-1]),
+            "min_step": min_pitch_step,
+            "max_step": max_pitch_step,
+        },
         "base": {
             "tilt_max_deg": float(tilt_deg.max()),
             "tilt_mean_deg": float(tilt_deg.mean()),
@@ -174,7 +185,8 @@ def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index
     }
     np.savez_compressed(
         os.path.join(run_dir, "posture.npz"), q21=q,
-        source_index=np.asarray(source_index, dtype=np.int64), base_tilt_deg=tilt_deg)
+        source_index=np.asarray(source_index, dtype=np.int64),
+        base_tilt_deg=tilt_deg, chest_pitch_deg=chest_pitch_deg)
     with open(os.path.join(run_dir, "posture.json"), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, ensure_ascii=False, indent=2)
 

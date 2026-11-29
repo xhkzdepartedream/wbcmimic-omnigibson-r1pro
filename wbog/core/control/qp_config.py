@@ -82,6 +82,8 @@ class JointSafetyConfig:
       · limit_damper_security_rad: 预留安全距离（原 `ps`），阻尼区间内的残余接近速度在此处降为零。
       · limit_recovery: 越限恢复策略；`"strict"` 按真实限位算边界（越限即不可行），`"inward"` 扩至实测状态一侧并钳非负阻尼上界以保证 `u=0` 恒可行。
       · elbow_min_bend_rad: 肘关节最小弯曲角；大于 0 时收窄 `left_arm_joint4` / `right_arm_joint4` 上限至 `-elbow_min_bend_rad` 以防伸直锁死。
+      · chest_pitch_min_rad / chest_pitch_max_rad: 胸俯仰角（`torso_joint1 + torso_joint2 - torso_joint3`，前倾为正、后仰为负）上下限（rad）；`None` 表示关闭该侧约束。
+      · chest_pitch_gain: 胸俯仰角速度屏障增益（无量纲，乘 `1 / dt` 转为角速度界，默认 `0.5`）。
     """
 
     cap_base_linear: float = 0.10
@@ -92,6 +94,9 @@ class JointSafetyConfig:
     limit_damper_security_rad: float = 0.01
     limit_recovery: str = "strict"
     elbow_min_bend_rad: float = 0.0
+    chest_pitch_min_rad: float | None = None
+    chest_pitch_max_rad: float | None = None
+    chest_pitch_gain: float = 0.5
 
 
 @dataclass
@@ -210,6 +215,9 @@ class WholeBodyQpConfig:
     slack_bound: float = 1e6
     limit_recovery: str = "strict"
     elbow_min_bend_rad: float = 0.0
+    chest_pitch_min_rad: float | None = None
+    chest_pitch_max_rad: float | None = None
+    chest_pitch_gain: float = 0.5
     # —— 四、舒适姿态回归（默认关闭）——
     trunk_posture_cost: float = 0.0
     arm_posture_cost: float = 0.0
@@ -263,6 +271,9 @@ class WholeBodyQpConfig:
             limit_damper_security_rad=self.ps,
             limit_recovery=self.limit_recovery,
             elbow_min_bend_rad=self.elbow_min_bend_rad,
+            chest_pitch_min_rad=self.chest_pitch_min_rad,
+            chest_pitch_max_rad=self.chest_pitch_max_rad,
+            chest_pitch_gain=self.chest_pitch_gain,
         )
         posture = PostureTaskConfig(
             trunk_posture_cost=self.trunk_posture_cost,
@@ -332,6 +343,9 @@ class WholeBodyQpConfig:
             slack_bound=tracking.slack_bound,
             limit_recovery=safety.limit_recovery,
             elbow_min_bend_rad=safety.elbow_min_bend_rad,
+            chest_pitch_min_rad=safety.chest_pitch_min_rad,
+            chest_pitch_max_rad=safety.chest_pitch_max_rad,
+            chest_pitch_gain=safety.chest_pitch_gain,
             trunk_posture_cost=posture.trunk_posture_cost,
             arm_posture_cost=posture.arm_posture_cost,
             posture_gain=posture.posture_gain,
@@ -428,6 +442,19 @@ def validate_strategy_config(cfg: WholeBodyQpConfig) -> None:
             raise ValueError(f'{name} must be finite and non-negative, got {value!r}')
     if not np.isfinite(float(cfg.posture_gain)) or float(cfg.posture_gain) <= 0.0:
         raise ValueError(f'posture_gain must be finite and positive, got {cfg.posture_gain!r}')
+    if not np.isfinite(float(cfg.chest_pitch_gain)) or float(cfg.chest_pitch_gain) <= 0.0:
+        raise ValueError(f'chest_pitch_gain must be finite and positive, got {cfg.chest_pitch_gain!r}')
+    for name in ("chest_pitch_min_rad", "chest_pitch_max_rad"):
+        value = getattr(cfg, name)
+        if value is not None and not np.isfinite(float(value)):
+            raise ValueError(f'{name} must be finite or None, got {value!r}')
+    if (cfg.chest_pitch_min_rad is not None
+            and cfg.chest_pitch_max_rad is not None
+            and float(cfg.chest_pitch_min_rad) > float(cfg.chest_pitch_max_rad)):
+        raise ValueError(
+            f'chest_pitch_min_rad ({cfg.chest_pitch_min_rad}) must be <= '
+            f'chest_pitch_max_rad ({cfg.chest_pitch_max_rad})'
+        )
     for name in ("y_weight", "waist_weight", "base_xy_weight", "trunk_yaw_weight",
                  "arm_proximal_weight", "arm_wrist_weight"):
         value = getattr(cfg, name)

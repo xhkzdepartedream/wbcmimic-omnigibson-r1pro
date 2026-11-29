@@ -205,6 +205,41 @@ def _build_tracking_equations(poses: Mapping[str, np.ndarray], jac: Mapping[str,
     return E, np.asarray(desired)
 
 
+def _chest_pitch_spec(model: VelocityKinematicModel) -> tuple[list[int], np.ndarray]:
+    """解析躯干俯仰关节列号与符号向量（前倾为正、后仰为负）。
+
+    算法与依据:
+      · 优先读取 URDF 躯干转动关节的旋转轴：仅保留沿 `±Y` 轴转动的俯仰关节，符号取 `sign(axis[1])`（R1Pro 为 `torso_joint1/2/3 -> [+1, +1, -1]`，自动排除 `torso_joint4` 偏航轴）。
+      · 若运动学替身未暴露 `.axis` 属性，则回落到 `trunk_cols[:3]` 与标准符号 `[+1, +1, -1]`。
+    输入: model 为运动学模型。
+    输出: `(pitch_cols, signs)`，长度相同且非空。
+    失败行为: 无法提取任何俯仰关节时抛 `ValueError`。
+    """
+    col_to_name = {int(col): name for name, col in model.col_index.items()}
+    trunk_cols = [int(col) for col in model.trunk_cols]
+    has_axis = any(
+        getattr(model.joints.get(col_to_name.get(col, "")), "axis", None) is not None
+        for col in trunk_cols
+    )
+    if has_axis:
+        cols: list[int] = []
+        signs: list[float] = []
+        for col in trunk_cols:
+            joint = model.joints.get(col_to_name.get(col, ""))
+            axis = getattr(joint, "axis", None)
+            if joint is None or getattr(joint, "type", None) != "revolute" or axis is None:
+                continue
+            vec = np.asarray(axis, dtype=float).reshape(-1)
+            if vec.size == 3 and abs(vec[1]) > 0.9 and abs(vec[0]) < 0.1 and abs(vec[2]) < 0.1:
+                cols.append(col)
+                signs.append(float(np.sign(vec[1])))
+        if cols:
+            return cols, np.asarray(signs, dtype=float)
+    elif len(trunk_cols) >= 3:
+        return trunk_cols[:3], np.array([1.0, 1.0, -1.0], dtype=float)
+    raise ValueError("Cannot determine chest pitch joints from kinematic model")
+
+
 def _build_bounds_and_constraints(model: VelocityKinematicModel, cfg: WholeBodyQpConfig,
                                   q: np.ndarray, E: np.ndarray, desired: np.ndarray, nv: int,
                                   frozen: Sequence[int], extra_inequalities: Any
@@ -262,6 +297,25 @@ def _build_bounds_and_constraints(model: VelocityKinematicModel, cfg: WholeBodyQ
                 rows.append(row)
                 lows.append(np.array([-np.inf]))
                 highs.append(np.array([max(0.0, residual) if inward else residual]))
+    if cfg.chest_pitch_min_rad is not None or cfg.chest_pitch_max_rad is not None:
+        pitch_cols, pitch_signs = _chest_pitch_spec(model)
+        chest_pitch = float(np.dot(pitch_signs, q[pitch_cols]))
+        pitch_row = np.zeros((1, nv))
+        pitch_row[0, pitch_cols] = pitch_signs
+        pitch_rate = float(cfg.chest_pitch_gain) / float(cfg.dt)
+        if cfg.chest_pitch_min_rad is None:
+            pitch_lo = -np.inf
+        else:
+            raw_lo = pitch_rate * (float(cfg.chest_pitch_min_rad) - chest_pitch)
+            pitch_lo = min(raw_lo, 0.0) if inward else raw_lo
+        if cfg.chest_pitch_max_rad is None:
+            pitch_hi = np.inf
+        else:
+            raw_hi = pitch_rate * (float(cfg.chest_pitch_max_rad) - chest_pitch)
+            pitch_hi = max(raw_hi, 0.0) if inward else raw_hi
+        rows.append(pitch_row)
+        lows.append(np.array([pitch_lo]))
+        highs.append(np.array([pitch_hi]))
     frozen_columns = set(frozen)
     if cfg.lock_base:
         frozen_columns.update((0, 1, 2))
