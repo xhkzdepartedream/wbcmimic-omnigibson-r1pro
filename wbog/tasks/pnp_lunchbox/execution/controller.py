@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import asdict, replace
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 
@@ -13,6 +13,11 @@ from wbog.core.control.whole_body_velocity_qp import (
     SolverConfig,
     resolve_qp_preset,
     solve_whole_body_velocity,
+)
+from wbog.data.config.qp_config_loader import (
+    QpConfigBundle,
+    qp_bundle_snapshot,
+    resolve_qp_config_bundle,
 )
 from wbog.core.geometry.planar_clearance import (
     PlanarObstacle2D,
@@ -36,27 +41,42 @@ def build_delta_profile(
     grasp_step: int,
     release_step: int | None,
     count: int,
+    *,
+    place_delta: Any = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """构造纯平移逐帧左乘变换 D(k)：抓取段用物体中心平移差，搬运段平滑回到单位阵。
+    """构造纯平移逐帧左乘变换 D(k)：抓取段对齐新起点，搬运段平滑过渡到目标终点偏移。
 
     算法与依据:
-      · 本剖面仅做纯平移增广（旋转恒为单位阵），平移增量直接取
-        ``candidate_pose[:3, 3] - source_pose[:3, 3]``；
-        不取 SE(3) 刚体差 ``T_cand @ inv(T_src)`` 的平移列 ``p_cand - R_delta @ p_src``，
-        否则候选沉降产生的微小倾角（<1°）乘以世界原点距离（数米）会引入数厘米伪平移。
+      · 起点平移增量直接取 ``candidate_pose[:3, 3] - source_pose[:3, 3]``（纯平移差），
+        不取 SE(3) 刚体差 ``T_cand @ inv(T_src)`` 的平移列，避免沉降微小倾角乘世界原点杠杆引入厘米级伪平移。
+      · 默认 ``place_delta=None`` 时终点偏移为零向量（与旧单端偏移位级一致）；传入 3 维平移向量或 4x4 位姿矩阵时，
+        搬运段 ``(grasp_step, release_step]`` 按三次 Hermite 曲线 ``3t² - 2t³`` 从起点增量平滑过渡到 ``place_delta``，
+        释放后保持 ``place_delta`` 以便在新落点撤手。
     输入:
       · source_pose / candidate_pose: 形状为 (4, 4) 的源与候选物体世界位姿。
       · grasp_step: 抓取步；release_step: 释放步（None 时回落末帧）；count: 总帧数。
+      · place_delta: 可选终点平移偏移（长度 3 向量或 4x4 矩阵的平移列），单位 m。
     输出:
-      · ``(transforms, delta)``：``transforms`` 形状为 (count, 4, 4)，``delta`` 为实际生效的
-        (4, 4) 纯平移刚体变换矩阵。
-    失败行为: 位姿形状非 (4, 4)、含非有限值或阶段步号越界时抛 ValueError。
+      · ``(transforms, delta)``：``transforms`` 形状为 (count, 4, 4)，``delta`` 为起点纯平移刚体变换矩阵。
+    失败行为: 位姿或 ``place_delta`` 形状/有限性非法、或阶段步号越界时抛 ValueError。
     """
     src = np.asarray(source_pose, dtype=np.float64)
     cand = np.asarray(candidate_pose, dtype=np.float64)
     if src.shape != (4, 4) or cand.shape != (4, 4) or not (np.all(np.isfinite(src)) and np.all(np.isfinite(cand))):
         raise ValueError("source_pose 与 candidate_pose 必须是有限的 (4, 4) 矩阵")
     translation = cand[:3, 3] - src[:3, 3]
+    if place_delta is None:
+        end_translation = np.zeros(3, dtype=np.float64)
+    else:
+        raw_end = np.asarray(place_delta, dtype=np.float64)
+        if raw_end.shape == (4, 4):
+            end_translation = raw_end[:3, 3].copy()
+        elif raw_end.shape == (3,):
+            end_translation = raw_end.copy()
+        else:
+            raise ValueError("place_delta 必须是形状 (3,) 的平移向量或 (4, 4) 矩阵")
+        if not np.all(np.isfinite(end_translation)):
+            raise ValueError("place_delta 必须为有限值")
     delta = np.eye(4, dtype=np.float64)
     delta[:3, 3] = translation
     if not 0 <= grasp_step < count:
@@ -70,7 +90,9 @@ def build_delta_profile(
     for index in range(grasp_step + 1, release + 1):
         t = (index - grasp_step) / span
         smooth = t * t * (3.0 - 2.0 * t)
-        transforms[index, :3, 3] = (1.0 - smooth) * translation
+        transforms[index, :3, 3] = (1.0 - smooth) * translation + smooth * end_translation
+    if release + 1 < count:
+        transforms[release + 1:, :3, 3] = end_translation
     return transforms, delta
 
 
@@ -157,46 +179,109 @@ def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index
         json.dump(summary, handle, ensure_ascii=False, indent=2)
 
 
-def build_qp_config(control_dt: float = 1.0 / 30.0, *, qp_preset: str | None = None,
+def build_qp_bundle(
+    control_dt: float = 1.0 / 30.0,
+    *,
+    qp_config_path: str | None = None,
+    qp_preset: str | None = None,
+    qp_overrides: Mapping[str, Any] | None = None,
+    frozen: Sequence[int] | None = None,
+    cap_base_linear: float | None = None,
+    base_weight: float | None = None,
+    base_weight_cap: float | None = None,
+    waist_weight: float | None = None,
+    manipulability_weight: float | None = None,
+    qp_backend: str | None = None,
+    track_left: bool = True,
+    track_right: bool = True,
+    lock_base: bool = False,
+) -> QpConfigBundle:
+    """按固定优先级构造速度 QP 配置包（含生效配置、冻结列与显式差异快照）。
+
+    优先级（由低到高）:
+      1. ``WholeBodyQpConfig()`` 默认值；
+      2. 预设（显式 ``qp_preset`` 优先于 YAML 的 ``preset``）；
+      3. ``--qp-config`` YAML 中的覆盖字段与 ``frozen``；
+      4. 显式 CLI/函数参数覆盖（未给预设且未给 YAML 时，沿用旧 PnP 历史回落值 0.35 / 0.01 / 1000 / 1.0 / osqp）。
+    输入: control_dt 为控制周期；其余均为可选覆盖项。
+    输出: 校验通过的 ``QpConfigBundle``。
+    失败行为: YAML 非法、预设未知或任一字段值非法时抛 ``ValueError`` / ``FileNotFoundError``。
+    """
+    legacy = qp_preset is None and qp_config_path is None and not qp_overrides
+    cli_map: dict[str, Any] = dict(qp_overrides or {})
+    resolved_cli = {
+        "cap_base_linear": 0.35 if (legacy and cap_base_linear is None) else cap_base_linear,
+        "y_weight": 0.01 if (legacy and base_weight is None) else base_weight,
+        "base_weight_cap": 1000.0 if (legacy and base_weight_cap is None) else base_weight_cap,
+        "manipulability_weight": (1.0 if (legacy and manipulability_weight is None)
+                                  else manipulability_weight),
+        "waist_weight": waist_weight,
+    }
+    for key, value in resolved_cli.items():
+        if value is not None:
+            cli_map[key] = value
+    cli_map.update({
+        "dt": float(control_dt),
+        "track_left": bool(track_left),
+        "track_right": bool(track_right),
+        "lock_base": bool(lock_base),
+    })
+    backend = "osqp" if (legacy and qp_backend is None) else qp_backend
+    if backend is not None:
+        solver_override = dict(cli_map.get("solver") or {})
+        solver_override["backend"] = str(backend)
+        cli_map["solver"] = solver_override
+
+    bundle = resolve_qp_config_bundle(
+        qp_config_path=qp_config_path,
+        qp_preset=qp_preset,
+        cli_overrides=cli_map,
+        frozen=frozen,
+    )
+    # 若使用预设（且 YAML/CLI 都未显式改过 cap_base_linear），沿用 PnP 历史 0.35 m/s。
+    if (not legacy
+            and cap_base_linear is None
+            and "cap_base_linear" not in bundle.overrides
+            and bundle.config.cap_base_linear == WholeBodyQpConfig().cap_base_linear):
+        updated_cfg = replace(bundle.config, cap_base_linear=0.35)
+        bundle = QpConfigBundle(
+            config=updated_cfg,
+            preset=bundle.preset,
+            frozen=bundle.frozen,
+            overrides={**dict(bundle.overrides), "cap_base_linear": 0.35},
+            source_path=bundle.source_path,
+        )
+    return bundle
+
+
+def build_qp_config(control_dt: float = 1.0 / 30.0, *, qp_config_path: str | None = None,
+                    qp_preset: str | None = None, qp_overrides: Mapping[str, Any] | None = None,
                     cap_base_linear: float | None = None, base_weight: float | None = None,
                     base_weight_cap: float | None = None, waist_weight: float | None = None,
                     manipulability_weight: float | None = None, qp_backend: str | None = None,
                     track_left: bool = True, track_right: bool = True,
                     lock_base: bool = False) -> WholeBodyQpConfig:
-    """按预设与显式覆盖构造速度 QP 配置，未传的项不覆盖预设。
+    """按预设、YAML 与显式覆盖构造速度 QP 配置，未传的项不覆盖预设。
 
-    过程:
-      · 先取 ``qp_preset`` 对应的配置（None 时用 ``WholeBodyQpConfig()``）；
-      · 再只对非 None 的显式参数做 ``dataclasses.replace``，因此不传参就保留预设值；
-      · 未给预设时，把旧调用约定（cap 0.35 / y 0.01 / 可操作度 1.0 / 底盘乘子上限
-        1000.0 / osqp）作为回落值，保证不带预设的旧调用行为不变；
-      · 底盘线速度上限是平台与任务层属性，预设不负责它：若预设把它留在库默认值（0.10）
-        而调用方也没显式给，则回落 PnP 历史值 0.35，避免“换预设就把底盘降速一半”；预设显式
-        改过该字段时不覆盖。
-    输入: control_dt 为控制周期；其余参数为任务层可覆盖的 QP 字段，None 表示“用预设/默认”。
+    输入: control_dt 为控制周期；其余参数为任务层可覆盖的 QP 字段，None 表示“用 YAML/预设/默认”。
     输出: 新的 WholeBodyQpConfig，不修改任何全局状态。
-    失败行为: 预设名未知、或覆盖后数值非法时抛 ValueError（由预设解析与字段校验抛出）。
+    失败行为: 预设名未知、YAML 非法或覆盖后数值非法时抛 ValueError / FileNotFoundError。
     """
-    cfg = resolve_qp_preset(qp_preset) if qp_preset else WholeBodyQpConfig()
-    legacy = qp_preset is None
-    if (not legacy and cap_base_linear is None
-            and cfg.cap_base_linear == WholeBodyQpConfig().cap_base_linear):
-        cap_base_linear = 0.35
-    resolved = {
-        'cap_base_linear': 0.35 if (legacy and cap_base_linear is None) else cap_base_linear,
-        'y_weight': 0.01 if (legacy and base_weight is None) else base_weight,
-        'base_weight_cap': 1000.0 if (legacy and base_weight_cap is None) else base_weight_cap,
-        'manipulability_weight': (1.0 if (legacy and manipulability_weight is None)
-                                  else manipulability_weight),
-        'waist_weight': waist_weight,
-    }
-    overrides = {name: value for name, value in resolved.items() if value is not None}
-    overrides.update({'dt': float(control_dt), 'track_left': bool(track_left),
-                      'track_right': bool(track_right), 'lock_base': bool(lock_base)})
-    backend = 'osqp' if (legacy and qp_backend is None) else qp_backend
-    if backend is not None:
-        overrides['solver'] = SolverConfig(**{**asdict(cfg.solver), 'backend': str(backend)})
-    return replace(cfg, **overrides)
+    return build_qp_bundle(
+        control_dt,
+        qp_config_path=qp_config_path,
+        qp_preset=qp_preset,
+        qp_overrides=qp_overrides,
+        cap_base_linear=cap_base_linear,
+        base_weight=base_weight,
+        base_weight_cap=base_weight_cap,
+        waist_weight=waist_weight,
+        manipulability_weight=manipulability_weight,
+        qp_backend=qp_backend,
+        track_left=track_left,
+        track_right=track_right,
+        lock_base=lock_base,
+    ).config
 
 
 def run_controller_trajectory(
@@ -223,6 +308,8 @@ def run_controller_trajectory(
     manipulability_weight: float | None = None,
     qp_backend: str | None = None,
     qp_preset: str | None = None,
+    qp_config_path: str | None = None,
+    frozen: Sequence[int] | None = None,
     contact_probe: Any = None,
     base_obstacles: Sequence[PlanarObstacle2D] | None = None,
     base_radius_m: float = 0.40,
@@ -249,11 +336,14 @@ def run_controller_trajectory(
     count = len(command_targets)
     if not 0 <= start_index < count:
         raise ValueError("start_index 越界")
-    qp = build_qp_config(control_dt, qp_preset=qp_preset, cap_base_linear=cap_base_linear,
-                         base_weight=base_weight, base_weight_cap=base_weight_cap,
-                         waist_weight=waist_weight, manipulability_weight=manipulability_weight,
-                         qp_backend=qp_backend, track_left=track_left,
-                         track_right=track_right, lock_base=lock_base)
+    bundle = build_qp_bundle(
+        control_dt, qp_config_path=qp_config_path, qp_preset=qp_preset, frozen=frozen,
+        cap_base_linear=cap_base_linear, base_weight=base_weight,
+        base_weight_cap=base_weight_cap, waist_weight=waist_weight,
+        manipulability_weight=manipulability_weight, qp_backend=qp_backend,
+        track_left=track_left, track_right=track_right, lock_base=lock_base)
+    qp = bundle.config
+    effective_frozen = bundle.frozen
     posture_reference: np.ndarray | None = None
     buffers: dict[str, list[Any]] = {
         "targets": [], "measured_eef": [], "object_pose": [], "box_pose": [],
@@ -301,6 +391,7 @@ def run_controller_trajectory(
                 active_obstacles = int(sum(1 for item in debug if item.get("active")))
         solution = solve_whole_body_velocity(
             runtime.kinematic_model, qp, state.base_pose_world, q21, goals,
+            frozen=effective_frozen,
             base_weight_cap=qp.base_weight_cap, extra_inequalities=extra,
             posture_reference=posture_reference)
         if solution.get("status") != "SOLVED" or solution.get("u") is None:
@@ -426,14 +517,13 @@ def run_controller_trajectory(
                                            _numpy(sand.get_orientation()))
     final_position = final_object[:3, 3]
     box_position = _numpy(box.get_position()) if box is not None else None
-    # 自描述：config 全字段 + 实际生效的 cap/后端/预设，避免以后加字段漏记。
-    qp_config = asdict(qp)
+    # 自描述：config 全字段 + 实际生效的 cap/后端/预设/YAML 来源与冻结列，避免以后加字段漏记。
+    qp_config = qp_bundle_snapshot(bundle)
     qp_config.update({
         "control_dt": float(control_dt),
         "approach_replay": bool(approach_replay),
         "cap_base_linear": float(qp.cap_base_linear),
         "base_weight_cap": float(qp.base_weight_cap),
-        "preset": qp_preset,
     })
     avoidance = {
         "enabled": bool(base_obstacles),

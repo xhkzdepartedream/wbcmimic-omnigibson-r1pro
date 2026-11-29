@@ -1,0 +1,7 @@
+# 移动/桌面双场景已验证的融合版 QP 覆盖配置（零改库默认值，显式记录差异）。
+# 适用：正面跨台面移动 PnP（SEG_A f=400..1190）与桌面 PnP（rand_board_00）同参全绿。
+preset: pink_t11
+frozen: []
+overrides:
+  cap_base_linear: 0.35
+  cap_joint_revolute: 1.2

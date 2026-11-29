@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any, Mapping, Protocol, Sequence
 
 import numpy as np
@@ -435,3 +435,47 @@ def validate_strategy_config(cfg: WholeBodyQpConfig) -> None:
             continue
         if not np.isfinite(float(value)) or float(value) <= 0.0:
             raise ValueError(f'{name} must be finite and positive, got {value!r}')
+
+
+def apply_qp_overrides(
+    cfg: WholeBodyQpConfig,
+    overrides: Mapping[str, Any] | None,
+) -> WholeBodyQpConfig:
+    """按白名单把映射中的覆盖项叠加到速度 QP 配置，并校验全部策略字段。
+
+    算法与依据:
+      · 顶层键严格限定在 `WholeBodyQpConfig` 既有字段；`solver` 可传 `SolverConfig` 或子映射，其子键严格限定在 `SolverConfig` 既有字段。
+      · 任何未知字段立即抛 `ValueError`，避免 YAML 拼错键名时静默失效。
+      · 覆盖后立即调用 `validate_strategy_config` 做数值合法性校验。
+    输入: cfg 为基础配置；overrides 为覆盖键值映射或 `None`。
+    输出: 新的 `WholeBodyQpConfig`（原配置不被原地修改）。
+    失败行为: `overrides` 非映射、包含未知字段或覆盖后字段数值非法时抛 `ValueError`。
+    """
+    if overrides is None:
+        return replace(cfg, solver=SolverConfig(**asdict(cfg.solver)))
+    if not isinstance(overrides, Mapping):
+        raise ValueError(f"QP overrides must be a mapping, got {type(overrides).__name__}")
+    valid_top = {item.name for item in fields(WholeBodyQpConfig)}
+    valid_solver = {item.name for item in fields(SolverConfig)}
+    unknown = sorted(set(overrides) - valid_top)
+    if unknown:
+        raise ValueError(f"Unknown WholeBodyQpConfig override keys: {unknown}")
+    updates: dict[str, Any] = {}
+    solver_cfg = SolverConfig(**asdict(cfg.solver))
+    for key, value in overrides.items():
+        if key == "solver":
+            if isinstance(value, SolverConfig):
+                solver_cfg = SolverConfig(**asdict(value))
+            elif isinstance(value, Mapping):
+                unknown_solver = sorted(set(value) - valid_solver)
+                if unknown_solver:
+                    raise ValueError(f"Unknown SolverConfig override keys: {unknown_solver}")
+                solver_updates = {**asdict(solver_cfg), **dict(value)}
+                solver_cfg = SolverConfig(**solver_updates)
+            else:
+                raise ValueError(f"solver override must be mapping or SolverConfig, got {type(value).__name__}")
+            continue
+        updates[key] = value
+    updated = replace(cfg, solver=solver_cfg, **updates)
+    validate_strategy_config(updated)
+    return updated

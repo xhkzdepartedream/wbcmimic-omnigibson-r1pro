@@ -47,10 +47,12 @@ def record_source_path(
     box_name: str,
     run_dir: str,
     cameras: dict[str, Any] | None = None,
+    *,
+    active_arm: str = "right",
 ) -> PnpSourcePath:
     """从当前基线快照回放源动作，解码逐帧世界系末端目标并记录实测状态。
 
-    ``close_start`` 为右手夹爪闭合起点， ``release_start`` 为抓取后开爪起点；
+    ``close_start`` 为指定手臂夹爪闭合起点，``release_start`` 为抓取后开爪起点；
     两者由 ``phases.detect_phase_steps`` 从实测夹爪命令与抓取状态检测。
     """
     by_name = {obj.name: obj for obj in env.scene.objects}
@@ -99,7 +101,7 @@ def record_source_path(
 
     if grasp_step is None:
         raise RuntimeError("源动作回放未触发 assisted grasp，无法建立目标路径")
-    close_start, _, release_start = detect_phase_steps(gripper, held_flags)
+    close_start, _, release_start = detect_phase_steps(gripper, held_flags, active_arm=active_arm)
 
     def errors(targets):
         """逐帧逐臂位置/转角误差，返回 ``{mean,max}``。"""
@@ -133,6 +135,133 @@ def record_source_path(
             "after": errors_after,
             "chosen": "before" if targets is targets_before else "after",
         },
+        close_start=close_start,
+        release_start=release_start,
+    )
+    np.savez_compressed(
+        os.path.join(run_dir, "source_path.npz"),
+        actions=path.actions, targets=path.targets,
+        targets_before=path.targets_before, targets_after=path.targets_after,
+        measured_eef=path.measured_eef, object_pose=path.object_pose,
+        box_pose=path.box_pose, base_pose=path.base_pose, gripper=path.gripper,
+        grasp_step=-1 if grasp_step is None else grasp_step,
+        release_step=-1 if release_step is None else release_step,
+        close_start=close_start, release_start=release_start,
+    )
+    return path
+
+
+def record_source_path_from_hdf5_states(
+    env: Any,
+    runtime: Any,
+    actions: np.ndarray,
+    states: Any,
+    object_name: str,
+    box_name: str | None,
+    run_dir: str,
+    cameras: dict[str, Any] | None = None,
+    *,
+    active_arm: str = "right",
+    motion_grasp_tol_m: float = 0.015,
+) -> PnpSourcePath:
+    """直接由 HDF5 逐帧真值 ``state`` 解码零底盘漂移的世界系末端目标。
+
+    算法与依据:
+      · 长程移动 PnP 开环重放 ``action`` 会累积底盘速度积分漂移；本函数逐帧调用 ``og.sim.load_state`` 读取真实底盘位姿 ``T_world_base``，再叠加 ``action[k]`` 的绝对关节目标经正运动学解码 ``targets[k]``。
+      · 若 ``load_state`` 未恢复 ``_ag_obj_in_hand`` 标记，则在指定手臂闭爪窗口内按物体相对首帧位移超过 ``motion_grasp_tol_m`` 兜底定位 ``grasp_step`` 与 ``release_step``，并在 ``decode_errors['grasp_source']`` 标注来源。
+    输入: env/runtime 为仿真与机器人运行时；actions 形状 (N, 23)；states 为长度 N 的逐帧序列化状态；object_name/box_name 为被搬运物与可选放置容器名；active_arm 为 `'left'` 或 `'right'`。
+    输出: 含零漂移 ``targets`` 与抓取边界的 ``PnpSourcePath``，并落盘 ``source_path.npz``。
+    失败行为: ``actions`` 与 ``states`` 长度不等、手臂名非法或无法检测到抓取边界时抛 ``ValueError`` / ``RuntimeError``。
+    """
+    import omnigibson as og
+    import torch
+
+    count = len(actions)
+    if len(states) != count or count == 0:
+        raise ValueError("actions 与 states 必须非空且等长")
+    by_name = {obj.name: obj for obj in env.scene.objects}
+    sand = by_name[object_name]
+    box = by_name.get(box_name) if box_name else None
+    robot = env.scene.robots[0]
+
+    targets = np.zeros((count, 2, 4, 4))
+    measured = np.zeros((count, 2, 4, 4))
+    object_pose = np.zeros((count, 4, 4))
+    box_pose = np.zeros((count, 4, 4))
+    base_pose = np.zeros((count, 4, 4))
+    gripper = np.zeros((count, 2))
+    held_flags = np.zeros(count, dtype=bool)
+    grasp_step = release_step = None
+    held_before = False
+
+    for index, (action, frame_state) in enumerate(zip(actions, states)):
+        og.sim.load_state(torch.tensor(frame_state, dtype=torch.float32), serialized=True)
+        reading = runtime.read()
+        state = capture_robot_state(runtime, reading=reading)
+        decoded = command_eef_targets(action, runtime, state.base_pose_world)
+        targets[index] = _arm_targets(decoded)
+        measured[index] = _arm_targets({arm: reading["eef"][arm] for arm in ARMS})
+        base_pose[index] = state.base_pose_world
+        object_pose[index] = pose_to_matrix_xyzw(
+            _numpy(sand.get_position()), _numpy(sand.get_orientation()))
+        if box is not None:
+            box_pose[index] = pose_to_matrix_xyzw(
+                _numpy(box.get_position()), _numpy(box.get_orientation()))
+        else:
+            box_pose[index] = np.eye(4)
+        gripper[index] = [finger_command_from_action(action, runtime, arm) for arm in ARMS]
+
+        held = sand in (getattr(robot, "_ag_obj_in_hand", {}) or {}).values()
+        held_flags[index] = held
+        if held and not held_before:
+            grasp_step = index
+        if held_before and not held and grasp_step is not None and release_step is None:
+            release_step = index
+        held_before = held
+        if cameras and (index == 0 or index == count - 1 or index == grasp_step):
+            save_camera_frames(run_dir, index, cameras)
+
+    grasp_source = "assisted_flag"
+    if grasp_step is None:
+        # 兜底：部分 HDF5 load_state 不还原 assisted 锁存字典，按指定手臂闭爪 + 物体离位定位抓取窗口。
+        arm_col = 0 if str(active_arm).strip().lower() == "left" else 1
+        disp = np.linalg.norm(object_pose[:, :3, 3] - object_pose[0, :3, 3], axis=1)
+        moved_while_closed = np.where((gripper[:, arm_col] < 0.5) & (disp >= float(motion_grasp_tol_m)))[0]
+        if moved_while_closed.size == 0:
+            raise RuntimeError("HDF5 真值状态未检测到 assisted grasp 或闭爪持物移动，无法建立目标路径")
+        grasp_step = int(moved_while_closed[0])
+        release_candidates = np.where((np.arange(count) > grasp_step) & (gripper[:, arm_col] >= 0.5))[0]
+        release_step = int(release_candidates[0]) if release_candidates.size else None
+        end_hold = count if release_step is None else release_step
+        held_flags[grasp_step:end_hold] = True
+        grasp_source = "object_motion_fallback"
+
+    close_start, _, release_start = detect_phase_steps(gripper, held_flags, active_arm=active_arm)
+    position = np.array([[end_effector_error(measured[k, a], targets[k, a])[0]
+                          for a in range(2)] for k in range(count)])
+    rotation = np.array([[end_effector_error(measured[k, a], targets[k, a])[1]
+                          for a in range(2)] for k in range(count)])
+    decode_errors = {
+        "mode": "hdf5_states",
+        "grasp_source": grasp_source,
+        "position_mean_m": float(position.mean()),
+        "position_max_m": float(position.max()),
+        "rotation_mean_rad": float(rotation.mean()),
+        "rotation_max_rad": float(rotation.max()),
+    }
+    path = PnpSourcePath(
+        actions=np.asarray(actions, dtype=np.float64),
+        targets=targets,
+        targets_before=targets,
+        targets_after=targets,
+        measured_eef=measured,
+        object_pose=object_pose,
+        box_pose=box_pose,
+        base_pose=base_pose,
+        gripper=gripper,
+        grasp_step=grasp_step,
+        release_step=release_step,
+        decode_errors=decode_errors,
         close_start=close_start,
         release_start=release_start,
     )

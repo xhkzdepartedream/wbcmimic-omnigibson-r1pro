@@ -42,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="打印支持执行的已注册任务并退出")
     parser.add_argument("--task", default=None, help="任务标识；见 --list-tasks")
     parser.add_argument("--out", default=None, help="运行目录；缺省由任务自身决定")
+    parser.add_argument("--qp-config", default=None,
+                        help="速度 QP 覆盖 YAML 路径（支持 preset/overrides/frozen）；缺省不传")
     parser.add_argument("--qp-preset", default=None,
                         help="QP 配置预设：legacy / daqp / pink_t11；缺省用任务默认配置")
     parser.add_argument("--qp-backend", default=None,
@@ -92,7 +94,7 @@ def build_task_arguments(args: argparse.Namespace) -> list[str]:
     if args.out is not None:
         argv += ["--out", str(args.out)]
     argv += ["--base-radius", str(args.base_radius)]
-    for name in ("qp_preset", "qp_backend", "manipulability_weight", "base_weight_cap",
+    for name in ("qp_config", "qp_preset", "qp_backend", "manipulability_weight", "base_weight_cap",
                  "base_weight", "waist_weight", "cap_base_linear", "camera"):
         value = getattr(args, name)
         if value is not None:

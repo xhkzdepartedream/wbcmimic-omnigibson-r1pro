@@ -12,7 +12,11 @@ from wbog.data.storage.json_files import write_json
 from wbog.runtime.sim.scene_obstacles import extract_planar_obstacles
 from ..candidates.settle_check import prepare_candidate
 from .controller import build_delta_profile, run_controller_trajectory
-from ..setup.source_path import PnpSourcePath, record_source_path
+from ..setup.source_path import (
+    PnpSourcePath,
+    record_source_path,
+    record_source_path_from_hdf5_states,
+)
 
 def build_candidate_targets(source_targets: np.ndarray, transforms: np.ndarray) -> np.ndarray:
     """构造候选双臂目标：左右臂都左乘 D(k)，跟随变换后的轨迹。"""
@@ -50,6 +54,10 @@ def run_pnp_augmentation(
     manipulability_weight: float | None = None,
     qp_backend: str | None = None,
     qp_preset: str | None = None,
+    qp_config_path: str | None = None,
+    frozen: Any = None,
+    active_arm: str = "right",
+    hdf5_states: Any = None,
     avoid_base_obstacles: bool = False,
     base_radius_m: float = 0.40,
     base_obstacle_margin_m: float = 0.03,
@@ -69,7 +77,14 @@ def run_pnp_augmentation(
         raise ValueError(f"场景缺少放置盒 {box_name}")
 
     og.sim.load_state(copy.deepcopy(baseline_dump), serialized=False)
-    source = record_source_path(env, runtime, actions, object_name, box_name, out_dir, cameras)
+    if hdf5_states is not None:
+        source = record_source_path_from_hdf5_states(
+            env, runtime, actions, hdf5_states, object_name, box_name, out_dir, cameras,
+            active_arm=active_arm)
+    else:
+        source = record_source_path(
+            env, runtime, actions, object_name, box_name, out_dir, cameras,
+            active_arm=active_arm)
     write_json(os.path.join(out_dir, "source_path.json"), source.decode_errors)
     summary: dict[str, Any] = {
         "source": {
@@ -101,6 +116,9 @@ def run_pnp_augmentation(
                                               else float(manipulability_weight)),
                     "qp_backend": None if qp_backend is None else str(qp_backend),
                     "qp_preset": qp_preset,
+                    "qp_config_path": qp_config_path,
+                    "active_arm": str(active_arm),
+                    "source_mode": "hdf5_states" if hdf5_states is not None else "replay",
                     "avoid_base_obstacles": bool(avoid_base_obstacles),
                     "base_radius_m": float(base_radius_m),
                     "base_obstacle_margin_m": float(base_obstacle_margin_m),
@@ -145,7 +163,7 @@ def run_pnp_augmentation(
             track_left=track_left, track_right=track_right, lock_base=lock_base,
             base_weight_cap=base_weight_cap, waist_weight=waist_weight,
             manipulability_weight=manipulability_weight, qp_backend=qp_backend,
-            qp_preset=qp_preset,
+            qp_preset=qp_preset, qp_config_path=qp_config_path, frozen=frozen,
             base_obstacles=base_obstacles, base_radius_m=base_radius_m,
             base_obstacle_margin_m=base_obstacle_margin_m,
             base_obstacle_influence_m=base_obstacle_influence_m,
@@ -169,7 +187,8 @@ def run_pnp_augmentation(
             record["profile_warning"] = "源回放未记录释放步，D(k) 保持到末帧"
         transforms, delta = build_delta_profile(
             source_pose, prepared["pose"], source.grasp_step,
-            source.release_step, len(source.actions))
+            source.release_step, len(source.actions),
+            place_delta=candidate.get("place_delta_m"))
         transformed_targets = build_candidate_targets(source.targets, transforms)
         object_reference = np.einsum("tij,tjk->tik", transforms, source.object_pose)
         np.savez_compressed(os.path.join(candidate_dir, "object_reference.npz"),
@@ -187,7 +206,7 @@ def run_pnp_augmentation(
             track_left=track_left, track_right=track_right, lock_base=lock_base,
             base_weight_cap=base_weight_cap, waist_weight=waist_weight,
             manipulability_weight=manipulability_weight, qp_backend=qp_backend,
-            qp_preset=qp_preset,
+            qp_preset=qp_preset, qp_config_path=qp_config_path, frozen=frozen,
             base_obstacles=base_obstacles, base_radius_m=base_radius_m,
             base_obstacle_margin_m=base_obstacle_margin_m,
             base_obstacle_influence_m=base_obstacle_influence_m,

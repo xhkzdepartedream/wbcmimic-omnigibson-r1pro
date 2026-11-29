@@ -21,11 +21,13 @@ import omnigibson as og  # noqa: E402
 from wbog.tasks.pnp_lunchbox.setup.env import (  # noqa: E402
     build_environment,
     external_cameras,
-    pnp_camera_spec_from_config,
-    pnp_review_camera_from_config,
+    resolve_pnp_camera_from_config,
 )
 from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw  # noqa: E402
-from wbog.data.storage.behavior_hdf5_demonstrations import load_hdf5_episode_arrays  # noqa: E402
+from wbog.data.storage.behavior_hdf5_demonstrations import (  # noqa: E402
+    load_hdf5_episode_arrays,
+    load_hdf5_episode_states,
+)
 from wbog.tasks.pnp_lunchbox import run_pnp_augmentation  # noqa: E402
 from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime  # noqa: E402
 
@@ -84,8 +86,14 @@ def main(argv: Sequence[str] | None = None) -> None:
                         help="PnP WBC 基座线速度上限 m/s；缺省走 QP 配置/预设（不再复写为 0.35）")
     parser.add_argument("--base-weight", type=float, default=None,
                         help="PnP WBC 基座速度正则权重；缺省走 QP 配置/预设")
+    parser.add_argument("--qp-config", default=None,
+                        help="速度 QP 覆盖 YAML 路径（支持 preset/overrides/frozen）；优先级高于预设、低于显式 CLI")
     parser.add_argument("--qp-preset", default=None,
                         help="QP 配置预设：legacy / daqp / pink_t11；缺省用 WholeBodyQpConfig 默认值")
+    parser.add_argument("--active-arm", choices=("left", "right"), default="right",
+                        help="抓取检测所使用的手臂（left 或 right）；默认 right")
+    parser.add_argument("--source-mode", choices=("replay", "hdf5_states"), default="replay",
+                        help="源目标解码方式：replay（默认开环重放）或 hdf5_states（逐帧真值零漂移解码）")
     parser.add_argument("--save-all-frames", action="store_true",
                         help="每步保存外部相机帧，用于导出连续视频")
     parser.add_argument("--approach-replay", action="store_true",
@@ -109,9 +117,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--base-radius", type=float, default=0.40,
                         help="底盘避障用半径（米）；默认 0.40，来自 ep120020 轮电机实测 0.403 m")
     parser.add_argument("--review-camera-config", default="configs/tasks/pnp_lunchbox_v1.yaml",
-                        help="任务 YAML；含 base_follow_camera 与固定世界系 review_camera")
-    parser.add_argument("--camera", choices=("base", "world"), default="base",
-                        help="回放取帧相机；默认随底盘 540x540，world 为固定世界机位")
+                        help="任务 YAML；含随底盘与固定世界系机位定义")
+    parser.add_argument("--camera", default="base",
+                        help="回放取帧机位：简写 base / center / world 或任务 YAML 中任意机位键名")
     args = parser.parse_args(argv)
 
     out_dir = args.out or time.strftime("outputs/runs/pnp_tabletop_augmented_%Y%m%d_%H%M%S")
@@ -127,14 +135,15 @@ def main(argv: Sequence[str] | None = None) -> None:
         if not counter:
             raise SystemExit("候选 JSON 未给出支撑台面，且未传 --counter")
 
-    if args.camera == "base":
-        camera_specs = [pnp_camera_spec_from_config(args.review_camera_config)]
+    camera_spec, camera_key, camera_mode = resolve_pnp_camera_from_config(
+        args.review_camera_config, args.camera)
+    if camera_mode == "mount":
+        camera_specs = [camera_spec]
         review_camera = None
-        camera_names = {camera_specs[0]["name"]}
     else:
         camera_specs = None
-        review_camera = pnp_review_camera_from_config(args.review_camera_config)
-        camera_names = {review_camera["name"]}
+        review_camera = camera_spec
+    camera_names = {camera_spec["name"]}
 
     env = None
     try:
@@ -144,7 +153,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         cameras = {name: sensor for name, sensor in cameras.items() if name in camera_names}
         if not cameras:
             raise SystemExit("没有可用展示相机，无法保留关键帧")
-        actions, state = load_hdf5_episode_arrays(args.hdf5, args.start, args.end)
+        if args.source_mode == "hdf5_states":
+            actions, hdf5_states = load_hdf5_episode_states(args.hdf5, args.start, args.end)
+            state = hdf5_states[0]
+        else:
+            actions, state = load_hdf5_episode_arrays(args.hdf5, args.start, args.end)
+            hdf5_states = None
         og.sim.load_state(torch.tensor(state, dtype=torch.float32), serialized=True)
         sandwich = next(obj for obj in env.scene.objects if obj.name == args.object)
         source_pos = np.asarray(sandwich.get_position().detach().cpu())
@@ -171,30 +185,28 @@ def main(argv: Sequence[str] | None = None) -> None:
             manipulability_weight=args.manipulability_weight,
             qp_backend=args.qp_backend,
             qp_preset=args.qp_preset,
+            qp_config_path=args.qp_config,
+            active_arm=args.active_arm,
+            hdf5_states=hdf5_states,
             avoid_base_obstacles=args.avoid_base_obstacles,
             base_radius_m=args.base_radius)
         capture = {"control_dt": 1.0 / 30.0, "frame_stride": 1}
         camera_metadata = {
             "selection": args.camera,
+            "preset": camera_key,
+            "mode": camera_mode,
             "source": "project_yaml",
             "config_path": os.path.abspath(args.review_camera_config),
             "cameras": sorted(cameras),
             "capture": capture,
             "encode_fps": 1.0 / (capture["control_dt"] * capture["frame_stride"]),
+            "position": camera_spec["position"],
+            "orientation_xyzw": camera_spec["orientation"],
+            "image_width": camera_spec["sensor_kwargs"]["image_width"],
+            "image_height": camera_spec["sensor_kwargs"]["image_height"],
         }
-        if args.camera == "base":
-            camera_metadata["preset"] = "base_follow_camera"
+        if camera_mode == "mount":
             camera_metadata["mount"] = "base_link"
-            camera_metadata["position"] = camera_specs[0]["position"]
-            camera_metadata["orientation_xyzw"] = camera_specs[0]["orientation"]
-            camera_metadata["image_width"] = camera_specs[0]["sensor_kwargs"]["image_width"]
-            camera_metadata["image_height"] = camera_specs[0]["sensor_kwargs"]["image_height"]
-        else:
-            camera_metadata["preset"] = "review_camera"
-            camera_metadata["position"] = review_camera["position"]
-            camera_metadata["orientation_xyzw"] = review_camera["orientation"]
-            camera_metadata["image_width"] = review_camera["sensor_kwargs"]["image_width"]
-            camera_metadata["image_height"] = review_camera["sensor_kwargs"]["image_height"]
         summary["camera"] = camera_metadata
         with open(os.path.join(out_dir, "camera.json"), "w", encoding="utf-8") as handle:
             json.dump(camera_metadata, handle, indent=2, ensure_ascii=False)

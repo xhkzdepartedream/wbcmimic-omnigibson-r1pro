@@ -42,6 +42,15 @@ base_follow_camera:
   image_width: 540
   image_height: 540
 
+# 正后上方居中随底盘相机：取 HDF5 原生 external_sensor0 机位，左右臂操作与跨台面搬运均居中可见。
+center_follow_camera:
+  name: pnp_center_follow
+  mount: base_link
+  position: [-0.4, 0.0, 2.0]
+  orientation_xyzw: [0.2706, -0.2706, -0.6533, 0.6533]
+  image_width: 540
+  image_height: 540
+
 # 固定世界系展示相机：固化源回放帧 1791（视频第 20 s）基座相机的真实世界位姿，
 # 该时刻画面能完整看到机器人抓取与放入，且不随底盘移动穿模。用 --camera world 显式选择。
 review_camera:

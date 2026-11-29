@@ -45,3 +45,47 @@ def load_hdf5_episode_arrays(
     if not np.isfinite(state).all():
         raise ValueError("HDF5 起始状态含非有限值")
     return actions, state
+
+
+def load_hdf5_episode_states(
+    hdf5_path: str,
+    start: int,
+    end: int,
+    demo: str = "demo_0",
+) -> tuple[np.ndarray, list[np.ndarray]]:
+    """读取 ``[start, end)`` 的 23 维动作与逐帧序列化状态列表（按 ``state_size`` 逐帧截断）。
+
+    输入:
+      · hdf5_path: BEHAVIOR 示范 HDF5。
+      · start / end: 帧区间 ``[start, end)``，必须 ``0 <= start < end``。
+      · demo: ``data`` 下的示范组名，默认 ``demo_0``。
+    输出: 返回 ``(actions, states)``；动作形状 (N, 23)，``states`` 为长度 N 的一维 float32 数组列表。
+    失败行为: 帧区间非法、动作维度非 23、``state_size`` 越界或存在非有限值时抛 ``ValueError``。
+    """
+    import h5py
+
+    if start < 0 or end <= start:
+        raise ValueError("需要 0 <= start < end")
+    with h5py.File(hdf5_path, "r") as handle:
+        group = handle[f"data/{demo}"]
+        actions = np.asarray(group["action"][start:end], dtype=np.float32)
+        raw_states = np.asarray(group["state"][start:end], dtype=np.float32)
+        state_sizes = np.asarray(group["state_size"][start:end], dtype=np.int64).reshape(-1)
+    if actions.ndim != 2 or actions.shape[1] != 23:
+        raise ValueError("HDF5 动作必须是 (N, 23)")
+    count = end - start
+    if actions.shape[0] != count or raw_states.shape[0] != count or state_sizes.shape[0] != count:
+        raise ValueError("HDF5 动作或状态长度与请求区间不一致")
+    if not np.isfinite(actions).all():
+        raise ValueError("HDF5 动作含非有限值")
+    max_width = raw_states.shape[1]
+    states: list[np.ndarray] = []
+    for index in range(count):
+        size = int(state_sizes[index])
+        if not 0 < size <= max_width:
+            raise ValueError(f"HDF5 state_size[{start + index}] 越界: {size}")
+        frame_state = raw_states[index, :size]
+        if not np.isfinite(frame_state).all():
+            raise ValueError(f"HDF5 状态帧 {start + index} 含非有限值")
+        states.append(frame_state)
+    return actions, states

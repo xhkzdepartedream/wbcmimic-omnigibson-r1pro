@@ -41,9 +41,9 @@ wbcmimic_og/
 ```bash
 P=/home/binjie/anaconda3/envs/behavior/bin/python
 
-# 通用执行入口：通用控制参数在此，任务专属参数放 -- 之后原样透传
+# 通用执行入口：通用控制参数在此（支持 --qp-config YAML 统一覆盖），任务专属参数放 -- 之后原样透传
 $P -m scripts.pipeline.run_task --list-tasks
-$P -m scripts.pipeline.run_task --task pnp_lunchbox --out outputs/runs/<运行> -- --candidates-json <json>
+$P -m scripts.pipeline.run_task --task pnp_lunchbox --qp-config configs/control/pink_t11_capj12.yaml --camera center --out outputs/runs/<运行> -- --candidates-json <json>
 
 # 通用离线评估入口（--list-tasks 看支持的任务；退出码 0 = 通过，1 = 不通过）
 $P -m scripts.eval.assess_run --list-tasks
@@ -56,10 +56,9 @@ $P -m scripts.tools.export_video outputs/runs/<运行>
 $P -m unittest discover -s tests
 ```
 
-### QP 预设与策略开关
+### QP 预设、YAML 覆盖与策略开关
 
-`--qp-preset` 选一套已验证的 QP 参数；显式给出的其它 QP 选项叠加在预设之上。不带预设时回落
-`WholeBodyQpConfig()` 默认值，与历史行为位级一致（所有新策略默认关闭）。
+`--qp-preset` 选一套已验证的 QP 参数，`--qp-config <yaml>` 支持以精简 YAML（含 `preset`/`overrides`/`frozen`）统一声明白名单覆盖（例如 `configs/control/pink_t11_capj12.yaml`）；优先级严格为 **`默认值 < preset < --qp-config YAML < 显式 CLI 选项`**。不带预设与 YAML 时回落 `WholeBodyQpConfig()` 默认值，与历史行为位级一致（所有新策略默认关闭）。`--camera` 支持 `base` / `center` / `world` 简写或任务 YAML 中任意自定义机位键名。
 
 | 预设 | 后端 | 主要特点 |
 |---|---|---|

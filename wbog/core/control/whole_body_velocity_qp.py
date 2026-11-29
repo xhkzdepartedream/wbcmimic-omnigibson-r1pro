@@ -28,6 +28,7 @@ from .qp_config import (
     TrackingConfig,
     VelocityKinematicModel,
     WholeBodyQpConfig,
+    apply_qp_overrides,
     resolve_qp_preset,
     validate_strategy_config,
 )
@@ -372,6 +373,7 @@ __all__ = [
     "TrackingConfig",
     "VelocityKinematicModel",
     "WholeBodyQpConfig",
+    "apply_qp_overrides",
     "build_whole_body_velocity_problem",
     "compute_manipulability_gradient",
     "end_effector_pose_error",

@@ -22,13 +22,22 @@ from omnigibson.envs.data_wrapper import (  # noqa: E402
 from omnigibson.utils.data_utils import merge_scene_files  # noqa: E402
 
 
-def pnp_review_camera_from_config(task_config_path: str) -> dict:
+CAMERA_ALIASES: dict[str, str] = {
+    "base": "base_follow_camera",
+    "center": "center_follow_camera",
+    "world": "review_camera",
+}
+
+
+def pnp_review_camera_from_config(task_config_path: str, camera_key: str = "review_camera") -> dict:
     """从任务 YAML 读取固定世界系展示相机；不依赖任何运行产物。"""
     import yaml
 
     with open(task_config_path, encoding="utf-8") as handle:
         config = yaml.safe_load(handle)
-    spec = config["review_camera"]
+    if not isinstance(config, dict) or camera_key not in config:
+        raise ValueError(f"任务配置 {task_config_path} 缺少 {camera_key}")
+    spec = config[camera_key]
     return {
         "sensor_type": "VisionSensor",
         "name": spec["name"],
@@ -43,6 +52,39 @@ def pnp_review_camera_from_config(task_config_path: str) -> dict:
             "horizontal_aperture": float(spec["horizontal_aperture"]),
         },
     }
+
+
+def resolve_pnp_camera_from_config(
+    task_config_path: str,
+    selection: str = "base",
+    robot_configs: list[dict] | None = None,
+) -> tuple[dict, str, str]:
+    """按简写或任务 YAML 机位键名解析回放相机配置。
+
+    算法与依据:
+      · 支持简写 `base` / `center` / `world`（经 `CAMERA_ALIASES` 映射）及任务 YAML 中任意自定义机位键名。
+      · 若机位块包含 `mount` 字段则按随底盘相机解析（`mode='mount'`），否则按固定世界系相机解析（`mode='world'`）。
+    输入: task_config_path 为任务 YAML 路径；selection 为简写或机位键名；robot_configs 可选机器人配置列表。
+    输出: `(camera_spec, resolved_key, mode)`，其中 `mode` 为 `'mount'` 或 `'world'`。
+    失败行为: YAML 非字典、机位键不存在或机位字段非法时抛 `ValueError`，并列出可用机位键。
+    """
+    import yaml
+
+    with open(task_config_path, encoding="utf-8") as handle:
+        config = yaml.safe_load(handle)
+    if not isinstance(config, dict):
+        raise ValueError(f"任务配置 {task_config_path} 必须是映射")
+    key = CAMERA_ALIASES.get(str(selection).strip(), str(selection).strip())
+    if key not in config or not isinstance(config[key], dict):
+        available = sorted(
+            name for name, val in config.items()
+            if isinstance(val, dict) and {"name", "position", "orientation_xyzw"} <= set(val)
+        )
+        raise ValueError(f"任务配置 {task_config_path} 未找到机位 {selection!r}（解析为 {key!r}）；可用机位: {available}")
+    spec_block = config[key]
+    if "mount" in spec_block:
+        return pnp_camera_spec_from_config(task_config_path, camera_key=key, robot_configs=robot_configs), key, "mount"
+    return pnp_review_camera_from_config(task_config_path, camera_key=key), key, "world"
 
 
 def _resolve_mount_prim_path(robot_configs: list[dict], mount: str, camera_name: str) -> str:
