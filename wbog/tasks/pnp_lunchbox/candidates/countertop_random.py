@@ -183,6 +183,16 @@ def _build_surface_zones(
     return zones, elevated_rects
 
 
+def _distance_to_aisle_segment(
+    xy: np.ndarray,
+    aisle_x: float,
+    aisle_y_range: tuple[float, float],
+) -> float:
+    """计算台面点 `xy` 到可通行底盘走廊线段 `x=aisle_x, y∈[y_lo, y_hi]` 的最短水平距离（m）。"""
+    closest_y = float(np.clip(xy[1], aisle_y_range[0], aisle_y_range[1]))
+    return float(np.hypot(float(aisle_x) - float(xy[0]), closest_y - float(xy[1])))
+
+
 def _point_is_clear(
     xy: np.ndarray,
     zone: SurfaceZone,
@@ -192,8 +202,11 @@ def _point_is_clear(
     *,
     obstacle_margin_m: float,
     step_margin_m: float,
+    aisle_x: float | None = None,
+    aisle_y_range: tuple[float, float] | None = None,
+    max_reach_from_aisle_m: float | None = None,
 ) -> bool:
-    """检查候选中心在所属支撑面上是否避开全部障碍物，且主台面候选不骑跨抬高面台阶边。"""
+    """检查候选中心在所属支撑面上是否避开障碍物、不骑跨抬高面台阶边且落在走廊可达半径内。"""
     for obs_min, obs_max in obstacles.values():
         if _xy_overlaps_rect(xy, half_xy, obs_min, obs_max, obstacle_margin_m):
             return False
@@ -201,6 +214,9 @@ def _point_is_clear(
         for _, elev_min, elev_max in elevated_rects:
             if _xy_overlaps_rect(xy, half_xy, elev_min, elev_max, step_margin_m):
                 return False
+    if max_reach_from_aisle_m is not None and aisle_x is not None and aisle_y_range is not None:
+        if _distance_to_aisle_segment(xy, aisle_x, aisle_y_range) > float(max_reach_from_aisle_m):
+            return False
     return True
 
 
@@ -214,6 +230,9 @@ def _sample_point_in_zones(
     obstacle_margin_m: float,
     step_margin_m: float,
     y_window: tuple[float, float] | None = None,
+    aisle_x: float | None = None,
+    aisle_y_range: tuple[float, float] | None = None,
+    max_reach_from_aisle_m: float | None = None,
     max_attempts: int = 500,
 ) -> tuple[np.ndarray, SurfaceZone] | None:
     """按面积加权在可用支撑区集合中随机拒绝采样一个合法二维中心点。"""
@@ -244,6 +263,8 @@ def _sample_point_in_zones(
         if _point_is_clear(
             xy, zone, half_xy, obstacles, elevated_rects,
             obstacle_margin_m=obstacle_margin_m, step_margin_m=step_margin_m,
+            aisle_x=aisle_x, aisle_y_range=aisle_y_range,
+            max_reach_from_aisle_m=max_reach_from_aisle_m,
         ):
             return xy, zone
     return None
@@ -272,6 +293,9 @@ def sample_countertop_start_end_candidates(
     min_place_shift_m: float = 0.15,
     min_pair_spacing_m: float = 0.22,
     allow_reverse: bool = False,
+    aisle_x: float | None = None,
+    aisle_y_range: tuple[float, float] | None = None,
+    max_reach_from_aisle_m: float | None = None,
     tag_prefix: str = "rand_ct",
     max_pair_attempts: int = 12000,
 ) -> dict[str, Any]:
@@ -327,20 +351,32 @@ def sample_countertop_start_end_candidates(
     chosen: list[dict[str, Any]] = []
     chosen_vecs: list[np.ndarray] = []
 
+    if max_reach_from_aisle_m is not None:
+        if float(max_reach_from_aisle_m) <= 0.0:
+            raise ValueError("max_reach_from_aisle_m 必须 > 0")
+        if aisle_x is None or aisle_y_range is None:
+            raise ValueError("启用 max_reach_from_aisle_m 时必须同时提供 aisle_x 与 aisle_y_range")
+
     for _ in range(int(max_pair_attempts)):
         if len(chosen) >= int(count):
             break
         pick_sample = _sample_point_in_zones(
             rng, zones, half_xy, obstacles, elevated_rects,
             obstacle_margin_m=obstacle_margin_m, step_margin_m=step_margin_m,
-            y_window=pick_y_window, max_attempts=64,
+            y_window=pick_y_window,
+            aisle_x=aisle_x, aisle_y_range=aisle_y_range,
+            max_reach_from_aisle_m=max_reach_from_aisle_m,
+            max_attempts=64,
         )
         if pick_sample is None:
             continue
         place_sample = _sample_point_in_zones(
             rng, zones, half_xy, obstacles, elevated_rects,
             obstacle_margin_m=obstacle_margin_m, step_margin_m=step_margin_m,
-            y_window=place_y_window, max_attempts=64,
+            y_window=place_y_window,
+            aisle_x=aisle_x, aisle_y_range=aisle_y_range,
+            max_reach_from_aisle_m=max_reach_from_aisle_m,
+            max_attempts=64,
         )
         if place_sample is None:
             continue
@@ -375,7 +411,7 @@ def sample_countertop_start_end_candidates(
         idx = len(chosen)
         chosen_vecs.append(pair_vec)
         reversed_dir = bool((place_xy[1] - pick_xy[1]) * source_dir_y < 0.0)
-        chosen.append({
+        entry: dict[str, Any] = {
             "tag": f"{tag_prefix}_{idx:02d}",
             "proposal_xy": [round(float(pick_xy[0]), 5), round(float(pick_xy[1]), 5)],
             "proposal_z": round(float(pick_zone.rest_z), 5),
@@ -393,7 +429,11 @@ def sample_countertop_start_end_candidates(
                 f"pick@{pick_zone.name} (d={pick_shift_norm:.2f}m) -> "
                 f"place@{place_zone.name} (d={place_shift_norm:.2f}m, carry={carry_dist:.2f}m)"
             ),
-        })
+        }
+        if aisle_x is not None and aisle_y_range is not None:
+            entry["pick_aisle_reach_m"] = round(_distance_to_aisle_segment(pick_xy, aisle_x, aisle_y_range), 4)
+            entry["place_aisle_reach_m"] = round(_distance_to_aisle_segment(place_xy, aisle_x, aisle_y_range), 4)
+        chosen.append(entry)
 
     if len(chosen) < int(count):
         raise RuntimeError(
@@ -430,6 +470,9 @@ def sample_countertop_start_end_candidates(
             "y_bounds": None if y_bounds is None else [float(y_bounds[0]), float(y_bounds[1])],
             "pick_y_window": None if pick_y_window is None else [float(pick_y_window[0]), float(pick_y_window[1])],
             "place_y_window": None if place_y_window is None else [float(place_y_window[0]), float(place_y_window[1])],
+            "aisle_x": None if aisle_x is None else float(aisle_x),
+            "aisle_y_range": None if aisle_y_range is None else [float(aisle_y_range[0]), float(aisle_y_range[1])],
+            "max_reach_from_aisle_m": None if max_reach_from_aisle_m is None else float(max_reach_from_aisle_m),
         },
         "proposals": chosen,
     }
@@ -476,6 +519,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--min-place-shift", type=float, default=0.15, help="终点相对源终点的最小水平偏移（m）")
     parser.add_argument("--min-pair-spacing", type=float, default=0.22, help="不同样本间最小 4D 间距（m）")
     parser.add_argument("--allow-reverse", action="store_true", help="允许相对源搬运方向反向")
+    parser.add_argument("--aisle-x", type=float, default=None, help="可选底盘走廊中心 X 坐标（m）")
+    parser.add_argument("--aisle-y-range", nargs=2, type=float, default=None, metavar=("LO", "HI"),
+                        help="可选底盘走廊可通行 Y 区间 lo hi（m）")
+    parser.add_argument("--max-reach-from-aisle", type=float, default=None,
+                        help="可选走廊可达半径上限（m），用于剔除 L 拐角超臂展死区")
     parser.add_argument("--tag-prefix", default="rand_ct")
     args = parser.parse_args(argv)
 
@@ -506,6 +554,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         min_place_shift_m=args.min_place_shift,
         min_pair_spacing_m=args.min_pair_spacing,
         allow_reverse=args.allow_reverse,
+        aisle_x=args.aisle_x,
+        aisle_y_range=_validate_pair(args.aisle_y_range, "aisle_y_range"),
+        max_reach_from_aisle_m=args.max_reach_from_aisle,
         tag_prefix=args.tag_prefix,
     )
     out_path = Path(args.out)

@@ -141,6 +141,29 @@ class CountertopRandomSamplerTests(unittest.TestCase):
             self.assertEqual(len(loaded["proposals"]), 4)
             self.assertTrue(all(item["reversed_direction"] for item in loaded["proposals"]))
 
+    def test_aisle_reach_filter_excludes_l_corner_unreachable_pocket(self):
+        """启用走廊可达半径过滤后，所有起终点到 L 拐角走廊的最短距离严格 <= max_reach_from_aisle_m。"""
+        geom = _mock_countertop_geometry()
+        res = cr.sample_countertop_start_end_candidates(
+            geom,
+            source_start_pos=[4.2740, -1.8819, 0.9302],
+            source_end_pos=[4.2102, -0.4542, 0.9544],
+            count=6,
+            seed=20261201,
+            min_carry_m=0.50,
+            min_pick_shift_m=0.20,
+            min_place_shift_m=0.20,
+            aisle_x=4.925,
+            aisle_y_range=(-1.155, 1.0),
+            max_reach_from_aisle_m=1.12,
+        )
+        self.assertEqual(len(res["proposals"]), 6)
+        for item in res["proposals"]:
+            self.assertLessEqual(item["pick_aisle_reach_m"], 1.12)
+            self.assertLessEqual(item["place_aisle_reach_m"], 1.12)
+        # 实测失败的 L 拐角点 [4.091, -2.005] 距走廊 1.191 m，必然被剔除
+        self.assertGreater(cr._distance_to_aisle_segment(np.array([4.091, -2.005]), 4.925, (-1.155, 1.0)), 1.15)
+
 
 if __name__ == "__main__":
     unittest.main()
