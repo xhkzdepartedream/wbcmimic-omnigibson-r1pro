@@ -121,6 +121,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                         help="任务 YAML；含随底盘与固定世界系机位定义")
     parser.add_argument("--camera", default="base",
                         help="回放取帧机位：简写 base / center / world 或任务 YAML 中任意机位键名")
+    parser.add_argument("--dump-scene-geometry", default=None,
+                        help="可选：在恢复到 args.start 初态后把全部场景物体 pos/orn_xyzw/aabb 落盘到指定 JSON")
     args = parser.parse_args(argv)
 
     out_dir = args.out or time.strftime("outputs/runs/pnp_tabletop_augmented_%Y%m%d_%H%M%S")
@@ -173,6 +175,28 @@ def main(argv: Sequence[str] | None = None) -> None:
         for _ in range(2):
             og.sim.step_physics()
         baseline_dump = og.sim.dump_state(serialized=False)
+        if args.dump_scene_geometry:
+            geom_objects = {}
+            for obj in env.scene.objects:
+                try:
+                    pos = np.asarray(obj.get_position().detach().cpu(), dtype=float).tolist()
+                    orn = np.asarray(obj.get_orientation().detach().cpu(), dtype=float).tolist()
+                    aabb_min = np.asarray(obj.aabb[0].detach().cpu(), dtype=float).tolist()
+                    aabb_max = np.asarray(obj.aabb[1].detach().cpu(), dtype=float).tolist()
+                except Exception:  # noqa: BLE001
+                    continue
+                geom_objects[str(obj.name)] = {
+                    "name": str(obj.name),
+                    "pos": pos,
+                    "orn_xyzw": orn,
+                    "aabb_min": aabb_min,
+                    "aabb_max": aabb_max,
+                }
+            geom_path = os.path.abspath(args.dump_scene_geometry)
+            os.makedirs(os.path.dirname(geom_path), exist_ok=True)
+            with open(geom_path, "w", encoding="utf-8") as handle:
+                json.dump({"frame": int(args.start), "area_objects": geom_objects},
+                          handle, indent=2, ensure_ascii=False)
         runtime = R1ProRobotRuntime(og, env, env.scene.robots[0], torch)
         summary = run_pnp_augmentation(
             env, runtime, baseline_dump, actions, candidates, out_dir,

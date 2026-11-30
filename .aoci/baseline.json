@@ -1,13 +1,13 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-11-29T12:24:04Z",
+  "updated_at": "2026-11-30T06:23:03Z",
   "files": {
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "33c4238bfd0f54932824f4cc29f1982ee0cc814f8013bd85a98a333a8ca95d5b",
-      "size": 23734,
-      "normalized_sha256": "33c4238bfd0f54932824f4cc29f1982ee0cc814f8013bd85a98a333a8ca95d5b"
+      "sha256": "ea9b7b8df0f750258cbef664236e227cbe9608115c9382ed4226badaaecfb075",
+      "size": 24208,
+      "normalized_sha256": "ea9b7b8df0f750258cbef664236e227cbe9608115c9382ed4226badaaecfb075"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -164,6 +164,12 @@
       "sha256": "996299efe535a9f5e3682d4190fc45dbb083bb0fbdc160c33cb5df1b55da1f6d",
       "size": 2785,
       "normalized_sha256": "996299efe535a9f5e3682d4190fc45dbb083bb0fbdc160c33cb5df1b55da1f6d"
+    },
+    "scripts/tools/summarize_run.py": {
+      "role": "index",
+      "sha256": "e6c356720ab1a9a98f914a4a29c972cccd2198adfa286481ba6df98121cd43c8",
+      "size": 16834,
+      "normalized_sha256": "e6c356720ab1a9a98f914a4a29c972cccd2198adfa286481ba6df98121cd43c8"
     },
     "wbog/__init__.py": {
       "role": "index",
@@ -1025,9 +1031,9 @@
     },
     "wbog/tasks/pnp_lunchbox/execution/run_augmented.py": {
       "role": "index",
-      "sha256": "4e70d4b1d873b5586d0a046034f300f9493b7e27adafdb401b782c485ac47865",
-      "size": 13230,
-      "normalized_sha256": "4e70d4b1d873b5586d0a046034f300f9493b7e27adafdb401b782c485ac47865"
+      "sha256": "75d26db000c55cf093d922b6b7bf49564e33126038eff09443024ceeb19c2095",
+      "size": 14622,
+      "normalized_sha256": "75d26db000c55cf093d922b6b7bf49564e33126038eff09443024ceeb19c2095"
     },
     "wbog/tasks/pnp_lunchbox/orchestration.py": {
       "role": "index",
