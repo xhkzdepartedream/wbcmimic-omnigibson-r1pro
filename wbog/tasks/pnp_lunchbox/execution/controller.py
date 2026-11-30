@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import asdict, replace
 from typing import Any, Mapping, Sequence
 
@@ -372,6 +373,15 @@ def run_controller_trajectory(
     contact_events: list[dict[str, Any]] = []
     capture_errors: list[str] = []
     frame_writer = AsyncFrameWriter() if cameras else None
+    last_saved_step: int | None = None
+
+    def submit_frame(step: int) -> None:
+        """按步号去重提交帧，避免末帧在循环收尾时重复入队。"""
+        nonlocal last_saved_step
+        if frame_writer is None or (last_saved_step is not None and step <= last_saved_step):
+            return
+        capture_errors.extend(save_camera_frames_async(run_dir, step, cameras, frame_writer))
+        last_saved_step = step
     if contact_probe is None:
         mapping = link_object_map(env)
 
@@ -471,7 +481,7 @@ def run_controller_trajectory(
         active_arm_index = 0 if str(active_arm).strip().lower() == "left" else 1
         if frame_writer is not None and (save_all_frames or executed == 1
                                          or (grasp_step is not None and executed == grasp_step + 1)):
-            capture_errors.extend(save_camera_frames_async(run_dir, executed - 1, cameras, frame_writer))
+            submit_frame(executed - 1)
         if terminated or truncated:
             failure = "ENVIRONMENT_TERMINATED"
             return None
@@ -492,6 +502,8 @@ def run_controller_trajectory(
                 break
         return stats
 
+    started_at = time.perf_counter()
+    elapsed_s = 0.0
     try:
         if approach_replay:
             # 逐帧重放接近段：不做单目标伺服，从帧 0 起按源目标逐帧跟踪（0..start_index 全走）。
@@ -509,8 +521,8 @@ def run_controller_trajectory(
                     command_targets[index, 0], command_targets[index, 1], source.gripper[index], index)
                 continue
             step_once(command_targets[index, 0], command_targets[index, 1], source.gripper[index], index)
-        if frame_writer is not None and executed:
-            capture_errors.extend(save_camera_frames_async(run_dir, executed - 1, cameras, frame_writer))
+        if executed:
+            submit_frame(executed - 1)
     except BaseException:
         # 中途异常也要 flush 后台写盘线程，写盘失败作为后续异常显式抛出。
         if frame_writer is not None:
@@ -519,6 +531,8 @@ def run_controller_trajectory(
     else:
         if frame_writer is not None:
             frame_writer.flush()
+    finally:
+        elapsed_s = time.perf_counter() - started_at
 
     targets = np.asarray(buffers["targets"], dtype=np.float64) if executed else np.zeros((0, 2, 4, 4))
     measured = np.asarray(buffers["measured_eef"], dtype=np.float64) if executed else np.zeros((0, 2, 4, 4))
@@ -595,6 +609,7 @@ def run_controller_trajectory(
         "base_obstacle_avoidance": avoidance,
         "base_obstacle_active_steps": int(np.count_nonzero(base_obstacle_active)),
         "capture_errors": capture_errors,
+        "elapsed_s": float(elapsed_s),
     }
     np.savez_compressed(
         os.path.join(run_dir, "trajectory.npz"),

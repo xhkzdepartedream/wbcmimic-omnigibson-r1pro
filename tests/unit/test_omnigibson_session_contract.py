@@ -135,8 +135,8 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
         self.assertIn("body_value_marker", result.stderr)
         self.assertIn("shutdown_failure_marker", result.stderr)
 
-    def test_close_simulation_session_maps_silent_exit_to_failure(self):
-        """close_simulation_session 把 shutdown 的 SystemExit(0) 改成非零。
+    def test_close_simulation_session_preserves_shutdown_exit(self):
+        """close_simulation_session 直接透传 shutdown 的退出语义。
 
         失败行为: 断言不成立时抛 AssertionError。
         """
@@ -152,7 +152,54 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
         session = SimulationSession(Og(), None, None, None, {})
         with self.assertRaises(SystemExit) as raised:
             close_simulation_session(session)
-        self.assertNotEqual(raised.exception.code, 0)
+        self.assertEqual(raised.exception.code, 0)
+
+    def test_safe_shutdown_keeps_normal_zero_exit(self):
+        """正常退出时 shutdown 的零退出不得被改写成失败。
+
+        失败行为: 断言不成立时抛 AssertionError。
+        """
+        code = textwrap.dedent("""
+            import sys
+            from pathlib import Path
+            sys.path.insert(0, str(Path.cwd()))
+            from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown
+            class Og:
+                def shutdown(self):
+                    sys.exit(0)
+            with safe_simulation_shutdown(Og()):
+                pass
+        """)
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+            cwd=Path(__file__).resolve().parents[2],
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+
+    def test_close_simulation_session_keeps_normal_zero_exit(self):
+        """close_simulation_session 正常关闭时不得误杀后端零退出。
+
+        失败行为: 断言不成立时抛 AssertionError。
+        """
+        code = textwrap.dedent("""
+            import sys
+            from pathlib import Path
+            sys.path.insert(0, str(Path.cwd()))
+            from wbog.runtime.sim.omnigibson_session import (
+                SimulationSession, close_simulation_session,
+            )
+            class Og:
+                def shutdown(self):
+                    sys.exit(0)
+            close_simulation_session(SimulationSession(Og(), None, None, None, {}))
+        """)
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+            cwd=Path(__file__).resolve().parents[2],
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
 
 
 if __name__ == "__main__":

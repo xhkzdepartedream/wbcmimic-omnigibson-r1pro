@@ -103,14 +103,16 @@ def restore_simulation_snapshot(session: SimulationSession, state: Any, serializ
 
 
 def _call_shutdown_without_zero_exit(og: Any) -> None:
-    """调用 ``og.shutdown()`` 并把静默零退出改成可观察的非零失败。
+    """异常退出时关闭仿真，并阻止 shutdown 把失败吞成零退出。
 
     算法与依据:
       · 远端 OmniGibson 无 Isaac app 时直接 ``exit(0)``；另有后端可能用
         ``os._exit(0)``。前者用 ``SystemExit`` 捕获，后者在调用期间临时替换
         ``os._exit``，把零码改写成 ``SystemExit(1)`` 后仍正常恢复原函数。
+      · 仅用于异常分支；正常退出必须直接调用 ``og.shutdown()``，保留既有
+        ``exit(0)`` 的零退出语义。
     输入: og: 提供 ``shutdown()`` 的对象。
-    输出: 正常 shutdown 后返回。
+    输出: shutdown 未触发零退出时返回。
     失败行为: shutdown 抛错时异常原样抛出；静默零退出改为 ``SystemExit(1)``。
     """
     original_os_exit = os._exit
@@ -141,11 +143,13 @@ def safe_simulation_shutdown(og: Any) -> Iterator[None]:
         在 ``finally`` 中裸调会把 ``try`` 块的 traceback 与真实退出码一起吞掉；
         因此先记录 ``sys.exc_info()``，若当前上下文正在传播异常，就把完整
         traceback 刷到 stderr，并在关闭返回后以非零码强制退出。
-      · ``os._exit(0)`` 在调用期间被改写为 ``SystemExit(1)``，避免绕过 finally。
+      · 正常退出直接调用 ``og.shutdown()``，允许后端原有的 ``exit(0)`` 正常结束；
+        只有上下文内正在传播异常时才拦截零退出，避免把 traceback 吞成成功。
+      · 异常分支下 ``os._exit(0)`` 在调用期间被改写为 ``SystemExit(1)``，避免绕过 finally。
     输入: og: omnigibson 模块或提供 ``shutdown()`` 的等价对象。
     输出: 上下文管理器；退出时按正常/异常路径分别处理。
-    失败行为: 正常路径下 shutdown 抛错时异常原样抛出；异常路径下 shutdown 自身
-      抛错时先把 shutdown 错误附加到 stderr，再保证进程以非零码退出。
+    失败行为: 正常路径下 shutdown 的零退出按原语义结束；异常路径下无论 shutdown
+      自身是否抛错，都保证 traceback 已刷出且进程以非零码退出。
     """
     import sys
     import traceback
@@ -163,13 +167,14 @@ def safe_simulation_shutdown(og: Any) -> Iterator[None]:
             sys.stderr.flush()
         os._exit(1)
     else:
-        _call_shutdown_without_zero_exit(og)
+        og.shutdown()
 
 
 def close_simulation_session(session: SimulationSession) -> None:
     """关闭会话持有的 OmniGibson 仿真并释放后端资源。
 
     输入: session: 已创建的会话。
-    失败行为: ``og.shutdown`` 抛错时异常原样抛出，不吞掉错误。
+    失败行为: ``og.shutdown`` 抛错时异常原样抛出，不吞掉错误；
+      正常 ``exit(0)`` 保留后端原有零退出语义。
     """
-    _call_shutdown_without_zero_exit(session.og)
+    session.og.shutdown()

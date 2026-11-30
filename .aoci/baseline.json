@@ -1,13 +1,13 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-11-30T12:19:28Z",
+  "updated_at": "2026-11-30T12:44:56Z",
   "files": {
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "398d74c40ff1e711369ea1723ed6321f714e0848cf418104931f6e6a5aa44719",
-      "size": 24318,
-      "normalized_sha256": "398d74c40ff1e711369ea1723ed6321f714e0848cf418104931f6e6a5aa44719"
+      "sha256": "982ffbd1ceb5f39736da7aeed32179c871351b39c83cebfce6fbc6ef6453afb1",
+      "size": 24327,
+      "normalized_sha256": "982ffbd1ceb5f39736da7aeed32179c871351b39c83cebfce6fbc6ef6453afb1"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -791,9 +791,9 @@
     },
     "wbog/runtime/sim/omnigibson_session.py": {
       "role": "index",
-      "sha256": "e54de704209004a8d03e8aa09e305ae35155cbb9be016e1d388f589537c4a918",
-      "size": 7545,
-      "normalized_sha256": "e54de704209004a8d03e8aa09e305ae35155cbb9be016e1d388f589537c4a918"
+      "sha256": "351ae59104eadee789b351893891eda77563f4c83c431c2f919bbfa8d795fb13",
+      "size": 7928,
+      "normalized_sha256": "351ae59104eadee789b351893891eda77563f4c83c431c2f919bbfa8d795fb13"
     },
     "wbog/runtime/sim/physx_geometry_restart.py": {
       "role": "index",
@@ -1019,9 +1019,9 @@
     },
     "wbog/tasks/pnp_lunchbox/execution/controller.py": {
       "role": "index",
-      "sha256": "c6750e36d097e5b47cbd3f422f52b72cd1ac0682b21f02a882522594634c3f99",
-      "size": 30154,
-      "normalized_sha256": "c6750e36d097e5b47cbd3f422f52b72cd1ac0682b21f02a882522594634c3f99"
+      "sha256": "52175776b58770587f4c4508b2971880527a1c6c0485a643d411bf893c4ca1ad",
+      "size": 30604,
+      "normalized_sha256": "52175776b58770587f4c4508b2971880527a1c6c0485a643d411bf893c4ca1ad"
     },
     "wbog/tasks/pnp_lunchbox/execution/orchestration.py": {
       "role": "index",

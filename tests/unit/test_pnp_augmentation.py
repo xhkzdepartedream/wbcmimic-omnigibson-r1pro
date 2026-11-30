@@ -110,7 +110,7 @@ class PnpPhaseWaitTests(unittest.TestCase):
         flow.map_body_velocity_to_environment_action = self.original_map
 
     def _run(self, wait_steps, start_index=0, manipulability_weight=None, qp_backend=None,
-             qp_preset=None):
+             qp_preset=None, cameras=None, save_all_frames=False):
         sand = _Object("club_sandwich_209", (0., 0., 0.))
         box = _Object("packing_box_210", (1., 0., 0.))
         env = _Env(_Scene(_Robot(), [sand, box]))
@@ -124,9 +124,9 @@ class PnpPhaseWaitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as run_dir:
             record = run_controller_trajectory(
                 env, _Runtime(), source, source.targets, run_dir,
-                "club_sandwich_209", "packing_box_210", cameras=None,
+                "club_sandwich_209", "packing_box_210", cameras=cameras,
                 wait_steps=wait_steps, cap_base_linear=0.35, base_weight=0.01,
-                start_index=start_index, **extra)
+                start_index=start_index, save_all_frames=save_all_frames, **extra)
             with np.load(f"{run_dir}/trajectory.npz") as data:
                 source_index = data["source_index"]
             with open(f"{run_dir}/posture.json", encoding="utf-8") as handle:
@@ -153,6 +153,25 @@ class PnpPhaseWaitTests(unittest.TestCase):
         self.assertEqual(record["first_wait"]["executed_steps"], 3)
         self.assertEqual(source_index.tolist(), [2, 2, 2, 3, 4, 4, 4, 5, 6])
         self.assertTrue(all(i >= 2 for i in source_index.tolist()))
+
+    def test_frames_submitted_once_per_step_and_elapsed_recorded(self):
+        """每步最多提交一帧，且 record 暴露单轨控制执行墙钟秒数。"""
+        submitted: list[int] = []
+        original_async = flow.save_camera_frames_async
+
+        def fake_async(run_dir, step, cameras, writer):
+            submitted.append(step)
+            return []
+
+        flow.save_camera_frames_async = fake_async
+        try:
+            record, _, _ = self._run(
+                wait_steps=0, cameras={"cam": object()}, save_all_frames=True)
+        finally:
+            flow.save_camera_frames_async = original_async
+        self.assertEqual(submitted, list(range(record["executed_actions"])))
+        self.assertIsInstance(record["elapsed_s"], float)
+        self.assertGreaterEqual(record["elapsed_s"], 0.0)
 
 
     def test_posture_artifacts_written(self):
