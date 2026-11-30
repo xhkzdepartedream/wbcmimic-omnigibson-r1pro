@@ -306,10 +306,13 @@ def build_environment(hdf5_path: str, review_camera: dict | None = None, camera_
         robot_cfg["obs_modalities"] = []
         robot_cfg["sensor_config"] = {}
     # 外部相机默认 modalities=[]，显式打开 rgb 以便导出关键帧。
+    # camera_specs=[] 是纯物理零渲染模式，必须清空 HDF5 config 中的相机配置。
+    if camera_specs == []:
+        config["env"]["external_sensors"] = []
     for sensor_cfg in config["env"].get("external_sensors") or []:
         if not sensor_cfg.get("modalities"):
             sensor_cfg["modalities"] = ["rgb"]
-    if camera_specs is not None:
+    if camera_specs:
         # 项目 YAML 的相机优先；按 HDF5 实际机器人类型与名字改写挂载路径。
         cameras = [dict(spec) for spec in camera_specs]
         for spec in cameras:

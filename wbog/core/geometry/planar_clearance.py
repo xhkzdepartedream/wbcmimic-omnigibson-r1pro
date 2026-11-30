@@ -83,14 +83,7 @@ def compute_planar_obstacle_clearance(point_xy: Sequence[float],
     edge_depth = np.maximum(edge_depth, 0.0)
     index = int(np.argmin(edge_depth))
     normal = np.zeros(2, dtype=np.float64)
-    if index == 0:
-        normal[0] = -1.0
-    elif index == 1:
-        normal[0] = 1.0
-    elif index == 2:
-        normal[1] = -1.0
-    else:
-        normal[1] = 1.0
+    normal[index // 2] = -1.0 if index % 2 == 0 else 1.0
     return -float(edge_depth[index]), normal
 
 
@@ -132,40 +125,70 @@ def build_base_obstacle_inequalities(base_pose_world: Any,
 
     rotation_2d = pose[:2, :2]
     origin_xy = pose[:2, 3]
+    obstacle_list = list(obstacles)
 
-    rows: list[np.ndarray] = []
-    lowers: list[float] = []
+    if not obstacle_list:
+        empty_rows = np.zeros((0, BASE_VELOCITY_DIM), dtype=np.float64)
+        empty_bounds = np.zeros((0,), dtype=np.float64)
+        return empty_rows, empty_bounds, np.full(0, np.inf), []
+
+    lows = np.stack([_as_xy(item.min_xy, "obstacle.min_xy") for item in obstacle_list])
+    highs = np.stack([_as_xy(item.max_xy, "obstacle.max_xy") for item in obstacle_list])
+    if np.any(highs < lows):
+        bad = next(item.name for item in obstacle_list
+                   if np.any(np.asarray(item.max_xy) < np.asarray(item.min_xy)))
+        raise ValueError(f"障碍 {bad} 的 max_xy 不能小于 min_xy")
+
+    nearest = np.clip(origin_xy, lows, highs)
+    delta = origin_xy - nearest
+    distances = np.linalg.norm(delta, axis=1)
+    outside = distances > 1e-12
+    edge_depth = np.stack([
+        origin_xy[0] - lows[:, 0],
+        highs[:, 0] - origin_xy[0],
+        origin_xy[1] - lows[:, 1],
+        highs[:, 1] - origin_xy[1],
+    ], axis=1)
+    edge_depth = np.maximum(edge_depth, 0.0)
+    edge_index = np.argmin(edge_depth, axis=1)
+    degenerate_depth = edge_depth[np.arange(len(obstacle_list)), edge_index]
+    normals_world = np.zeros((len(obstacle_list), 2), dtype=np.float64)
+    normals_world[outside] = delta[outside] / distances[outside, None]
+    degenerate_rows = ~outside
+    if np.any(degenerate_rows):
+        idx = edge_index[degenerate_rows]
+        normals_world[degenerate_rows, idx // 2] = np.where(idx % 2 == 0, -1.0, 1.0)
+    distances = np.where(outside, distances, -degenerate_depth)
+
+    clearances = distances - radius - margin
+    active = clearances <= float(influence_distance_m)
+    normals_base = normals_world @ rotation_2d
+    norms = np.linalg.norm(normals_base, axis=1)
+    safe = norms > 1e-12
+    normals_base[safe] /= norms[safe, None]
+    normals_base[~safe] = np.array([1.0, 0.0])
+    lowers = -gain * np.maximum(0.0, clearances)
+
+    active_count = int(np.count_nonzero(active))
+    matrix = np.zeros((active_count, BASE_VELOCITY_DIM), dtype=np.float64)
+    if active_count:
+        matrix[:, :2] = normals_base[active]
+    lower_bounds = lowers[active]
+    upper_bounds = np.full(active_count, np.inf, dtype=np.float64)
+
     debug: list[dict] = []
-    for obstacle in obstacles:
-        distance, normal_world = compute_planar_obstacle_clearance(origin_xy, obstacle)
-        clearance = distance - radius - margin
-        active = clearance <= float(influence_distance_m)
+    for obstacle, distance, clearance, active_flag, normal_world, normal_base, lower in zip(
+        obstacle_list, distances, clearances, active, normals_world, normals_base, lowers
+    ):
         record = {
             "name": obstacle.name,
-            "distance_m": distance,
-            "clearance_m": clearance,
-            "active": bool(active),
+            "distance_m": float(distance),
+            "clearance_m": float(clearance),
+            "active": bool(active_flag),
             "normal_world": normal_world.tolist(),
         }
-        if active:
-            normal_base = rotation_2d.T @ normal_world
-            norm = float(np.linalg.norm(normal_base))
-            if norm <= 1e-12:
-                normal_base = np.array([1.0, 0.0])
-            else:
-                normal_base = normal_base / norm
-            lower = -gain * max(0.0, clearance)
-            rows.append(normal_base)
-            lowers.append(lower)
+        if active_flag:
             record["normal_base"] = normal_base.tolist()
-            record["lower_bound"] = lower
+            record["lower_bound"] = float(lower)
         debug.append(record)
-
-    matrix = np.zeros((len(rows), BASE_VELOCITY_DIM), dtype=np.float64)
-    if rows:
-        matrix[:, :2] = np.asarray(rows, dtype=np.float64)
-        lower_bounds = np.asarray(lowers, dtype=np.float64)
-    else:
-        lower_bounds = np.zeros((0,), dtype=np.float64)
-    upper_bounds = np.full(lower_bounds.shape, np.inf, dtype=np.float64)
     return matrix, lower_bounds, upper_bounds, debug

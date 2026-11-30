@@ -7,8 +7,10 @@
 """
 from __future__ import annotations
 
+import os
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Iterator
 
 
 @dataclass
@@ -100,10 +102,74 @@ def restore_simulation_snapshot(session: SimulationSession, state: Any, serializ
     session.og.sim.load_state(tensor, serialized=serialized)
 
 
+def _call_shutdown_without_zero_exit(og: Any) -> None:
+    """调用 ``og.shutdown()`` 并把静默零退出改成可观察的非零失败。
+
+    算法与依据:
+      · 远端 OmniGibson 无 Isaac app 时直接 ``exit(0)``；另有后端可能用
+        ``os._exit(0)``。前者用 ``SystemExit`` 捕获，后者在调用期间临时替换
+        ``os._exit``，把零码改写成 ``SystemExit(1)`` 后仍正常恢复原函数。
+    输入: og: 提供 ``shutdown()`` 的对象。
+    输出: 正常 shutdown 后返回。
+    失败行为: shutdown 抛错时异常原样抛出；静默零退出改为 ``SystemExit(1)``。
+    """
+    original_os_exit = os._exit
+
+    def guarded_os_exit(code: int) -> None:
+        """拦截关闭期间的零码硬退出，非零码仍按原语义退出。"""
+        if code in (None, 0):
+            raise SystemExit(1)
+        original_os_exit(code)
+
+    os._exit = guarded_os_exit
+    try:
+        og.shutdown()
+    except SystemExit as exc:
+        if exc.code in (None, 0):
+            raise SystemExit(1) from exc
+        raise
+    finally:
+        os._exit = original_os_exit
+
+
+@contextmanager
+def safe_simulation_shutdown(og: Any) -> Iterator[None]:
+    """把 ``og.shutdown()`` 包成异常安全的通用关闭上下文。
+
+    算法与依据:
+      · 远端 OmniGibson 的 ``shutdown()`` 在无 Isaac app 时会直接 ``exit(0)``，
+        在 ``finally`` 中裸调会把 ``try`` 块的 traceback 与真实退出码一起吞掉；
+        因此先记录 ``sys.exc_info()``，若当前上下文正在传播异常，就把完整
+        traceback 刷到 stderr，并在关闭返回后以非零码强制退出。
+      · ``os._exit(0)`` 在调用期间被改写为 ``SystemExit(1)``，避免绕过 finally。
+    输入: og: omnigibson 模块或提供 ``shutdown()`` 的等价对象。
+    输出: 上下文管理器；退出时按正常/异常路径分别处理。
+    失败行为: 正常路径下 shutdown 抛错时异常原样抛出；异常路径下 shutdown 自身
+      抛错时先把 shutdown 错误附加到 stderr，再保证进程以非零码退出。
+    """
+    import sys
+    import traceback
+
+    try:
+        yield
+    except BaseException:
+        traceback.print_exception(*sys.exc_info(), file=sys.stderr)
+        sys.stderr.flush()
+        try:
+            _call_shutdown_without_zero_exit(og)
+        except BaseException as shutdown_exc:  # noqa: BLE001 - 关闭失败也必须留下记录
+            print(f"safe_simulation_shutdown: shutdown failed: {shutdown_exc!r}",
+                  file=sys.stderr)
+            sys.stderr.flush()
+        os._exit(1)
+    else:
+        _call_shutdown_without_zero_exit(og)
+
+
 def close_simulation_session(session: SimulationSession) -> None:
     """关闭会话持有的 OmniGibson 仿真并释放后端资源。
 
     输入: session: 已创建的会话。
     失败行为: ``og.shutdown`` 抛错时异常原样抛出，不吞掉错误。
     """
-    session.og.shutdown()
+    _call_shutdown_without_zero_exit(session.og)

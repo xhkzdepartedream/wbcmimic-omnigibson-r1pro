@@ -66,8 +66,13 @@ def _gripper_part(prim_path: str) -> str:
     return "other_robot"
 
 
-def sample_pnp_contacts(env: Any, robot: Any, sand: Any, box: Any) -> dict[str, Any]:
-    """只读查询当前物理步接触对；无 omnigibson 或假环境返回 ``available=False``。"""
+def sample_pnp_contacts(env: Any, robot: Any, sand: Any, box: Any,
+                        link_map: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """只读查询当前物理步接触对；无 omnigibson 或假环境返回 ``available=False``。
+
+    输入: link_map: 可选的 ``link_object_map(env)`` 缓存；单轨迹内复用一次构建结果。
+    失败行为: API 异常时降级为 ``available=False``，不伪装为通过。
+    """
     empty = {
         "available": False,
         "robot_box": False,
@@ -81,7 +86,7 @@ def sample_pnp_contacts(env: Any, robot: Any, sand: Any, box: Any) -> dict[str, 
         return empty
     if not all(hasattr(obj, "links") for obj in (robot, sand, box)):
         return empty
-    mapping = link_object_map(env)
+    mapping = link_map if link_map is not None else link_object_map(env)
     scene_idx = getattr(getattr(env, "scene", None), "idx", 0)
     robot_name = getattr(robot, "name", None)
     sand_name = getattr(sand, "name", None)

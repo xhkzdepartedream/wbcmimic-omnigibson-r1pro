@@ -24,11 +24,14 @@ from wbog.core.geometry.planar_clearance import (
     build_base_obstacle_inequalities,
 )
 from wbog.core.geometry.rigid_transforms import end_effector_error, pose_to_matrix_xyzw
-from wbog.data.media.rgb_video_export import save_camera_frames
+from wbog.data.media.rgb_video_export import (
+    AsyncFrameWriter,
+    save_camera_frames_async,
+)
 from wbog.runtime.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
 from wbog.runtime.robots.r1pro_kinematics import Q21_NAMES
 from wbog.runtime.robots.r1pro_state import capture_robot_state
-from .._common import ARMS, _arm_targets, _numpy
+from .._common import ARMS, _arm_targets, _numpy, link_object_map
 from ..assessment.collision import sample_pnp_contacts
 
 POSITION_TOL_M = 0.02
@@ -367,10 +370,14 @@ def run_controller_trajectory(
         "base_obstacle_active": [],
     }
     contact_events: list[dict[str, Any]] = []
+    capture_errors: list[str] = []
+    frame_writer = AsyncFrameWriter() if cameras else None
     if contact_probe is None:
+        mapping = link_object_map(env)
+
         def probe():
-            """默认探针：只读采样当前物理步的机器人／三明治／盒子接触对。"""
-            return sample_pnp_contacts(env, robot, sand, box)
+            """默认探针：复用单次构建的场景 link 映射采样当前步接触对。"""
+            return sample_pnp_contacts(env, robot, sand, box, link_map=mapping)
     else:
         probe = contact_probe
     executed = 0
@@ -385,7 +392,7 @@ def run_controller_trajectory(
         """执行一个 QP 控制步；返回右臂 ``(位置误差, 转角误差)`` 或 None。"""
         nonlocal executed, failure, failure_message, grasp_step, release_step, grasp_source, release_source, held_before
         reading = runtime.read()
-        state = capture_robot_state(runtime, reading=reading)
+        state = capture_robot_state(runtime, reading=reading, include_relative_eef=False)
         q21 = runtime.q21(reading)
         nonlocal posture_reference
         if posture_reference is None:
@@ -462,9 +469,9 @@ def run_controller_trajectory(
         held_before = held
         executed += 1
         active_arm_index = 0 if str(active_arm).strip().lower() == "left" else 1
-        if cameras and (save_all_frames or executed == 1
-                        or (grasp_step is not None and executed == grasp_step + 1)):
-            save_camera_frames(run_dir, executed - 1, cameras)
+        if frame_writer is not None and (save_all_frames or executed == 1
+                                         or (grasp_step is not None and executed == grasp_step + 1)):
+            capture_errors.extend(save_camera_frames_async(run_dir, executed - 1, cameras, frame_writer))
         if terminated or truncated:
             failure = "ENVIRONMENT_TERMINATED"
             return None
@@ -483,28 +490,35 @@ def run_controller_trajectory(
             if result[0] <= POSITION_TOL_M and result[1] <= ROTATION_TOL_RAD:
                 stats["converged"] = True
                 break
-        if cameras and executed:
-            save_camera_frames(run_dir, executed - 1, cameras)
         return stats
 
-    if approach_replay:
-        # 逐帧重放接近段：不做单目标伺服，从帧 0 起按源目标逐帧跟踪（0..start_index 全走）。
-        start = 0
+    try:
+        if approach_replay:
+            # 逐帧重放接近段：不做单目标伺服，从帧 0 起按源目标逐帧跟踪（0..start_index 全走）。
+            start = 0
+        else:
+            if wait_steps > 0 and count:
+                first_wait = converge(command_targets[start_index, 0], command_targets[start_index, 1],
+                                      source.gripper[start_index], start_index)
+            start = start_index + 1 if (wait_steps > 0 and count) else start_index
+        for index in range(start, count):
+            if failure is not None:
+                break
+            if wait_steps > 0 and source.release_step is not None and index == source.release_step - 1:
+                pre_release_wait = converge(
+                    command_targets[index, 0], command_targets[index, 1], source.gripper[index], index)
+                continue
+            step_once(command_targets[index, 0], command_targets[index, 1], source.gripper[index], index)
+        if frame_writer is not None and executed:
+            capture_errors.extend(save_camera_frames_async(run_dir, executed - 1, cameras, frame_writer))
+    except BaseException:
+        # 中途异常也要 flush 后台写盘线程，写盘失败作为后续异常显式抛出。
+        if frame_writer is not None:
+            frame_writer.flush()
+        raise
     else:
-        if wait_steps > 0 and count:
-            first_wait = converge(command_targets[start_index, 0], command_targets[start_index, 1],
-                                  source.gripper[start_index], start_index)
-        start = start_index + 1 if (wait_steps > 0 and count) else start_index
-    for index in range(start, count):
-        if failure is not None:
-            break
-        if wait_steps > 0 and source.release_step is not None and index == source.release_step - 1:
-            pre_release_wait = converge(
-                command_targets[index, 0], command_targets[index, 1], source.gripper[index], index)
-            continue
-        step_once(command_targets[index, 0], command_targets[index, 1], source.gripper[index], index)
-    if cameras and executed:
-        save_camera_frames(run_dir, executed - 1, cameras)
+        if frame_writer is not None:
+            frame_writer.flush()
 
     targets = np.asarray(buffers["targets"], dtype=np.float64) if executed else np.zeros((0, 2, 4, 4))
     measured = np.asarray(buffers["measured_eef"], dtype=np.float64) if executed else np.zeros((0, 2, 4, 4))
@@ -580,6 +594,7 @@ def run_controller_trajectory(
         "contact_probe_available": bool(np.any(contact_flags["contact_probe_available"])),
         "base_obstacle_avoidance": avoidance,
         "base_obstacle_active_steps": int(np.count_nonzero(base_obstacle_active)),
+        "capture_errors": capture_errors,
     }
     np.savez_compressed(
         os.path.join(run_dir, "trajectory.npz"),

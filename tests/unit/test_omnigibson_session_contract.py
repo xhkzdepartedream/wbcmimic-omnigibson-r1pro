@@ -9,6 +9,7 @@ import subprocess
 import sys
 import textwrap
 import unittest
+from pathlib import Path
 
 
 class OmniGibsonSessionContractTest(unittest.TestCase):
@@ -61,6 +62,97 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
         session = SimulationSession(og="og", env="env", robot="robot", torch="torch", config={})
         self.assertEqual(session.robot, "robot")
         self.assertEqual(session.config, {})
+
+    def test_safe_shutdown_preserves_traceback_with_os_exit_zero(self):
+        """shutdown 走 os._exit(0) 时仍须打印 traceback 并非零退出。
+
+        失败行为: 断言不成立时抛 AssertionError。
+        """
+        code = textwrap.dedent("""
+            import os
+            import sys
+            from pathlib import Path
+            sys.path.insert(0, str(Path.cwd()))
+            from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown
+            class Og:
+                def shutdown(self):
+                    os._exit(0)
+            with safe_simulation_shutdown(Og()):
+                raise RuntimeError('body_failure_marker')
+        """)
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+            cwd=Path(__file__).resolve().parents[2],
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("body_failure_marker", result.stderr)
+        self.assertIn("Traceback", result.stderr)
+
+    def test_safe_shutdown_preserves_system_exit_zero(self):
+        """SystemExit(0) 也算异常退出，不能被 shutdown 吞成成功。
+
+        失败行为: 断言不成立时抛 AssertionError。
+        """
+        code = textwrap.dedent("""
+            import sys
+            from pathlib import Path
+            sys.path.insert(0, str(Path.cwd()))
+            from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown
+            class Og:
+                def shutdown(self):
+                    return None
+            with safe_simulation_shutdown(Og()):
+                sys.exit(0)
+        """)
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+            cwd=Path(__file__).resolve().parents[2],
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SystemExit", result.stderr)
+
+    def test_safe_shutdown_handles_shutdown_failure(self):
+        """shutdown 自身抛错时不能覆盖原始异常的非零退出。
+
+        失败行为: 断言不成立时抛 AssertionError。
+        """
+        code = textwrap.dedent("""
+            import sys
+            from pathlib import Path
+            sys.path.insert(0, str(Path.cwd()))
+            from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown
+            class Og:
+                def shutdown(self):
+                    raise RuntimeError('shutdown_failure_marker')
+            with safe_simulation_shutdown(Og()):
+                raise ValueError('body_value_marker')
+        """)
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+            cwd=Path(__file__).resolve().parents[2],
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("body_value_marker", result.stderr)
+        self.assertIn("shutdown_failure_marker", result.stderr)
+
+    def test_close_simulation_session_maps_silent_exit_to_failure(self):
+        """close_simulation_session 把 shutdown 的 SystemExit(0) 改成非零。
+
+        失败行为: 断言不成立时抛 AssertionError。
+        """
+        from wbog.runtime.sim.omnigibson_session import (
+            SimulationSession,
+            close_simulation_session,
+        )
+
+        class Og:
+            def shutdown(self):
+                raise SystemExit(0)
+
+        session = SimulationSession(Og(), None, None, None, {})
+        with self.assertRaises(SystemExit) as raised:
+            close_simulation_session(session)
+        self.assertNotEqual(raised.exception.code, 0)
 
 
 if __name__ == "__main__":

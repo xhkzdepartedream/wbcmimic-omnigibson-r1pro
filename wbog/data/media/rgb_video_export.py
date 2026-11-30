@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import queue
+import threading
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -32,8 +34,26 @@ def save_rgb_frame(path: str | Path, rgb: Any) -> Path:
             else array
         )
         array = array.astype(np.uint8)
-    Image.fromarray(array).save(path)
+    Image.fromarray(array).save(path, compress_level=1)
     return Path(path)
+
+
+def _camera_rgb_frame(camera: Any) -> Any:
+    """从相机 ``get_obs()`` 中取出可直接保存的 HxWx3 RGB 数组。"""
+    import numpy as np
+
+    observation, _ = camera.get_obs()
+    rgb = observation.get("rgb") if observation else None
+    if rgb is None:
+        rgb = next(iter(observation.values())) if observation else None
+    if rgb is None:
+        raise ValueError("empty obs")
+    array = np.asarray(rgb)
+    if array.ndim == 4:
+        array = array[0]
+    if array.ndim == 3 and array.shape[-1] == 4:
+        array = array[..., :3]
+    return array.copy()
 
 
 def save_camera_frames(
@@ -50,27 +70,115 @@ def save_camera_frames(
     输出: 返回取帧错误列表；全部成功时为空。
     失败行为: 单相机失败只记录错误，不中断其它相机。
     """
-    import numpy as np
-
     errors = []
     for cam_name, camera in cameras.items():
         try:
-            observation, _ = camera.get_obs()
-            rgb = observation.get("rgb") if observation else None
-            if rgb is None:
-                rgb = next(iter(observation.values())) if observation else None
-            if rgb is None:
-                errors.append(f"step {step} {cam_name}: empty obs")
-                continue
-            array = np.asarray(rgb)
-            if array.ndim == 4:
-                array = array[0]
-            if array.ndim == 3 and array.shape[-1] == 4:
-                array = array[..., :3]
-            path = Path(run_dir) / "frames" / cam_name / f"{step:05d}.png"
+            array = _camera_rgb_frame(camera)
+        except Exception as exc:  # noqa: BLE001 - 取帧失败必须可见
+            errors.append(f"step {step} {cam_name}: {exc!r}")
+            continue
+        path = Path(run_dir) / "frames" / cam_name / f"{step:05d}.png"
+        try:
             path.parent.mkdir(parents=True, exist_ok=True)
             save_rgb_frame(path, array)
+        except Exception as exc:  # noqa: BLE001 - 写盘失败必须可见
+            errors.append(f"step {step} {cam_name}: {exc!r}")
+    return errors
+
+
+class AsyncFrameWriter:
+    """有界队列的异步写帧器：主线程只在提交时拷出 RGB 快照。
+
+    算法与依据:
+      · ``get_obs()`` 与主循环同步、PIL 压缩与 FUSE 写盘移到后台线程；
+        队列满时由提交线程做同样的写盘，避免主线程无界堆积内存。
+    输入: queue_size: 有界队列容量，至少为 1。
+    输出: 通过 ``enqueue`` 提交、``flush`` 等待排空并回抛写盘异常。
+    失败行为: 后台写盘异常会保存在实例中，下次 ``enqueue`` 或 ``flush`` 时抛出。
+    """
+
+    def __init__(self, queue_size: int = 32) -> None:
+        if queue_size < 1:
+            raise ValueError("queue_size must be >= 1")
+        self._queue: queue.Queue[tuple[str, Any] | None] = queue.Queue(maxsize=queue_size)
+        self._error: BaseException | None = None
+        self._closed = False
+        self._thread = threading.Thread(target=self._worker, name="rgb-async-writer", daemon=True)
+        self._thread.start()
+
+    def _worker(self) -> None:
+        """消费队列并写盘；首个异常记为实例错误后继续排空到停止哨兵。"""
+        while True:
+            item = self._queue.get()
+            try:
+                if item is None:
+                    return
+                if self._error is not None:
+                    # 已有写盘错误时仍消费完队列，避免 flush 的 join 死锁。
+                    continue
+                path, array = item
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+                save_rgb_frame(path, array)
+            except BaseException as exc:  # noqa: BLE001 - 后台异常必须回抛
+                if self._error is None:
+                    self._error = exc
+            finally:
+                self._queue.task_done()
+
+    def enqueue(self, path: str | Path, rgb: Any) -> None:
+        """把一帧的 RGB 快照提交到写盘队列。
+
+        失败行为: 已有后台写盘异常或入队阻塞期间发生异常时直接抛出。
+        """
+        if self._error is not None:
+            raise self._error
+        try:
+            self._queue.put((str(path), np_copy(rgb)), timeout=30.0)
+        except BaseException:
+            if self._error is not None:
+                raise self._error
+            raise
+
+    def flush(self) -> None:
+        """等待队列排空、结束后台线程并把首个写盘异常回抛；可重复调用。"""
+        if not self._closed:
+            self._closed = True
+            self._queue.put(None)
+            self._thread.join(timeout=30.0)
+            if self._thread.is_alive():
+                raise RuntimeError("RGB async writer flush timed out")
+        if self._error is not None:
+            raise self._error
+
+
+def np_copy(rgb: Any) -> Any:
+    """把输入数组拷成独立 ndarray，避免相机 buffer 被复用后内容变化。"""
+    import numpy as np
+
+    return np.asarray(rgb).copy()
+
+
+def save_camera_frames_async(
+    run_dir: str | Path,
+    step: int,
+    cameras: Mapping[str, Any],
+    writer: AsyncFrameWriter,
+) -> list[str]:
+    """与 ``save_camera_frames`` 同语义，但把写盘提交给 ``writer``。
+
+    失败行为: 取帧失败记录到错误列表；后台写盘失败由 ``writer.flush()`` 回抛。
+    """
+    errors = []
+    for cam_name, camera in cameras.items():
+        try:
+            array = _camera_rgb_frame(camera)
         except Exception as exc:  # noqa: BLE001 - 取帧失败必须可见
+            errors.append(f"step {step} {cam_name}: {exc!r}")
+            continue
+        path = Path(run_dir) / "frames" / cam_name / f"{step:05d}.png"
+        try:
+            writer.enqueue(path, array)
+        except Exception as exc:  # noqa: BLE001 - 后台失败必须可见
             errors.append(f"step {step} {cam_name}: {exc!r}")
     return errors
 

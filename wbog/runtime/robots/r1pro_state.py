@@ -71,13 +71,16 @@ def finger_command_from_action(action, runtime, arm: str) -> float:
     return float(array[index])
 
 
-def capture_robot_state(runtime, reading=None) -> RobotState:
+def capture_robot_state(runtime, reading=None, *, include_relative_eef: bool = True) -> RobotState:
     """读取一次实测状态并整理成契约对象。
 
     输入:
       · runtime: 提供 ``read`` 与 ``relative_eef`` 的机器人运行时。
       · reading: 可选的已读取量测字典；给出时不再重复调用 ``runtime.read``。
-    输出: 返回 ``RobotState``；``eef_poses_relative`` 直接来自 ``get_relative_eef_pose``。
+      · include_relative_eef: 控制热路径可设为 False，跳过两次 ``relative_eef`` 后端读取；
+        显式读取相对末端的调用保持默认 True，行为不变。
+    输出: 返回 ``RobotState``；``eef_poses_relative`` 来自 ``get_relative_eef_pose``，
+        跳过时为全 NaN，明确表示本时刻没有读取、不用世界系末端顶替。
     失败行为: 读数失败或相对末端不可用时异常原样抛出，不用世界系末端顶替。
     """
     reading = dict(runtime.read() if reading is None else reading)
@@ -86,9 +89,12 @@ def capture_robot_state(runtime, reading=None) -> RobotState:
     world = np.stack([
         np.asarray(reading["eef"][arm], dtype=np.float64) for arm in END_EFFECTOR_ARMS
     ])
-    relative = np.stack([
-        np.asarray(runtime.relative_eef(arm), dtype=np.float64) for arm in END_EFFECTOR_ARMS
-    ])
+    if include_relative_eef:
+        relative = np.stack([
+            np.asarray(runtime.relative_eef(arm), dtype=np.float64) for arm in END_EFFECTOR_ARMS
+        ])
+    else:
+        relative = np.full((2, 4, 4), np.nan, dtype=np.float64)
     return RobotState(
         base_pose_world=np.asarray(reading["T_world_base"], dtype=np.float64),
         controlled_joint_positions=controlled,

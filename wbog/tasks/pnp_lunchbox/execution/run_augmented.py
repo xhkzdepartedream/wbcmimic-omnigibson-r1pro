@@ -31,6 +31,7 @@ from wbog.data.storage.behavior_hdf5_demonstrations import (  # noqa: E402
 )
 from wbog.tasks.pnp_lunchbox import run_pnp_augmentation  # noqa: E402
 from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime  # noqa: E402
+from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown  # noqa: E402
 
 DEFAULT_OBJECT = "club_sandwich_209"
 DEFAULT_BOX = "packing_box_210"
@@ -120,7 +121,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--review-camera-config", default="configs/tasks/pnp_lunchbox_v1.yaml",
                         help="任务 YAML；含随底盘与固定世界系机位定义")
     parser.add_argument("--camera", default="base",
-                        help="回放取帧机位：简写 base / center / world 或任务 YAML 中任意机位键名")
+                        help="回放取帧机位：none 为纯物理零渲染；或 base / center / world / YAML 机位键名")
     parser.add_argument("--dump-scene-geometry", default=None,
                         help="可选：在恢复到 args.start 初态后把全部场景物体 pos/orn_xyzw/aabb 落盘到指定 JSON")
     args = parser.parse_args(argv)
@@ -138,23 +139,31 @@ def main(argv: Sequence[str] | None = None) -> None:
         if not counter:
             raise SystemExit("候选 JSON 未给出支撑台面，且未传 --counter")
 
-    camera_spec, camera_key, camera_mode = resolve_pnp_camera_from_config(
-        args.review_camera_config, args.camera)
-    if camera_mode == "mount":
-        camera_specs = [camera_spec]
+    no_camera = str(args.camera).strip().lower() == "none"
+    if no_camera:
+        camera_spec = None
+        camera_key, camera_mode = "none", "none"
+        camera_specs = []
         review_camera = None
+        camera_names: set[str] = set()
     else:
-        camera_specs = None
-        review_camera = camera_spec
-    camera_names = {camera_spec["name"]}
+        camera_spec, camera_key, camera_mode = resolve_pnp_camera_from_config(
+            args.review_camera_config, args.camera)
+        if camera_mode == "mount":
+            camera_specs = [camera_spec]
+            review_camera = None
+        else:
+            camera_specs = None
+            review_camera = camera_spec
+        camera_names = {camera_spec["name"]}
 
     env = None
-    try:
+    with safe_simulation_shutdown(og):
         env, _, _, _ = build_environment(
             args.hdf5, review_camera=review_camera, camera_specs=camera_specs)
-        cameras = external_cameras(env)
+        cameras = external_cameras(env) if not no_camera else {}
         cameras = {name: sensor for name, sensor in cameras.items() if name in camera_names}
-        if not cameras:
+        if not no_camera and not cameras:
             raise SystemExit("没有可用展示相机，无法保留关键帧")
         if args.source_mode == "hdf5_states":
             actions, hdf5_states = load_hdf5_episode_states(args.hdf5, args.start, args.end)
@@ -225,18 +234,21 @@ def main(argv: Sequence[str] | None = None) -> None:
             "selection": args.camera,
             "preset": camera_key,
             "mode": camera_mode,
-            "source": "project_yaml",
+            "source": "project_yaml" if not no_camera else "none",
             "config_path": os.path.abspath(args.review_camera_config),
             "cameras": sorted(cameras),
             "capture": capture,
             "encode_fps": 1.0 / (capture["control_dt"] * capture["frame_stride"]),
-            "position": camera_spec["position"],
-            "orientation_xyzw": camera_spec["orientation"],
-            "image_width": camera_spec["sensor_kwargs"]["image_width"],
-            "image_height": camera_spec["sensor_kwargs"]["image_height"],
         }
-        if camera_mode == "mount":
-            camera_metadata["mount"] = "base_link"
+        if camera_spec is not None:
+            camera_metadata.update({
+                "position": camera_spec["position"],
+                "orientation_xyzw": camera_spec["orientation"],
+                "image_width": camera_spec["sensor_kwargs"]["image_width"],
+                "image_height": camera_spec["sensor_kwargs"]["image_height"],
+            })
+            if camera_mode == "mount":
+                camera_metadata["mount"] = "base_link"
         summary["camera"] = camera_metadata
         with open(os.path.join(out_dir, "camera.json"), "w", encoding="utf-8") as handle:
             json.dump(camera_metadata, handle, indent=2, ensure_ascii=False)
@@ -254,9 +266,6 @@ def main(argv: Sequence[str] | None = None) -> None:
                 "wbc": item.get("wbc"),
             } for item in summary["candidates"]],
         }, ensure_ascii=False, indent=2))
-    finally:
-        if env is not None:
-            og.shutdown()
 
 
 if __name__ == "__main__":
