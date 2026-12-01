@@ -28,6 +28,7 @@ from wbog.core.geometry.spatial_clearance import (
     BoxObstacle3D,
     build_spatial_clearance_inequalities,
 )
+from wbog.core.geometry.end_effector_targets import follow_active_delta
 from wbog.core.geometry.rigid_transforms import end_effector_error, pose_to_matrix_xyzw
 from wbog.data.media.rgb_video_export import (
     AsyncFrameWriter,
@@ -375,9 +376,10 @@ def run_controller_trajectory(
     启用姿态回归时，以回合第 0 步的 ``q21`` 作为 ``posture_reference``；两个姿态成本都为 0
     时整项跳过，行为与旧版逐位一致。
 
-    ``decouple_idle_arm`` 为真时，闲置臂目标不再跟世界系位移剖面，而是在**底盘局部坐标系**中
-    保持首帧相对位姿（``T_base_idle_ref``）：每步用当前实测 ``state.base_pose_world`` 左乘它，
-    避免底盘大位移把闲置手拖进悬空碍碍物；仅对非 ``active_arm`` 生效。
+    ``decouple_idle_arm`` 为真时，闲置臂目标改为**跟随活动臂的 SE(3) 增量**
+    （``T_idle_goal = Δ_active(k) @ T_idle_ref``）：既不被底盘大位移拖进悬空障碍，
+    又保持与活动臂的已验证相对姿态（把闲置手固定在底盘正上方正前方反而更容易擦台面）；
+    仅对非 ``active_arm`` 生效。
 
     ``arm_obstacles`` 与 ``arm_guard_spheres`` 同时非空时，每步用任意关键连杆的 FK 与 3x21 线速度雅可比
     构造球体避障半空间（``n^T J u >= -gain*max(0, clearance)``），并与底盘 2D 避障一起拼接到``extra``；
@@ -430,6 +432,7 @@ def run_controller_trajectory(
         for arm, value in (idle_arm_reference or {}).items()
     }
     idle_active = bool(decouple_idle_arm)
+    idle_follow = {"active_reference": None}
     gate_set = {int(step) for step in (gate_steps or ())}
     gate_waits: list[dict[str, Any]] = []
     exempt_windows = {
@@ -504,14 +507,12 @@ def run_controller_trajectory(
             posture_reference = np.asarray(q21, dtype=float).copy()
         goals = {"left": left_target, "right": right_target}
         if idle_active:
-            active_key = str(active_arm).strip().lower()
-            for arm in ARMS:
-                if arm == active_key:
-                    continue
-                if arm not in idle_reference:
-                    idle_reference[arm] = np.linalg.inv(state.base_pose_world) @ np.asarray(
-                        goals[arm], dtype=np.float64)
-                goals[arm] = state.base_pose_world @ idle_reference[arm]
+            goals, idle_follow["active_reference"] = follow_active_delta(
+                goals,
+                active_arm=str(active_arm).strip().lower(),
+                idle_references=idle_reference,
+                active_reference=idle_follow["active_reference"],
+            )
         extra = None
         active_obstacles = 0
         if base_obstacles:

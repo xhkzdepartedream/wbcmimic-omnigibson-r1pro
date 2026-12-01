@@ -70,6 +70,30 @@ def transform_end_effector_targets_per_frame(source_eef_world, transforms):
     return np.einsum("tij,tjk->tik", profiles, targets)
 
 
+def follow_active_delta(goals, *, active_arm, idle_references, active_reference=None):
+    """闲置臂跟随活动臂的世界系位姿增量。
+
+    输入: goals 每臂 4x4 目标字典；active_arm 活动臂名；idle_references 闲置臂首帧位姿表，缺失即以
+        当前目标补记；active_reference 活动臂首帧位姿，None 表示以当前活动臂目标为首帧。
+    输出: ``(新目标字典, 活动臂首帧位姿)``，闲置臂目标为 ``Δ_active(k) @ T_idle_ref``，即活动臂
+        从首帧到当前的 SE(3) 增量左乘闲置臂首帧位姿，保持两者的相对姿态而不被底盘大位移拖走。
+    失败行为: 传入位姿非法时抛 ValueError。
+    """
+    active = _poses(goals[active_arm], f"goals.{active_arm}")
+    reference = active if active_reference is None else _poses(active_reference, "active_reference")
+    delta = active @ np.linalg.inv(reference)
+    updated = {}
+    for arm, goal in goals.items():
+        current = _poses(goal, f"goals.{arm}")
+        if arm == active_arm:
+            updated[arm] = current
+            continue
+        if arm not in idle_references:
+            idle_references[arm] = current.copy()
+        updated[arm] = delta @ idle_references[arm]
+    return updated, reference
+
+
 def horizontal_offset_ramp(heights, clearance_z_m, *, ramp_m=0.05):
     """按源末端高度曲线生成水平偏移引入系数（0→1，单调不回退）。
 

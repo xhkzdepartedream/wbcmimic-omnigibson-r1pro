@@ -49,3 +49,69 @@ class HorizontalOffsetRampTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FollowActiveDeltaTest(unittest.TestCase):
+    """闲置臂跟随活动臂 SE(3) 增量的语义。"""
+
+    def _identity(self):
+        import numpy as np
+        return np.eye(4)
+
+    def test_idle_arm_stays_when_active_static(self):
+        import numpy as np
+        from wbog.core.geometry.end_effector_targets import follow_active_delta
+        active = np.eye(4)
+        idle = np.eye(4)
+        idle[0, 3] = 0.4
+        refs: dict = {}
+        goals, reference = follow_active_delta(
+            {"right": active, "left": idle}, active_arm="right", idle_references=refs)
+        self.assertTrue(np.allclose(reference, active))
+        self.assertTrue(np.allclose(goals["left"], idle))
+
+    def test_idle_arm_follows_translation_and_rotation(self):
+        import numpy as np
+        from wbog.core.geometry.end_effector_targets import follow_active_delta
+        active_ref = np.eye(4)
+        idle_ref = np.eye(4)
+        idle_ref[0, 3] = 0.4
+        refs: dict = {"left": idle_ref.copy()}
+        active_now = np.eye(4)
+        active_now[0, 3] = 0.2
+        angle = np.pi / 2
+        active_now[:3, :3] = np.array(
+            [[np.cos(angle), -np.sin(angle), 0.0], [np.sin(angle), np.cos(angle), 0.0], [0.0, 0.0, 1.0]])
+        goals, _ = follow_active_delta(
+            {"right": active_now, "left": idle_ref},
+            active_arm="right", idle_references=refs, active_reference=active_ref)
+        expected = active_now @ np.linalg.inv(active_ref) @ idle_ref
+        self.assertTrue(np.allclose(goals["left"], expected))
+        self.assertTrue(np.allclose(goals["right"], active_now))
+
+    def test_relative_pose_between_arms_is_preserved(self):
+        import numpy as np
+        from wbog.core.geometry.end_effector_targets import follow_active_delta
+        active_ref = np.eye(4)
+        idle_ref = np.eye(4)
+        idle_ref[1, 3] = -0.3
+        refs: dict = {"left": idle_ref.copy()}
+        active_now = np.eye(4)
+        active_now[1, 3] = 0.15
+        goals, _ = follow_active_delta(
+            {"right": active_now, "left": idle_ref},
+            active_arm="right", idle_references=refs, active_reference=active_ref)
+        before = np.linalg.inv(active_ref) @ idle_ref
+        after = np.linalg.inv(active_now) @ goals["left"]
+        self.assertTrue(np.allclose(before, after))
+
+    def test_invalid_pose_raises(self):
+        import numpy as np
+        from wbog.core.geometry.end_effector_targets import follow_active_delta
+        bad = np.eye(3)
+        with self.assertRaises(ValueError):
+            follow_active_delta({"right": bad, "left": np.eye(4)}, active_arm="right", idle_references={})
+
+
+if __name__ == "__main__":
+    unittest.main()
