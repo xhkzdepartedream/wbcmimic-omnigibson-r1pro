@@ -130,6 +130,18 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="开启底盘二维避障半空间约束；默认关闭，关闭时与原有行为位级一致")
     parser.add_argument("--base-radius", type=float, default=0.40,
                         help="底盘避障用半径（米）；默认 0.40，来自 ep120020 轮电机实测 0.403 m")
+    parser.add_argument("--decouple-idle-arm", action="store_true",
+                        help="闲置臂改在底盘局部坐标系保持首帧收姿；默认关闭")
+    parser.add_argument("--lift-clearance-z", type=float, default=None,
+                        help="可选安全高度线（米，世界系 z）；给定后手部低于该线时水平偏移保持 0")
+    parser.add_argument("--avoid-arm-obstacles", action="store_true",
+                        help="开启关键连杆球体-3D AABB 避障半空间；默认关闭")
+    parser.add_argument("--arm-obstacle-influence-m", type=float, default=0.12,
+                        help="球体避障激活距离（米）；默认 0.12")
+    parser.add_argument("--arm-obstacle-gain", type=float, default=1.0,
+                        help="球体避障速度屏障增益；默认 1.0")
+    parser.add_argument("--gate-wait-steps", type=int, default=0,
+                        help="关键路点空间到位门控最多等待步数；0 为关闭（旧行为）")
     parser.add_argument("--review-camera-config", default="configs/tasks/pnp_lunchbox_v1.yaml",
                         help="任务 YAML；含随底盘与固定世界系机位定义")
     parser.add_argument("--camera", default="base",
@@ -330,6 +342,12 @@ def _group_args(args: argparse.Namespace,
         effective.skip_baseline = bool(settings["skip_baseline"])
     if "avoid_base_obstacles" in settings:
         effective.avoid_base_obstacles = bool(settings["avoid_base_obstacles"])
+    for key in ("decouple_idle_arm", "avoid_arm_obstacles"):
+        if key in settings:
+            setattr(effective, key, bool(settings[key]))
+    for key in ("lift_clearance_z", "gate_wait_steps"):
+        if settings.get(key) is not None:
+            setattr(effective, key, settings[key])
     if settings.get("qp_config") is not None:
         effective.qp_config = settings["qp_config"]
     return effective
@@ -373,7 +391,13 @@ def _run_group(args: argparse.Namespace, effective: argparse.Namespace, env: Any
         hdf5_states=prepared["hdf5_states"],
         source_path_override=prepared["cache_source"],
         avoid_base_obstacles=effective.avoid_base_obstacles,
-        base_radius_m=args.base_radius)
+        base_radius_m=args.base_radius,
+        decouple_idle_arm=effective.decouple_idle_arm,
+        lift_clearance_z_m=effective.lift_clearance_z,
+        avoid_arm_obstacles=effective.avoid_arm_obstacles,
+        arm_obstacle_influence_m=args.arm_obstacle_influence_m,
+        arm_obstacle_gain=args.arm_obstacle_gain,
+        gate_wait_steps=effective.gate_wait_steps)
     summary["camera"] = camera_metadata
     if prepared.get("cache_source") is not None and args.source_mode == "hdf5_states":
         # 缓存命中时没有 hdf5_states 可传，编排层会按 replay 记录；这里恢复真实模式。

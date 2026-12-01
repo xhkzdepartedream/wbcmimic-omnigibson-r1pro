@@ -2,7 +2,8 @@
 
 清单只描述“同一场景、同一 episode 下要多跑的几组参数”，不描述具体任务：
 ``groups`` 每组用 ``out`` 指定产物目录，其余键（``qp_config`` / ``candidates_json`` /
-``tags`` / ``all`` / ``save_all_frames`` / ``skip_baseline`` / ``avoid_base_obstacles``）
+``tags`` / ``all`` / ``save_all_frames`` / ``skip_baseline`` / ``avoid_base_obstacles`` /
+``decouple_idle_arm`` / ``avoid_arm_obstacles`` / ``lift_clearance_z`` / ``gate_wait_steps``）
 按需覆盖 ``defaults`` 中的同名键。相机与环境级参数属于环境构建期，不在清单内。
 本模块只做结构校验，不读 HDF5、不创建环境、不导入仿真依赖。
 """
@@ -23,9 +24,16 @@ GROUP_KEYS = (
     "save_all_frames",
     "skip_baseline",
     "avoid_base_obstacles",
+    "decouple_idle_arm",
+    "avoid_arm_obstacles",
+    "lift_clearance_z",
+    "gate_wait_steps",
 )
-_BOOL_KEYS = ("all", "save_all_frames", "skip_baseline", "avoid_base_obstacles")
+_BOOL_KEYS = ("all", "save_all_frames", "skip_baseline", "avoid_base_obstacles",
+              "decouple_idle_arm", "avoid_arm_obstacles")
 _PATH_KEYS = ("qp_config", "candidates_json")
+_FLOAT_KEYS = ("lift_clearance_z",)
+_INT_KEYS = ("gate_wait_steps",)
 
 
 class BatchManifestError(ValueError):
@@ -94,6 +102,14 @@ def _normalize(settings: Mapping[str, Any], where: str, *, allow_out: bool) -> d
             if not isinstance(value, str) or not value.strip():
                 raise BatchManifestError(f"{where}.{key} 必须是非空字符串")
             normalized[key] = value
+        elif key in _FLOAT_KEYS:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise BatchManifestError(f"{where}.{key} 必须是数值，实际为 {type(value).__name__}")
+            normalized[key] = float(value)
+        elif key in _INT_KEYS:
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise BatchManifestError(f"{where}.{key} 必须是非负整数")
+            normalized[key] = int(value)
         else:  # pragma: no cover - GROUP_KEYS 已穷尽
             raise BatchManifestError(f"{where}.{key} 未处理")
     if normalized.get("all") and normalized.get("tags"):

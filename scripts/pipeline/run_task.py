@@ -64,6 +64,14 @@ def build_parser() -> argparse.ArgumentParser:
                         help="开启底盘二维避障半空间约束；默认关闭")
     parser.add_argument("--base-radius", type=float, default=0.40,
                         help="底盘避障半径（米）；默认 0.40")
+    parser.add_argument("--decouple-idle-arm", action="store_true",
+                        help="闲置臂在底盘局部坐标系保持收姿；默认关闭")
+    parser.add_argument("--lift-clearance-z", type=float, default=None,
+                        help="高空再引入水平偏移的安全高度线（米）；缺省不启用")
+    parser.add_argument("--avoid-arm-obstacles", action="store_true",
+                        help="开启关键连杆球体-3D AABB 避障；默认关闭")
+    parser.add_argument("--gate-wait-steps", type=int, default=None,
+                        help="关键路点到位门控最多等待步数；0 或未填均关闭")
     parser.add_argument("--no-track-left", action="store_true",
                         help="左手不作为 QP 跟踪约束")
     parser.add_argument("--no-track-right", action="store_true",
@@ -100,12 +108,13 @@ def build_task_arguments(args: argparse.Namespace) -> list[str]:
     argv += ["--base-radius", str(args.base_radius)]
     for name in ("qp_config", "qp_preset", "qp_backend", "manipulability_weight", "base_weight_cap",
                  "base_weight", "waist_weight", "cap_base_linear", "camera",
-                 "source_cache_dir", "batch_manifest"):
+                 "source_cache_dir", "batch_manifest", "lift_clearance_z", "gate_wait_steps"):
         value = getattr(args, name)
         if value is not None:
             argv += [f"--{name.replace('_', '-')}", str(value)]
     for name in ("approach_replay", "avoid_base_obstacles", "no_track_left",
-                 "no_track_right", "lock_base", "save_all_frames"):
+                 "no_track_right", "lock_base", "save_all_frames",
+                 "decouple_idle_arm", "avoid_arm_obstacles"):
         if getattr(args, name):
             argv.append(f"--{name.replace('_', '-')}")
     return argv

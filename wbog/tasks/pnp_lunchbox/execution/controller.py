@@ -24,6 +24,10 @@ from wbog.core.geometry.planar_clearance import (
     PlanarObstacle2D,
     build_base_obstacle_inequalities,
 )
+from wbog.core.geometry.spatial_clearance import (
+    BoxObstacle3D,
+    build_spatial_clearance_inequalities,
+)
 from wbog.core.geometry.rigid_transforms import end_effector_error, pose_to_matrix_xyzw
 from wbog.data.media.rgb_video_export import (
     AsyncFrameWriter,
@@ -47,6 +51,9 @@ def build_delta_profile(
     count: int,
     *,
     place_delta: Any = None,
+    clearance_z_m: float | None = None,
+    source_eef_z: Any = None,
+    clearance_ramp_m: float = 0.05,
 ) -> tuple[np.ndarray, np.ndarray]:
     """构造纯平移逐帧左乘变换 D(k)：抓取段对齐新起点，搬运段平滑过渡到目标终点偏移。
 
@@ -60,6 +67,9 @@ def build_delta_profile(
       · source_pose / candidate_pose: 形状为 (4, 4) 的源与候选物体世界位姿。
       · grasp_step: 抓取步；release_step: 释放步（None 时回落末帧）；count: 总帧数。
       · place_delta: 可选终点平移偏移（长度 3 向量或 4x4 矩阵的平移列），单位 m。
+      · clearance_z_m 与 source_eef_z：同时给出时按源末端高度曲线把**水平分量**乘上 0..1 引入系数
+        （低于安全高度线为 0，越线后 0.05 m 内平滑到 1 并单调保持），抬升段仍走原示范安全区，
+        避免低空切角碍到碍面/桌沿；垂直分量始终照旧相加。默认 None 时与旧行为位级一致。
     输出:
       · ``(transforms, delta)``：``transforms`` 形状为 (count, 4, 4)，``delta`` 为起点纯平移刚体变换矩阵。
     失败行为: 位姿或 ``place_delta`` 形状/有限性非法、或阶段步号越界时抛 ValueError。
@@ -97,6 +107,15 @@ def build_delta_profile(
         transforms[index, :3, 3] = (1.0 - smooth) * translation + smooth * end_translation
     if release + 1 < count:
         transforms[release + 1:, :3, 3] = end_translation
+    if clearance_z_m is not None:
+        if source_eef_z is None:
+            raise ValueError("给出 clearance_z_m 时必须同时给出 source_eef_z")
+        from wbog.core.geometry.end_effector_targets import horizontal_offset_ramp
+        heights = np.asarray(source_eef_z, dtype=np.float64).reshape(-1)
+        if heights.shape[0] != count:
+            raise ValueError("source_eef_z 长度必须等于 count")
+        ramp = horizontal_offset_ramp(heights, clearance_z_m, ramp_m=clearance_ramp_m)
+        transforms[:, :2, 3] *= ramp[:, None]
     return transforms, delta
 
 
@@ -333,6 +352,15 @@ def run_controller_trajectory(
     base_obstacle_margin_m: float = 0.03,
     base_obstacle_influence_m: float = 0.25,
     base_obstacle_gain: float = 3.0,
+    decouple_idle_arm: bool = False,
+    idle_arm_reference: Mapping[str, Any] | None = None,
+    arm_obstacles: Sequence[BoxObstacle3D] | None = None,
+    arm_guard_spheres: Sequence[Mapping[str, Any]] | None = None,
+    arm_obstacle_influence_m: float = 0.12,
+    arm_obstacle_gain: float = 1.0,
+    arm_obstacle_exempt: Mapping[str, Sequence[tuple[int, int]]] | None = None,
+    gate_steps: Sequence[int] = (),
+    gate_wait_steps: int = 0,
 ) -> dict[str, Any]:
     """从当前机器人状态出发用 QP 跟踪双手世界目标，从 ``start_index`` 开始执行。
 
@@ -346,6 +374,17 @@ def run_controller_trajectory(
     不传预设时回落旧调用约定（cap 0.35、y_weight 0.01、可操作度 1.0、osqp）。
     启用姿态回归时，以回合第 0 步的 ``q21`` 作为 ``posture_reference``；两个姿态成本都为 0
     时整项跳过，行为与旧版逐位一致。
+
+    ``decouple_idle_arm`` 为真时，闲置臂目标不再跟世界系位移剖面，而是在**底盘局部坐标系**中
+    保持首帧相对位姿（``T_base_idle_ref``）：每步用当前实测 ``state.base_pose_world`` 左乘它，
+    避免底盘大位移把闲置手拖进悬空碍碍物；仅对非 ``active_arm`` 生效。
+
+    ``arm_obstacles`` 与 ``arm_guard_spheres`` 同时非空时，每步用任意关键连杆的 FK 与 3x21 线速度雅可比
+    构造球体避障半空间（``n^T J u >= -gain*max(0, clearance)``），并与底盘 2D 避障一起拼接到``extra``；
+    ``arm_obstacle_exempt`` 给每个障碍物名一个 ``[(lo, hi)]`` 步号窗口，命中窗口内跳过该盒（抓/放豁免）。
+
+    ``gate_wait_steps`` 大于 0 时，对 ``gate_steps`` 中的每个关键步先检查活动臂到位情况，
+    已达标 0 额外步放行，未达标就地伺服至多该步数再放行，统计写入 ``gate_waits``。
     """
     by_name = {obj.name: obj for obj in env.scene.objects}
     sand, box = by_name[object_name], by_name.get(box_name)
@@ -369,6 +408,7 @@ def run_controller_trajectory(
         "contact_robot_box": [], "contact_robot_object": [], "contact_object_box": [],
         "contact_probe_available": [],
         "base_obstacle_active": [],
+        "arm_obstacle_active": [],
     }
     contact_events: list[dict[str, Any]] = []
     capture_errors: list[str] = []
@@ -382,6 +422,61 @@ def run_controller_trajectory(
             return
         capture_errors.extend(save_camera_frames_async(run_dir, step, cameras, frame_writer))
         last_saved_step = step
+
+    guard_spheres = [dict(item) for item in (arm_guard_spheres or [])]
+    guard_links = sorted({str(item["link"]) for item in guard_spheres})
+    idle_reference: dict[str, np.ndarray] = {
+        str(arm): np.asarray(value, dtype=np.float64)
+        for arm, value in (idle_arm_reference or {}).items()
+    }
+    idle_active = bool(decouple_idle_arm)
+    gate_set = {int(step) for step in (gate_steps or ())}
+    gate_waits: list[dict[str, Any]] = []
+    exempt_windows = {
+        str(name): [(int(lo), int(hi)) for lo, hi in windows]
+        for name, windows in (arm_obstacle_exempt or {}).items()
+    }
+
+    def active_arm_obstacles(source_index):
+        """过滤出当前步未被豁免的 3D 障碍盒。"""
+        out = []
+        for item in arm_obstacles or ():
+            windows = exempt_windows.get(str(item.name), ())
+            if any(lo <= source_index <= hi for lo, hi in windows):
+                continue
+            out.append(item)
+        return out
+
+    def guard_inequalities(state, q21, source_index):
+        """构造当前步的球体避障不等式；无激活对时返回 None。"""
+        if not guard_spheres or not arm_obstacles:
+            return None, 0
+        boxes = active_arm_obstacles(int(source_index))
+        if not boxes:
+            return None, 0
+        poses = runtime.kinematic_model.compute_link_poses_world(
+            state.base_pose_world, q21, guard_links)
+        jacobians = runtime.kinematic_model.compute_link_linear_jacobians_world(
+            state.base_pose_world, q21, guard_links)
+        centers = []
+        jacs = []
+        radii = []
+        names = []
+        for spec in guard_spheres:
+            link = str(spec["link"])
+            offset = np.asarray(spec.get("offset", (0.0, 0.0, 0.0)), dtype=np.float64).reshape(-1)[:3]
+            pose = poses[link]
+            centers.append(pose[:3, :3] @ offset + pose[:3, 3])
+            jacs.append(jacobians[link])
+            radii.append(float(spec.get("radius", 0.04)))
+            names.append(str(spec.get("name", link)))
+        matrix, lows, highs, _debug = build_spatial_clearance_inequalities(
+            np.asarray(centers, dtype=np.float64), jacs, boxes, radii,
+            influence_distance_m=arm_obstacle_influence_m,
+            gain=arm_obstacle_gain, sphere_names=names)
+        if not matrix.shape[0]:
+            return None, 0
+        return (matrix, lows, highs), int(matrix.shape[0])
     if contact_probe is None:
         mapping = link_object_map(env)
 
@@ -408,6 +503,15 @@ def run_controller_trajectory(
         if posture_reference is None:
             posture_reference = np.asarray(q21, dtype=float).copy()
         goals = {"left": left_target, "right": right_target}
+        if idle_active:
+            active_key = str(active_arm).strip().lower()
+            for arm in ARMS:
+                if arm == active_key:
+                    continue
+                if arm not in idle_reference:
+                    idle_reference[arm] = np.linalg.inv(state.base_pose_world) @ np.asarray(
+                        goals[arm], dtype=np.float64)
+                goals[arm] = state.base_pose_world @ idle_reference[arm]
         extra = None
         active_obstacles = 0
         if base_obstacles:
@@ -419,6 +523,16 @@ def run_controller_trajectory(
             if matrix.shape[0]:
                 extra = (matrix, lows, highs)
                 active_obstacles = int(sum(1 for item in debug if item.get("active")))
+        spatial_extra, spatial_rows = guard_inequalities(state, q21, source_index)
+        if spatial_extra is not None:
+            if extra is None:
+                extra = spatial_extra
+            else:
+                extra = (
+                    np.vstack([extra[0], spatial_extra[0]]),
+                    np.concatenate([extra[1], spatial_extra[1]]),
+                    np.concatenate([extra[2], spatial_extra[2]]),
+                )
         solution = solve_whole_body_velocity(
             runtime.kinematic_model, qp, state.base_pose_world, q21, goals,
             frozen=effective_frozen,
@@ -429,6 +543,7 @@ def run_controller_trajectory(
             failure_message = solution.get("message")
             return None
         buffers["base_obstacle_active"].append(active_obstacles)
+        buffers["arm_obstacle_active"].append(spatial_rows)
         buffers["q21"].append(q21)
         commands = {arm: float(gripper_values[i]) for i, arm in enumerate(ARMS)}
         action = map_body_velocity_to_environment_action(
@@ -487,11 +602,25 @@ def run_controller_trajectory(
             return None
         return float(positions[active_arm_index]), float(rotations[active_arm_index])
 
-    def converge(left_target, right_target, gripper_values, source_index):
-        """在给定路点上重复 QP 步，直到右臂到位或达到 ``wait_steps``。"""
-        stats = {"requested_steps": int(wait_steps), "executed_steps": 0,
+    def converge(left_target, right_target, gripper_values, source_index, budget=None, allow_zero=False):
+        """在给定路点上重夂 QP 步，直到活动臂到位或达到步数预算。
+
+        ``budget=None`` 时沿用旧行为（预算取 ``wait_steps`` 且至少走一步）；
+        ``allow_zero=True`` 时先用上一步实测末端与目标算误差，已达标则 0 额外步放行。
+        """
+        limit = max(0, int(wait_steps if budget is None else budget))
+        stats = {"requested_steps": int(limit), "executed_steps": 0,
                  "converged": False, "final_error": None, "source_index": int(source_index)}
-        for _ in range(max(0, int(wait_steps))):
+        if allow_zero and buffers["measured_eef"]:
+            active_index = 0 if str(active_arm).strip().lower() == "left" else 1
+            target = left_target if active_index == 0 else right_target
+            position_error, rotation_error = end_effector_error(
+                buffers["measured_eef"][-1][active_index], np.asarray(target, dtype=np.float64))
+            stats["final_error"] = [float(position_error), float(rotation_error)]
+            if position_error <= POSITION_TOL_M and rotation_error <= ROTATION_TOL_RAD:
+                stats["converged"] = True
+                return stats
+        for _ in range(limit):
             result = step_once(left_target, right_target, gripper_values, source_index)
             stats["executed_steps"] += 1
             if result is None:
@@ -516,7 +645,16 @@ def run_controller_trajectory(
         for index in range(start, count):
             if failure is not None:
                 break
-            if wait_steps > 0 and source.release_step is not None and index == source.release_step - 1:
+            gate_hit = gate_wait_steps > 0 and index in gate_set and executed > 0
+            if gate_hit:
+                pre_value = source.gripper[index - 1] if index > 0 else source.gripper[index]
+                stats = converge(command_targets[index, 0], command_targets[index, 1],
+                                 pre_value, index, budget=int(gate_wait_steps), allow_zero=True)
+                stats["step"] = int(index)
+                gate_waits.append(stats)
+                continue
+            if (not gate_hit and wait_steps > 0 and source.release_step is not None
+                    and index == source.release_step - 1):
                 pre_release_wait = converge(
                     command_targets[index, 0], command_targets[index, 1], source.gripper[index], index)
                 continue
@@ -551,6 +689,8 @@ def run_controller_trajectory(
     }
     base_obstacle_active = (np.asarray(buffers["base_obstacle_active"], dtype=np.int64)
                             if executed else np.zeros(0, dtype=np.int64))
+    arm_obstacle_active = (np.asarray(buffers["arm_obstacle_active"], dtype=np.int64)
+                           if executed else np.zeros(0, dtype=np.int64))
 
     if executed:
         final_object = object_pose[executed - 1]
@@ -574,6 +714,24 @@ def run_controller_trajectory(
         "margin_m": float(base_obstacle_margin_m),
         "influence_distance_m": float(base_obstacle_influence_m),
         "approach_gain": float(base_obstacle_gain),
+    }
+    arm_avoidance = {
+        "enabled": bool(guard_spheres) and bool(arm_obstacles),
+        "obstacle_names": [str(item.name) for item in (arm_obstacles or [])],
+        "spheres": [
+            {
+                "name": str(item.get("name", item.get("link"))),
+                "link": str(item["link"]),
+                "radius_m": float(item.get("radius", 0.0)),
+                "offset": [float(v) for v in np.asarray(
+                    item.get("offset", (0.0, 0.0, 0.0)), dtype=np.float64).reshape(-1)[:3]],
+            }
+            for item in guard_spheres
+        ],
+        "influence_distance_m": float(arm_obstacle_influence_m),
+        "gain": float(arm_obstacle_gain),
+        "exempt_windows": {name: [[lo, hi] for lo, hi in windows]
+                           for name, windows in exempt_windows.items()},
     }
     record = {
         "executed_actions": executed,
@@ -608,6 +766,10 @@ def run_controller_trajectory(
         "contact_probe_available": bool(np.any(contact_flags["contact_probe_available"])),
         "base_obstacle_avoidance": avoidance,
         "base_obstacle_active_steps": int(np.count_nonzero(base_obstacle_active)),
+        "arm_obstacle_avoidance": arm_avoidance,
+        "arm_obstacle_active_steps": int(np.count_nonzero(arm_obstacle_active)),
+        "idle_arm_decoupled": bool(idle_active),
+        "gate_waits": gate_waits,
         "capture_errors": capture_errors,
         "elapsed_s": float(elapsed_s),
     }
@@ -619,6 +781,7 @@ def run_controller_trajectory(
         position_error_m=positions, rotation_error_rad=rotations,
         gripper=grippers, source_index=source_indices,
         base_obstacle_active=base_obstacle_active,
+        arm_obstacle_active=arm_obstacle_active,
         **contact_flags,
     )
     with open(os.path.join(run_dir, "contacts.json"), "w", encoding="utf-8") as handle:

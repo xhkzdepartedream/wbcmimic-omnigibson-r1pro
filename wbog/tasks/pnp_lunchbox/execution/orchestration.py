@@ -9,7 +9,8 @@ import numpy as np
 
 from wbog.core.geometry.end_effector_targets import transform_end_effector_targets_per_frame
 from wbog.data.storage.json_files import write_json
-from wbog.runtime.sim.scene_obstacles import extract_planar_obstacles
+from wbog.runtime.robots.r1pro_kinematics import default_guard_spheres, resolve_guard_spheres
+from wbog.runtime.sim.scene_obstacles import extract_planar_obstacles, extract_spatial_obstacles
 from ..candidates.settle_check import prepare_candidate
 from .controller import build_delta_profile, run_controller_trajectory
 from ..setup.source_path import (
@@ -65,6 +66,13 @@ def run_pnp_augmentation(
     base_obstacle_margin_m: float = 0.03,
     base_obstacle_influence_m: float = 0.25,
     base_obstacle_gain: float = 3.0,
+    decouple_idle_arm: bool = False,
+    lift_clearance_z_m: float | None = None,
+    avoid_arm_obstacles: bool = False,
+    arm_guard_spheres: list[dict[str, Any]] | None = None,
+    arm_obstacle_influence_m: float = 0.12,
+    arm_obstacle_gain: float = 1.0,
+    gate_wait_steps: int = 0,
 ) -> dict[str, Any]:
     """回放源动作、构造分段增量并在候选初态上执行 WBC 增广。
 
@@ -129,8 +137,16 @@ def run_pnp_augmentation(
                     "base_radius_m": float(base_radius_m),
                     "base_obstacle_margin_m": float(base_obstacle_margin_m),
                     "base_obstacle_influence_m": float(base_obstacle_influence_m),
-                    "base_obstacle_gain": float(base_obstacle_gain)},
+                    "base_obstacle_gain": float(base_obstacle_gain),
+                    "decouple_idle_arm": bool(decouple_idle_arm),
+                    "lift_clearance_z_m": (None if lift_clearance_z_m is None
+                                           else float(lift_clearance_z_m)),
+                    "avoid_arm_obstacles": bool(avoid_arm_obstacles),
+                    "arm_obstacle_influence_m": float(arm_obstacle_influence_m),
+                    "arm_obstacle_gain": float(arm_obstacle_gain),
+                    "gate_wait_steps": int(gate_wait_steps)},
         "base_obstacle_avoidance": None,
+        "arm_obstacle_avoidance": None,
         "candidates": [],
     }
     base_obstacles = []
@@ -152,6 +168,43 @@ def run_pnp_augmentation(
         }
         summary["base_obstacle_avoidance"] = avoidance
         write_json(os.path.join(out_dir, "base_obstacles.json"), avoidance)
+
+    arm_obstacles: list[Any] = []
+    guard_spheres: list[dict[str, Any]] = []
+    skipped_guard_links: list[str] = []
+    if avoid_arm_obstacles:
+        specs = arm_guard_spheres if arm_guard_spheres is not None else default_guard_spheres()
+        guard_spheres, skipped_guard_links = resolve_guard_spheres(runtime.kinematic_model, specs)
+        extraction3d = extract_spatial_obstacles(
+            env, robot=env.scene.robots[0],
+            exclude_names=(box_name, board_name, counter_name))
+        arm_obstacles = extraction3d["obstacles"]
+        arm_avoidance = {
+            "enabled": True,
+            "influence_distance_m": float(arm_obstacle_influence_m),
+            "gain": float(arm_obstacle_gain),
+            "spheres": [{"name": str(item.get("name", item["link"])),
+                         "link": str(item["link"]),
+                         "radius_m": float(item.get("radius", 0.0)),
+                         "offset": [float(v) for v in item.get("offset", (0.0, 0.0, 0.0))]}
+                        for item in guard_spheres],
+            "skipped_links": sorted(set(skipped_guard_links)),
+            "obstacle_names": [item.name for item in arm_obstacles],
+            "obstacles": [{"name": item.name, "low": list(item.low), "high": list(item.high)}
+                          for item in arm_obstacles],
+            "extraction": {key: value for key, value in extraction3d.items() if key != "obstacles"},
+        }
+        summary["arm_obstacle_avoidance"] = arm_avoidance
+        write_json(os.path.join(out_dir, "arm_obstacles.json"), arm_avoidance)
+
+    active_index = 0 if str(active_arm).strip().lower() == "left" else 1
+    gate_candidates = [
+        (source.close_start or 0) - 1,
+        (source.release_step if source.release_step is not None else 0) - 1,
+    ]
+    candidate_gate_steps = tuple(sorted({step for step in gate_candidates if step > 0}))
+    idle_reference = {arm: source.targets[0, index]
+                      for index, arm in enumerate(("left", "right"))}
 
     # shortcut: 首等待用 command_targets[close_start]，仍是初始物体位姿的全局 Δ；若预抓取仍不可达，再改成 close 帧的物体相对位姿。
     if source.close_start is None:
@@ -192,10 +245,17 @@ def run_pnp_augmentation(
             continue
         if source.release_step is None:
             record["profile_warning"] = "源回放未记录释放步，D(k) 保持到末帧"
+        lift_kwargs: dict[str, Any] = {}
+        if lift_clearance_z_m is not None:
+            lift_kwargs = {
+                "clearance_z_m": float(lift_clearance_z_m),
+                "source_eef_z": np.asarray(
+                    source.targets[:, active_index, 2, 3], dtype=np.float64),
+            }
         transforms, delta = build_delta_profile(
             source_pose, prepared["pose"], source.grasp_step,
             source.release_step, len(source.actions),
-            place_delta=candidate.get("place_delta_m"))
+            place_delta=candidate.get("place_delta_m"), **lift_kwargs)
         transformed_targets = build_candidate_targets(source.targets, transforms)
         object_reference = np.einsum("tij,tjk->tik", transforms, source.object_pose)
         np.savez_compressed(os.path.join(candidate_dir, "object_reference.npz"),
@@ -224,7 +284,14 @@ def run_pnp_augmentation(
             base_obstacles=base_obstacles, base_radius_m=base_radius_m,
             base_obstacle_margin_m=base_obstacle_margin_m,
             base_obstacle_influence_m=base_obstacle_influence_m,
-            base_obstacle_gain=base_obstacle_gain)
+            base_obstacle_gain=base_obstacle_gain,
+            decouple_idle_arm=decouple_idle_arm,
+            idle_arm_reference=idle_reference,
+            arm_obstacles=arm_obstacles, arm_guard_spheres=guard_spheres,
+            arm_obstacle_influence_m=arm_obstacle_influence_m,
+            arm_obstacle_gain=arm_obstacle_gain,
+            gate_steps=candidate_gate_steps,
+            gate_wait_steps=gate_wait_steps)
         wbc = record["wbc"]
         if wbc.get("final_object_pos") is not None:
             record["final_error_vs_goal_m"] = float(np.linalg.norm(

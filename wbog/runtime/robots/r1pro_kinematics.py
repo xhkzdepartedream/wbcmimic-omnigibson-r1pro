@@ -147,3 +147,102 @@ class R1ProKinematicModel:
             J_e[3:, :] = R_we.T @ J_w[3:, :]
             out[arm] = J_e
         return out
+
+    def link_chain(self, link):
+        """返回以底盘为根、到指定 link 的运动学链（惰性缓存，避免逐步重建）。
+
+        输入: link 为 URDF 中的连杆名。
+        输出: KinematicChain 实例；link 不在 URDF 链上时由构造器抛异常。
+        """
+        cache = self.__dict__.setdefault("_link_chains", {})
+        if link not in cache:
+            cache[link] = KinematicChain(self.joints, "base_link", link)
+        return cache[link]
+
+    def compute_link_poses_world(self, T_world_base, q21, links):
+        """计算任意指定 link 的世界系 4x4 位姿。
+
+        输入: T_world_base 为 4x4 底盘世界变换；q21 为 (21,) 状态向量；links 为连杆名序列。
+        输出: ``dict[link] -> (4, 4)`` 世界系位姿。
+        失败行为: link 不在 URDF 链上时抛 KeyError/ValueError（由链构造器决定）；不校验 q21 长度。
+        """
+        qd = self.q_dict(q21)
+        out = {}
+        for link in links:
+            out[link] = T_world_base @ self.link_chain(link).fk(qd)
+        return out
+
+    def compute_link_linear_jacobians_world(self, T_world_base, q21, links):
+        """计算任意指定 link 的世界系 3x21 线速度雅可比。
+
+        算法与依据:
+          · 与 ``compute_end_effector_jacobians`` 同构：链内列先左乘底盘旋转搬到世界系；
+            底盘三列分别取 ``R_wb[:, 0]``、``R_wb[:, 1]``、``cross(z_w, p_link - p_base)``；
+          · 只取旋转部分的前三行（球心速度约束只需线速度），故不额外左乘 link 旋转的转置。
+        输入: T_world_base 为 4x4 底盘世界变换；q21 为 (21,)；links 为连杆名序列。
+        输出: ``dict[link] -> (3, 21)`` 世界系线速度雅可比。
+        失败行为: 链构造失败与内部雅可比失败行为一致；不校验 q21 长度或奇异位形。
+        """
+        qd = self.q_dict(q21)
+        R_wb = T_world_base[:3, :3]
+        p_wb = T_world_base[:3, 3]
+        out = {}
+        for link in links:
+            chain = self.link_chain(link)
+            J_chain, T_base_link = chain.jacobian(qd)
+            p_wl = (T_world_base @ T_base_link)[:3, 3]
+            J_w = np.zeros((3, len(Q21_NAMES)), dtype=np.float64)
+            for k, name in enumerate(chain.dof_names):
+                J_w[:, self.col_index[name]] = R_wb @ J_chain[:3, k]
+            J_w[:, 0] = R_wb[:, 0]
+            J_w[:, 1] = R_wb[:, 1]
+            J_w[:, 2] = np.cross(R_wb[:, 2], p_wl - p_wb)
+            out[link] = J_w
+        return out
+
+
+
+ARM_WRIST_LINK = {"left": "left_wrist_link", "right": "right_wrist_link"}
+ARM_ELBOW_LINK = {"left": "left_elbow_link", "right": "right_elbow_link"}
+
+
+def default_guard_spheres():
+    """返回 R1Pro 默认的臂部避障球体规格（每臂 4 个，覆盖手背、手腕、肘部）。
+
+    偏移量是相对宿主 link 局部坐标系，均沿 -z 方向（即朝夹爪开口反侧）；
+    半径按 5-7 cm 估计，覆盖连杆本体但不至于把正常抓取顶开。
+    输出: 返回 list[dict]，每项含 name/link/offset/radius；不在此处校验 link 是否存在。
+    失败行为: 本函数不抛异常；调用方应先用 ``resolve_guard_spheres`` 滤掉未知 link。
+    """
+    specs = []
+    for arm in ("left", "right"):
+        specs.extend([
+            {"name": f"{arm}_hand_back", "link": ARM_GRIPPER_LINK[arm],
+             "offset": (0.0, 0.0, -0.10), "radius": 0.055},
+            {"name": f"{arm}_hand_mid", "link": ARM_GRIPPER_LINK[arm],
+             "offset": (0.0, 0.0, -0.05), "radius": 0.050},
+            {"name": f"{arm}_wrist", "link": ARM_WRIST_LINK[arm],
+             "offset": (0.0, 0.0, 0.0), "radius": 0.060},
+            {"name": f"{arm}_elbow", "link": ARM_ELBOW_LINK[arm],
+             "offset": (0.0, 0.0, 0.0), "radius": 0.070},
+        ])
+    return specs
+
+
+def resolve_guard_spheres(model, specs):
+    """把球体规格里 URDF 中不存在的 link 过滤掉，返回 (保留项, 被丢弃名称)。
+
+    输入: model 为 R1ProKinematicModel；specs 为 ``[{link, radius, offset, name}]``。
+    输出: ``(list[dict], list[str])``，第二项是被丢弃的 link 名，供上层如实记录。
+    失败行为: 只有链构造报 KeyError/ValueError 会被当作“未知 link”吞掉；其它异常照常抛出。
+    """
+    kept, skipped = [], []
+    for spec in specs:
+        link = str(spec.get("link"))
+        try:
+            model.link_chain(link)
+        except (KeyError, ValueError):
+            skipped.append(link)
+            continue
+        kept.append(dict(spec))
+    return kept, skipped

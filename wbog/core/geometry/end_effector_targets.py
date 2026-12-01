@@ -68,3 +68,29 @@ def transform_end_effector_targets_per_frame(source_eef_world, transforms):
     if targets.ndim != 3 or targets.shape != profiles.shape:
         raise ValueError("source_eef_world and transforms must both have shape (T, 4, 4)")
     return np.einsum("tij,tjk->tik", profiles, targets)
+
+
+def horizontal_offset_ramp(heights, clearance_z_m, *, ramp_m=0.05):
+    """按源末端高度曲线生成水平偏移引入系数（0→1，单调不回退）。
+
+    算法与依据:
+      · 手低于安全高度线时系数为 0，让抬升段沿原示范的安全区垂直抬起，避免低空切角蹭碍碍面/桌沿；
+      · 越过安全高度线后在 ``ramp_m`` 范围内用 smoothstep 平滑过渡到 1；
+      · 对全程取单调累积最大，保证一旦引入水平偏移就不再回退（后续下探到释放点时仍保持完整偏移）。
+    输入: heights 形状 (T,) 的源末端高度（m）；clearance_z_m 安全高度线（m）；ramp_m 过渡宽度（m，默认 0.05）。
+    输出: 形状 (T,) 的系数数组，取值 [0, 1]。
+    失败行为: 高度非一维/非有限、或 ramp_m 非正时抛 ValueError。
+    """
+    curve = np.asarray(heights, dtype=np.float64).reshape(-1)
+    if curve.size == 0:
+        raise ValueError("heights 不能为空")
+    if not np.all(np.isfinite(curve)):
+        raise ValueError("heights 必须为有限值")
+    width = float(ramp_m)
+    if width <= 0.0:
+        raise ValueError("ramp_m 必须为正")
+    line = float(clearance_z_m)
+    ratio = np.clip((curve - line) / width, 0.0, 1.0)
+    smooth = ratio * ratio * (3.0 - 2.0 * ratio)
+    return np.maximum.accumulate(smooth)
+

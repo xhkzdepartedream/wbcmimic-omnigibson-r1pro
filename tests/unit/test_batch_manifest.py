@@ -103,6 +103,41 @@ class BatchManifestTests(unittest.TestCase):
             with self.assertRaises(BatchManifestError):
                 load_batch_manifest(_write(directory, payload))
 
+    def test_arm_controls_typed(self):
+        """臂部避障开关与数值键需按类型校验并归一化。
+
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
+        """
+        payload = {"groups": [{"name": "a", "out": "outputs/runs/a",
+                               "decouple_idle_arm": True, "avoid_arm_obstacles": True,
+                               "lift_clearance_z": 0.9, "gate_wait_steps": 3}]}
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = load_batch_manifest(_write(directory, payload))
+        settings = manifest.resolved(manifest.groups[0])
+        self.assertTrue(settings["decouple_idle_arm"])
+        self.assertTrue(settings["avoid_arm_obstacles"])
+        self.assertAlmostEqual(settings["lift_clearance_z"], 0.9)
+        self.assertEqual(settings["gate_wait_steps"], 3)
+
+    def test_arm_controls_reject_bad_types(self):
+        """``gate_wait_steps`` 为负或 ``lift_clearance_z`` 非数值时必须报错。
+
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
+        """
+        bad_payloads = [
+            {"groups": [{"name": "a", "out": "outputs/runs/a", "gate_wait_steps": -1}]},
+            {"groups": [{"name": "a", "out": "outputs/runs/a", "lift_clearance_z": "high"}]},
+            {"groups": [{"name": "a", "out": "outputs/runs/a", "decouple_idle_arm": 1}]},
+        ]
+        for payload in bad_payloads:
+            with tempfile.TemporaryDirectory() as directory:
+                with self.assertRaises(BatchManifestError):
+                    load_batch_manifest(_write(directory, payload))
+
 
 if __name__ == "__main__":
     unittest.main()

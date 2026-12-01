@@ -20,6 +20,7 @@ from typing import Any, Iterable, Sequence
 import numpy as np
 
 from wbog.core.geometry.planar_clearance import PlanarObstacle2D
+from wbog.core.geometry.spatial_clearance import BoxObstacle3D, make_box_obstacle
 
 DEFAULT_HEIGHT_BAND_M = (0.05, 0.90)
 """底盘高度带（米）：低于 0.05 是地面接触层，高于 0.90 是台面以上。"""
@@ -138,4 +139,85 @@ def extract_planar_obstacles(
         "skipped_dynamic_objects": skipped_dynamic[:20],
         "skipped_by_name": skipped_by_name[:20],
         "skipped_band_objects": skipped_band[:20],
+    }
+
+
+def extract_spatial_obstacles(
+    env: Any,
+    *,
+    robot: Any,
+    exclude_names: Sequence[str] = (),
+    fixed_only: bool = True,
+    category_exclude: Sequence[str] = DEFAULT_CATEGORY_EXCLUDE,
+    initial_base_xy: Any = None,
+    enclosing_extent_m: float = DEFAULT_ENCLOSING_EXTENT_M,
+    min_top_z_m: float | None = None,
+) -> dict[str, Any]:
+    """提取静态 3D AABB 障碍，供任意关键连杆的球体避障使用。
+
+    算法与依据:
+      · 与 ``extract_planar_obstacles`` 共用同一套筛选口径（机器人自身/``exclude_names``/类别/
+        固定基座/整房大壳子），但**不做底盘高度带过滤**：手臂避障需要台面、微波炉、柜门等
+        真实 3D 体积，而不是底盘高度层切片；
+      · 地面/天花板/房间外壳仍按类别与包围尺度剔除，避免把地面平面当成障碍物;
+      · ``min_top_z_m`` 可选：丢弃顶面低于该高度的盒子（例如纯地面碰撞块），默认不过滤。
+    输入: env/robot 为仿真对象；exclude_names 为操作对象名（目标物、盒、砧板）；
+          initial_base_xy 用于判定“包围机器人中心的整房壳”；其余同 ``extract_planar_obstacles``。
+    输出: ``{"obstacles": [BoxObstacle3D], "base_xy", "counts", "skipped_*", "boxes"}``，
+          其中 ``boxes`` 为便于落盘的 ``{name, low, high}`` 列表。
+    失败行为: 无有效 AABB 的对象被跳过而不报错；返回空列表是合法结果。
+    """
+    excluded = {str(name) for name in exclude_names}
+    excluded_categories = {str(item).lower() for item in category_exclude}
+    robot_name = getattr(robot, "name", None)
+    base_xy = None
+    if initial_base_xy is not None:
+        base_xy = np.asarray(initial_base_xy, dtype=np.float64).reshape(-1)[:2]
+    obstacles: list[BoxObstacle3D] = []
+    skipped_enclosing: list[str] = []
+    skipped_dynamic: list[str] = []
+    skipped_by_name: list[str] = []
+    skipped_low: list[str] = []
+    for obj in getattr(getattr(env, "scene", None), "objects", []) or []:
+        name = str(getattr(obj, "name", "") or "")
+        if not name or name == robot_name:
+            continue
+        if name in excluded:
+            skipped_by_name.append(name)
+            continue
+        category = str(getattr(obj, "category", "") or "").lower()
+        if category in excluded_categories:
+            skipped_dynamic.append(name)
+            continue
+        if fixed_only and not bool(getattr(obj, "fixed_base", False)):
+            skipped_dynamic.append(name)
+            continue
+        bounds = aabb_min_max(getattr(obj, "aabb", None))
+        if bounds is None:
+            continue
+        low, high = bounds
+        if base_xy is not None:
+            extent = float(max(high[0] - low[0], high[1] - low[1]))
+            if extent > float(enclosing_extent_m) and _contains_point_2d(low[:2], high[:2], base_xy):
+                skipped_enclosing.append(name)
+                continue
+        if min_top_z_m is not None and float(high[2]) < float(min_top_z_m):
+            skipped_low.append(name)
+            continue
+        obstacles.append(make_box_obstacle(name, low, high))
+    return {
+        "obstacles": obstacles,
+        "boxes": [{"name": ob.name, "low": ob.low.tolist(), "high": ob.high.tolist()} for ob in obstacles],
+        "base_xy": None if base_xy is None else [float(base_xy[0]), float(base_xy[1])],
+        "counts": {
+            "kept": len(obstacles),
+            "skipped_enclosing": len(skipped_enclosing),
+            "skipped_dynamic": len(skipped_dynamic),
+            "skipped_by_name": len(skipped_by_name),
+            "skipped_low": len(skipped_low),
+        },
+        "skipped_enclosing_objects": skipped_enclosing[:20],
+        "skipped_dynamic_objects": skipped_dynamic[:20],
+        "skipped_by_name_objects": skipped_by_name[:20],
+        "skipped_low_objects": skipped_low[:20],
     }
