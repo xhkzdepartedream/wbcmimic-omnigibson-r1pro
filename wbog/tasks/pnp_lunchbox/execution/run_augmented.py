@@ -486,15 +486,16 @@ def main(argv: Sequence[str] | None = None) -> None:
                     args, digest, effective.out)
 
     if len(results) == 1 and args.batch_manifest is None:
-        single = results[0]
-        single["cold_start"] = cold_start
-        # 必须显式 flush：退出 with 时 og.shutdown() 会关闭 Kit，缓冲区里的汇总会丢。
-        print(json.dumps(single, ensure_ascii=False, indent=2), flush=True)
-        write_json(os.path.join(results[0]["out_dir"], SUMMARY_NAME), single)
+        payload: dict[str, Any] = dict(results[0])
+        payload["cold_start"] = cold_start
     else:
         payload = {"cold_start": cold_start, "runs": results}
-        print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
-        write_json(os.path.join(results[0]["out_dir"], SUMMARY_NAME), payload)
+    # 先落盘再打印：退出时 Kit 会接管/关闭标准输出，打印可能直接抛 BrokenPipeError。
+    write_json(os.path.join(results[0]["out_dir"], SUMMARY_NAME), payload)
+    try:
+        print(json.dumps(payload, ensure_ascii=False, indent=2, default=str), flush=True)
+    except Exception:  # noqa: BLE001 - 标准输出被关闭时忽略，汇总已经落盘
+        pass
     if store_failed:
         raise SystemExit(1)
 
