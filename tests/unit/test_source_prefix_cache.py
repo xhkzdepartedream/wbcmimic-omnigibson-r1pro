@@ -106,7 +106,7 @@ class PrefixCacheTests(unittest.TestCase):
         失败行为: 断言不成立时抛 AssertionError。
         """
         with tempfile.TemporaryDirectory() as directory:
-            source = _make_source()
+            source = _source_path()
             source.decode_errors = {
                 "mode": "hdf5_states",
                 "grasp_source": "object_motion_fallback",
