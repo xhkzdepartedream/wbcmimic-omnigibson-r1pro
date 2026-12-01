@@ -1,6 +1,6 @@
-"""前摇缓存（指纹、源路径、基线快照）的单元测试。
+"""前摇缓存（指纹、源路径）的单元测试。
 
-覆盖：指纹随输入变化、源路径 NPZ 往返保持 None 哨兵、基线快照单帧往返、
+覆盖：指纹随输入变化、源路径 NPZ 往返保持 None 哨兵、
 元信息缺失或损坏时回退为未命中。
 """
 import json
@@ -18,12 +18,9 @@ from wbog.tasks.pnp_lunchbox.setup.source_path import (
     save_source_path_npz,
 )
 from wbog.tasks.pnp_lunchbox.setup.source_prefix_cache import (
-    SNAPSHOT_NAME,
     SOURCE_NPZ_NAME,
     build_fingerprint,
-    load_snapshot_entry,
     load_source_entry,
-    store_snapshot_entry,
     store_source_entry,
 )
 
@@ -103,29 +100,6 @@ class PrefixCacheTests(unittest.TestCase):
             np.testing.assert_array_equal(loaded.targets, source.targets)
             self.assertTrue((Path(directory) / digest[:16] / SOURCE_NPZ_NAME).is_file())
 
-    def test_snapshot_entry_roundtrip(self):
-        """基线状态以“扁平 float64 + JSON 结构表”往返，标量与数组逐位一致。
-
-        输入: 含嵌套字典、标量与数组的假状态。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
-        """
-        with tempfile.TemporaryDirectory() as directory:
-            digest = "b" * 64
-            source = _source_path()
-            store_source_entry(directory, digest, source=source,
-                               saver=lambda target: save_source_path_npz(target, source))
-            state = {"0": {"/0/registry/object_registry/box/root_link/pos": np.array([1.0, 2.0, 3.0]),
-                           "/0/registry/object_registry/box/root_link/ori_w": 0.5,
-                           "nested": {"/x": np.zeros((2, 2))}}}
-            path = store_snapshot_entry(directory, digest, state, frame=1190)
-            self.assertTrue(Path(path).is_file())
-            self.assertEqual(Path(path).name, SNAPSHOT_NAME)
-            restored = load_snapshot_entry(directory, digest)
-            np.testing.assert_array_equal(
-                restored["0"]["/0/registry/object_registry/box/root_link/pos"], [1.0, 2.0, 3.0])
-            self.assertEqual(restored["0"]["/0/registry/object_registry/box/root_link/ori_w"], 0.5)
-            np.testing.assert_array_equal(restored["0"]["nested"]["/x"], np.zeros((2, 2)))
 
     def test_missing_or_corrupt_meta_returns_miss(self):
         """元信息缺失或损坏时一律回退为未命中，不抛异常。

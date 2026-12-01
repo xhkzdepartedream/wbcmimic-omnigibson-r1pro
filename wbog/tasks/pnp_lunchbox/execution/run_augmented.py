@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import argparse
-import copy
 import json
 import os
 import shutil
@@ -42,9 +41,7 @@ from wbog.tasks.pnp_lunchbox.setup.source_prefix_cache import (  # noqa: E402
     SOURCE_JSON_NAME,
     SOURCE_NPZ_NAME,
     build_fingerprint,
-    load_snapshot_entry,
     load_source_entry,
-    store_snapshot_entry,
     store_source_entry,
 )
 from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime  # noqa: E402
@@ -203,66 +200,53 @@ def _prepare_scene(args: argparse.Namespace, env: Any, session: SimulationSessio
     """建好环境后恢复到源起点帧，返回各分组的共享输入。
 
     算法与依据:
-      · BEHAVIOR-1K 的逐帧状态是增量写法，只能从 f=0 顺序恢复到 start；
-        缓存命中时用落盘的基线快照直接回写，省掉 401 帧前缀恢复。
+      · BEHAVIOR-1K 的逐帧状态是增量写法，只能从 f=0 顺序恢复到 start，
+        这段前缀回放不可缓存，本函数每次都跑。
       · 源路径回放成本约 26 s，缓存命中时直接复用已验证的逐帧数组。
     输入: args: 解析结果；env: 已建环境；session: 会话句柄；digest: 缓存指纹或 None。
     输出: 返回含 ``actions``/``hdf5_states``/``source_pose``/``baseline_dump`` 等字段的字典，
-        并附 ``cache_hit``/``prefix_ms``/``source_hit`` 便于回报分段耗时。
+        并附 ``prefix_ms``/``source_hit``/``cache_warnings`` 便于回报分段耗时。
     失败行为: HDF5 帧区间非法时抛 ``ValueError``；缓存损坏记录到 ``cache_warnings`` 后回退完整前摇。
     """
-    prepared: dict[str, Any] = {"cache_hit": False, "source_hit": False,
-                                "prefix_ms": 0.0, "cache_warnings": []}
+    prepared: dict[str, Any] = {"source_hit": False, "prefix_ms": 0.0,
+                                "cache_warnings": []}
     cached_source = None
     if digest is not None:
-        meta, cached_source = load_source_entry(
-            args.source_cache_dir, digest, load_source_path_npz)
-        prepared["cache_meta"] = meta
-    if digest is not None and cached_source is not None:
         try:
-            snapshot = load_snapshot_entry(args.source_cache_dir, digest)
+            meta, cached_source = load_source_entry(
+                args.source_cache_dir, digest, load_source_path_npz)
         except Exception as exc:  # noqa: BLE001 - 缓存损坏一律回退
-            snapshot = None
-            prepared["cache_warnings"].append(f"基线快照不可用: {exc}")
-        if snapshot is not None:
-            og.sim.load_state(copy.deepcopy(snapshot), serialized=False)
-            prepared["cache_hit"] = True
-            prepared["source_hit"] = True
+            meta, cached_source = None, None
+            prepared["cache_warnings"].append(f"源路径缓存不可用: {exc}")
+        prepared["cache_meta"] = meta
+        prepared["source_hit"] = cached_source is not None
 
-    if not prepared["cache_hit"]:
-        started = time.perf_counter()
-        if args.source_mode == "hdf5_states":
-            actions, hdf5_states = load_hdf5_episode_states(args.hdf5, args.start, args.end)
-            if args.start > 0:
-                # 增量 state_size 场景下从 f=0 累积恢复到 start，确保已休眠物体位姿与真值完全一致。
-                for prefix_state in load_hdf5_prefix_states(args.hdf5, args.start):
-                    og.sim.load_state(torch.tensor(prefix_state, dtype=torch.float32), serialized=True)
-            else:
-                og.sim.load_state(torch.tensor(hdf5_states[0], dtype=torch.float32), serialized=True)
+    started = time.perf_counter()
+    if args.source_mode == "hdf5_states":
+        actions, hdf5_states = load_hdf5_episode_states(args.hdf5, args.start, args.end)
+        if args.start > 0:
+            # 增量 state_size 场景下从 f=0 累积恢复到 start，确保已休眠物体位姿与真值完全一致。
+            for prefix_state in load_hdf5_prefix_states(args.hdf5, args.start):
+                og.sim.load_state(torch.tensor(prefix_state, dtype=torch.float32), serialized=True)
         else:
-            actions, state = load_hdf5_episode_arrays(args.hdf5, args.start, args.end)
-            hdf5_states = None
-            og.sim.load_state(torch.tensor(state, dtype=torch.float32), serialized=True)
-        prepared["prefix_ms"] = (time.perf_counter() - started) * 1000.0
-        prepared["hdf5_states"] = hdf5_states if args.source_mode == "hdf5_states" else None
-        prepared["actions"] = actions
+            og.sim.load_state(torch.tensor(hdf5_states[0], dtype=torch.float32), serialized=True)
     else:
-        prepared["hdf5_states"] = None
-        prepared["actions"] = np.asarray(cached_source.actions)
+        actions, state = load_hdf5_episode_arrays(args.hdf5, args.start, args.end)
+        hdf5_states = None
+        og.sim.load_state(torch.tensor(state, dtype=torch.float32), serialized=True)
+    prepared["prefix_ms"] = (time.perf_counter() - started) * 1000.0
+    prepared["hdf5_states"] = hdf5_states if args.source_mode == "hdf5_states" else None
+    prepared["actions"] = np.asarray(cached_source.actions) if cached_source is not None else actions
 
     sandwich = next(obj for obj in env.scene.objects if obj.name == args.object)
     source_pos = np.asarray(sandwich.get_position().detach().cpu())
     source_orn = np.asarray(sandwich.get_orientation().detach().cpu())
     prepared["source_pose"] = pose_to_matrix_xyzw(source_pos, source_orn)
     prepared["source_orn"] = source_orn
-    if prepared["cache_hit"]:
-        # 缓存命中时物理状态已由 load_state 回写，重新 dump 出与生产路径同构的基线字典。
-        prepared["baseline_dump"] = og.sim.dump_state(serialized=False)
-    else:
-        for _ in range(2):
-            og.sim.step_physics()
-        prepared["baseline_dump"] = og.sim.dump_state(serialized=False)
-    prepared["cache_source"] = cached_source if prepared["cache_hit"] else None
+    for _ in range(2):
+        og.sim.step_physics()
+    prepared["baseline_dump"] = og.sim.dump_state(serialized=False)
+    prepared["cache_source"] = cached_source
     prepared["digest"] = digest
 
     if args.dump_scene_geometry:
@@ -315,9 +299,6 @@ def _store_cache(args: argparse.Namespace, out_dir: str, prepared: dict[str, Any
               "source_mode": str(args.source_mode),
               "prefix_ms": round(float(prepared.get("prefix_ms", 0.0)), 1)},
     )
-    store_snapshot_entry(
-        args.source_cache_dir, digest, prepared["baseline_dump"],
-        frame=args.start)
 
 
 def _group_args(args: argparse.Namespace,
@@ -465,7 +446,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         runtime = R1ProRobotRuntime(og, env, env.scene.robots[0], torch)
         cold_start = {
             "cache_enabled": digest is not None,
-            "cache_hit": bool(prepared["cache_hit"]),
+            "source_hit": bool(prepared["source_hit"]),
             "prefix_ms": round(float(prepared["prefix_ms"]), 1),
             "cache_warnings": prepared["cache_warnings"],
         }
@@ -484,7 +465,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                            "error": f"{type(exc).__name__}: {exc}"}
                 store_failed = True
             results.append(payload)
-            if index == 0 and digest is not None and not prepared["cache_hit"]:
+            if index == 0 and digest is not None and not prepared["source_hit"]:
                 try:
                     _store_cache(args, effective.out, prepared)
                 except Exception as exc:  # noqa: BLE001 - 缓存写失败不影响主流程

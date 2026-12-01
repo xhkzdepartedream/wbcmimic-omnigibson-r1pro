@@ -1,7 +1,8 @@
-"""PnP 前摇产物缓存：按指纹索引源路径数组与基线物理状态。
+"""PnP 前摇产物缓存：按指纹索引解码后的源路径数组。
 
-只做“键 → 条目”的落盘与读取，格式全部沿用仓库既有约定：数组走 NPZ（无 pickle），
-元信息走 ``meta.json``，基线物理状态走“扁平 float64 + JSON 结构表”的 NPZ。
+只做“键 → 条目”的落盘与读取，格式沿用仓库既有约定：数组走 NPZ（无 pickle），
+元信息走 ``meta.json``。基线物理状态不做缓存：序列化快照在本版 OmniGibson 里回写
+报 uuid 断言失败，非序列化状态重建后回写会挂起，均已在实测中否决。
 本模块不导入 ``omnigibson``/``torch``，离线单测可直接覆盖。
 """
 
@@ -18,7 +19,6 @@ from wbog.data.storage.json_files import read_json, write_json
 
 SOURCE_NPZ_NAME = "source_path.npz"
 SOURCE_JSON_NAME = "source_path.json"
-SNAPSHOT_NAME = prefix_cache.DENSE_NAME
 
 
 def build_fingerprint(
@@ -105,34 +105,3 @@ def store_source_entry(
         "release_step": None if source.release_step is None else int(source.release_step),
     }
     return prefix_cache.write_meta(root, digest, payload)
-
-
-def load_snapshot_entry(root: str, digest: str) -> dict[str, Any] | None:
-    """读取缓存条目里的基线物理状态（非序列化的嵌套状态字典）。
-
-    输入: root/digest 见 ``prefix_cache.entry_dir``。
-    输出: 命中返回 ``sim.load_state(..., serialized=False)`` 可直接使用的字典，未命中返回 ``None``。
-    失败行为: 文件存在但结构非法时抛 ``OSError``/``ValueError``，由调用方回退到完整前摇。
-    """
-    meta = prefix_cache.read_meta(root, digest)
-    if meta is None:
-        return None
-    target = prefix_cache.entry_dir(root, digest) / SNAPSHOT_NAME
-    if not target.is_file():
-        return None
-    return prefix_cache.load_dense_state(target)
-
-
-def store_snapshot_entry(root: str, digest: str, state: Mapping[str, Any], *, frame: int) -> Path:
-    """把基线物理状态写入缓存条目。
-
-    输入: root/digest 见 ``prefix_cache.entry_dir``；state: ``dump_state(serialized=False)``
-        返回的嵌套字典；frame: 该状态对应的 HDF5 帧号，写入元信息便于排查。
-    输出: 返回写出的 npz 路径。
-    失败行为: 状态含非数值叶值时抛异常，由调用方回退到不缓存。
-    """
-    target = prefix_cache.entry_dir(root, digest)
-    target.mkdir(parents=True, exist_ok=True)
-    path = prefix_cache.save_dense_state(target / SNAPSHOT_NAME, state)
-    write_json(str(target / "baseline_state.json"), {"frame": int(frame)})
-    return path

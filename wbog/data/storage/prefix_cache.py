@@ -1,7 +1,7 @@
 """按指纹索引前摇产物的缓存目录布局（元信息 + NPZ 数组，不使用 pickle）。
 
-本模块只负责目录布局、指纹计算与 ``meta.json`` 读写，快照数组一律交给既有实现
-（``scene_snapshots`` / ``source_path``）以 NPZ 落盘，与仓库“不用 pickle”的约定一致。
+本模块只负责目录布局、指纹计算与 ``meta.json`` 读写；内容数组一律交给既有实现
+（``source_path``）以 NPZ 落盘，与仓库“不用 pickle”的约定一致。
 不创建仿真环境、不导入 ``omnigibson``/``torch``，离线单测可直接导入。
 """
 
@@ -11,15 +11,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any, Iterator, Mapping
-
-import numpy as np
+from typing import Any, Mapping
 
 FORMAT_VERSION = 1
 META_NAME = "meta.json"
 FINGERPRINT_CHARS = 16
-DENSE_NAME = "baseline_state.npz"
-DENSE_FORMAT = 1
 
 
 def fingerprint(payload: Mapping[str, Any]) -> str:
@@ -84,73 +80,3 @@ def read_meta(root: str | os.PathLike[str], digest: str) -> dict[str, Any] | Non
     if str(meta.get("digest", "")) != digest:
         return None
     return meta
-
-
-def _walk_dense(state: Mapping[str, Any], keys: tuple[str, ...] = ()) -> Iterator[tuple[list[str], list[int], np.ndarray]]:
-    """按深度优先把嵌套状态字典展开成（键路径，形状，展平数组）三元组。
-
-    输入: state: 仿真器 ``dump_state(serialized=False)`` 返回的嵌套映射；keys: 当前键路径。
-    输出: 逐个产出 ``(键列表, 形状, 一维 float64 数组)``；分支顺序即字典插入顺序。
-    失败行为: 叶值无法转成数值时向上抛 ``TypeError`` 或 ``ValueError``，由调用方回退。
-    """
-    for key, value in state.items():
-        path = list(keys) + [str(key)]
-        if isinstance(value, Mapping):
-            yield from _walk_dense(value, tuple(path))
-            continue
-        raw = value.detach().cpu() if hasattr(value, "detach") else value
-        array = np.asarray(raw, dtype=np.float64)
-        yield path, list(array.shape), np.ascontiguousarray(array).ravel()
-
-
-def save_dense_state(path: str | os.PathLike[str], state: Mapping[str, Any]) -> Path:
-    """把非序列化基线状态写成 NPZ（扁平 float64 值 + JSON 结构表，不用 pickle）。
-
-    输入: path: 目标 NPZ 路径；state: ``sim.dump_state(serialized=False)`` 的返回值。
-    输出: 返回写入的路径。
-    失败行为: 叶值非数值时向上抛异常，由调用方回退到不做缓存。
-    """
-    entries: list[dict[str, Any]] = []
-    chunks: list[np.ndarray] = []
-    offset = 0
-    for keys, shape, array in _walk_dense(state):
-        entries.append({"keys": keys, "shape": shape, "offset": offset})
-        chunks.append(array)
-        offset += int(array.size)
-    values = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float64)
-    target = Path(path)
-    np.savez_compressed(
-        target,
-        values=values,
-        schema=json.dumps({"format": DENSE_FORMAT, "entries": entries}, ensure_ascii=False),
-    )
-    return target
-
-
-def load_dense_state(path: str | os.PathLike[str]) -> dict[str, Any]:
-    """读取 ``save_dense_state`` 写出的 NPZ，还原嵌套状态字典。
-
-    输入: path: NPZ 路径。
-    输出: 返回与保存前逐键对应的嵌套字典，标量还原为 ``float``，数组为 float64 ``ndarray``。
-    失败行为: 文件缺失、格式版本不符或结构损坏时抛 ``OSError``/``ValueError``，由调用方回退。
-    """
-    with np.load(path, allow_pickle=False) as archive:
-        values = np.asarray(archive["values"], dtype=np.float64)
-        schema = json.loads(str(archive["schema"]))
-    if int(schema.get("format", -1)) != DENSE_FORMAT:
-        raise ValueError(f"不支持的基线状态格式: {schema.get('format')!r}")
-    root: dict[str, Any] = {}
-    for entry in schema["entries"]:
-        keys = [str(key) for key in entry["keys"]]
-        shape = tuple(int(size) for size in entry["shape"])
-        offset = int(entry["offset"])
-        count = 1
-        for size in shape:
-            count *= size
-        if not keys:
-            raise ValueError("基线状态结构缺少键路径")
-        node = root
-        for key in keys[:-1]:
-            node = node.setdefault(key, {})
-        node[keys[-1]] = float(values[offset]) if not shape else values[offset:offset + count].reshape(shape)
-    return root
