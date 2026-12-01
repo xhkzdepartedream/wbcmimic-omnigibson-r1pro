@@ -141,3 +141,28 @@ class BatchManifestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArmGuardKeysTest(unittest.TestCase):
+    """手臂避障开关可通过清单分组下发。"""
+
+    def test_radius_scale_float_passes(self):
+        import tempfile
+        from pathlib import Path
+        from wbog.data.config.batch_manifest import load_batch_manifest
+        text = (
+            "defaults:\n  skip_baseline: true\n"
+            "groups:\n  - name: g\n    out: outputs/runs/x\n"
+            "    avoid_arm_obstacles: true\n    arm_obstacle_radius_scale: 1.8\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.yaml"
+            path.write_text(text, encoding="utf-8")
+            manifest = load_batch_manifest(path)
+        settings = dict(manifest.resolved(manifest.groups[0]))
+        self.assertTrue(settings["avoid_arm_obstacles"])
+        self.assertEqual(settings["arm_obstacle_radius_scale"], 1.8)
+
+
+if __name__ == "__main__":
+    unittest.main()

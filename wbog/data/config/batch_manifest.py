@@ -27,6 +27,7 @@ GROUP_KEYS = (
     "decouple_idle_arm",
     "avoid_arm_obstacles",
     "lift_clearance_z",
+    "arm_obstacle_radius_scale",
     "gate_wait_steps",
 )
 _BOOL_KEYS = ("all", "save_all_frames", "skip_baseline", "avoid_base_obstacles",
