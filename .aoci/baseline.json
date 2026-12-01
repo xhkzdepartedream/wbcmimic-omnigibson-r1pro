@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-01T12:54:44Z",
+  "updated_at": "2026-12-01T12:58:00Z",
   "files": {
     "aoci.code.txt": {
       "role": "index",
@@ -839,9 +839,9 @@
     },
     "wbog/runtime/sim/scene_obstacles.py": {
       "role": "index",
-      "sha256": "934ae2dcce69bc5b8fcf906e4d5ccaa36bad803f3d24c9267b495a1a535d6b3d",
-      "size": 11625,
-      "normalized_sha256": "934ae2dcce69bc5b8fcf906e4d5ccaa36bad803f3d24c9267b495a1a535d6b3d"
+      "sha256": "e7c5d3487b8f231140a226252f35f44f464830ed659f995f44b046e028c29a38",
+      "size": 11647,
+      "normalized_sha256": "e7c5d3487b8f231140a226252f35f44f464830ed659f995f44b046e028c29a38"
     },
     "wbog/sim/__init__.py": {
       "role": "index",
