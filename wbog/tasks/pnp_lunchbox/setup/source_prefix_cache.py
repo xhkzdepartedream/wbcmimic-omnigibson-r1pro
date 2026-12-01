@@ -74,7 +74,8 @@ def load_source_entry(root: str, digest: str, loader: Any) -> tuple[dict[str, An
     if json_path.is_file():
         errors = read_json(str(json_path))
         if isinstance(errors, dict):
-            source.decode_errors = {str(key): float(value) for key, value in errors.items()}
+            # decode_errors 里既有浮点误差也有 mode/grasp_source 这类字符串，原样还原即可。
+            source.decode_errors = {str(key): value for key, value in errors.items()}
     return meta, source
 
 

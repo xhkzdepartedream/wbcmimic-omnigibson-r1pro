@@ -34,7 +34,7 @@ from wbog.data.storage.behavior_hdf5_demonstrations import (  # noqa: E402
     load_hdf5_episode_states,
     load_hdf5_prefix_states,
 )
-from wbog.data.storage.json_files import read_json  # noqa: E402
+from wbog.data.storage.json_files import read_json, write_json  # noqa: E402
 from wbog.tasks.pnp_lunchbox import run_pnp_augmentation  # noqa: E402
 from wbog.tasks.pnp_lunchbox.setup.source_path import load_source_path_npz  # noqa: E402
 from wbog.tasks.pnp_lunchbox.setup.source_prefix_cache import (  # noqa: E402
@@ -54,6 +54,8 @@ DEFAULT_OBJECT = "club_sandwich_209"
 DEFAULT_BOX = "packing_box_210"
 DEFAULT_BOARD = "chopping_board_211"
 DEFAULT_CANDIDATES = "outputs/runs/pnp_tabletop_random_20261123/comparison.json"
+# 汇总 JSON 同时写文件：退出时 Kit 会接管标准输出，缓冲区里的打印可能丢失。
+SUMMARY_NAME = "run_summary.json"
 
 
 def _load_candidates(path: str, tags: str | None, use_all: bool) -> tuple[list[dict], str | None]:
@@ -295,7 +297,8 @@ def _store_cache(args: argparse.Namespace, out_dir: str, prepared: dict[str, Any
     if os.path.isfile(errors_path):
         decoded = read_json(errors_path)
         if isinstance(decoded, dict):
-            source.decode_errors = {str(key): float(value) for key, value in decoded.items()}
+            # source_path.json 里除误差外还有 mode/grasp_source 等字符串，不能强制转 float。
+            source.decode_errors = {str(key): value for key, value in decoded.items()}
     store_source_entry(
         args.source_cache_dir, digest, source=source,
         saver=lambda target: shutil.copy2(source_npz, os.path.join(target, SOURCE_NPZ_NAME)),
@@ -487,9 +490,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         single["cold_start"] = cold_start
         # 必须显式 flush：退出 with 时 og.shutdown() 会关闭 Kit，缓冲区里的汇总会丢。
         print(json.dumps(single, ensure_ascii=False, indent=2), flush=True)
+        write_json(os.path.join(results[0]["out_dir"], SUMMARY_NAME), single)
     else:
-        print(json.dumps({"cold_start": cold_start, "runs": results},
-                         ensure_ascii=False, indent=2), flush=True)
+        payload = {"cold_start": cold_start, "runs": results}
+        print(json.dumps(payload, ensure_ascii=False, indent=2), flush=True)
+        write_json(os.path.join(results[0]["out_dir"], SUMMARY_NAME), payload)
     if store_failed:
         raise SystemExit(1)
 

@@ -1,13 +1,13 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-01T11:44:35Z",
+  "updated_at": "2026-12-01T11:55:47Z",
   "files": {
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "601a2e513bcd1e1e5cda11ea3f4db2425304e347c26c1b036c6b82964431e0c8",
-      "size": 25999,
-      "normalized_sha256": "601a2e513bcd1e1e5cda11ea3f4db2425304e347c26c1b036c6b82964431e0c8"
+      "sha256": "50c2adf0390f7f0eb79aebaf69281f4e3c4ec62f932eb12ee60829f43ddee3ba",
+      "size": 25935,
+      "normalized_sha256": "50c2adf0390f7f0eb79aebaf69281f4e3c4ec62f932eb12ee60829f43ddee3ba"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1055,9 +1055,9 @@
     },
     "wbog/tasks/pnp_lunchbox/execution/run_augmented.py": {
       "role": "index",
-      "sha256": "b260f4c51e1afe1d46dfff42da9bfdc6eb4825f4d152e55b2d2d832f1bdd4a71",
-      "size": 26909,
-      "normalized_sha256": "b260f4c51e1afe1d46dfff42da9bfdc6eb4825f4d152e55b2d2d832f1bdd4a71"
+      "sha256": "ef30ef69c0939dc7a99707a386cf3a8259c7634c76e247d0250315380fb1a9f0",
+      "size": 27324,
+      "normalized_sha256": "ef30ef69c0939dc7a99707a386cf3a8259c7634c76e247d0250315380fb1a9f0"
     },
     "wbog/tasks/pnp_lunchbox/orchestration.py": {
       "role": "index",
@@ -1103,15 +1103,15 @@
     },
     "wbog/tasks/pnp_lunchbox/setup/source_path.py": {
       "role": "index",
-      "sha256": "0d90e4b584ed2e8b361d1502d93b5a7703576cb39b3610e1aa974fe25da3a78b",
-      "size": 14048,
-      "normalized_sha256": "0d90e4b584ed2e8b361d1502d93b5a7703576cb39b3610e1aa974fe25da3a78b"
+      "sha256": "bf659d9924b8ce6e05e856fc1e265bb64e45ff90b9426f68c04d1c3981e650f6",
+      "size": 14046,
+      "normalized_sha256": "bf659d9924b8ce6e05e856fc1e265bb64e45ff90b9426f68c04d1c3981e650f6"
     },
     "wbog/tasks/pnp_lunchbox/setup/source_prefix_cache.py": {
       "role": "index",
-      "sha256": "7239c942b630ddd55ece50f2bbea6d202bbffaa9c6cd2d8728cdb4c3ae828909",
-      "size": 4126,
-      "normalized_sha256": "7239c942b630ddd55ece50f2bbea6d202bbffaa9c6cd2d8728cdb4c3ae828909"
+      "sha256": "099bc27daff89480937680f4bdd74c54f189ed3fe2c8bd1175523a52b8208999",
+      "size": 4233,
+      "normalized_sha256": "099bc27daff89480937680f4bdd74c54f189ed3fe2c8bd1175523a52b8208999"
     },
     "wbog/tasks/pnp_lunchbox/source_path.py": {
       "role": "index",

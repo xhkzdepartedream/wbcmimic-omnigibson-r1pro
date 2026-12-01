@@ -34,7 +34,7 @@ class PnpSourcePath:
     gripper: np.ndarray
     grasp_step: int | None
     release_step: int | None
-    decode_errors: dict[str, float] = field(default_factory=dict)
+    decode_errors: dict[str, Any] = field(default_factory=dict)
     close_start: int | None = None
     release_start: int | None = None
 

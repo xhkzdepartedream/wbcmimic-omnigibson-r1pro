@@ -100,6 +100,26 @@ class PrefixCacheTests(unittest.TestCase):
             np.testing.assert_array_equal(loaded.targets, source.targets)
             self.assertTrue((Path(directory) / digest[:16] / SOURCE_NPZ_NAME).is_file())
 
+    def test_decode_errors_survive_string_values(self):
+        """`source_path.json` 含 `mode`/`grasp_source` 这类字符串时仍须原样往返。
+
+        失败行为: 断言不成立时抛 AssertionError。
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            source = _make_source()
+            source.decode_errors = {
+                "mode": "hdf5_states",
+                "grasp_source": "object_motion_fallback",
+                "position_mean_m": 0.0031,
+            }
+            digest = prefix_cache.fingerprint({"probe": "decode_errors"})
+            store_source_entry(
+                directory, digest, source=source,
+                saver=lambda target: save_source_path_npz(target, source))
+            _, loaded = load_source_entry(directory, digest, load_source_path_npz)
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded.decode_errors, source.decode_errors)
+
 
     def test_missing_or_corrupt_meta_returns_miss(self):
         """元信息缺失或损坏时一律回退为未命中，不抛异常。
