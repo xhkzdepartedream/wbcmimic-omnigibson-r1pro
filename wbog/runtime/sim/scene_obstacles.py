@@ -152,7 +152,7 @@ def extract_spatial_obstacles(
     initial_base_xy: Any = None,
     enclosing_extent_m: float = DEFAULT_ENCLOSING_EXTENT_M,
     min_top_z_m: float | None = None,
-    max_extent_m: float | None = 2.0,
+    max_extent_m: float | None = 6.0,
     max_distance_from_base_m: float | None = 2.5,
 ) -> dict[str, Any]:
     """提取静态 3D AABB 障碍，供任意关键连杆的球体避障使用。
@@ -164,8 +164,8 @@ def extract_spatial_obstacles(
       · 地面/天花板/房间外壳仍按类别与包围尺度剔除，避免把地面平面当成障碍物;
       · ``min_top_z_m`` 可选：丢弃顶面低于该高度的盒子（例如纯地面碰撞块），默认不过滤；
       · ``max_extent_m`` 与 ``max_distance_from_base_m`` 做尺度/距离剪枝：室外场景的灌木、
-        远房壳子单轴可达几十米，若不过滤会让每步约束数膨到上千条；两项默认 2.0 m / 2.5 m，
-        只保留机器人近场、人类尺度以内、真正可能与手臂干涉的体积。
+        远房壳子单轴可达几十米，若不过滤会让每步约束数膨到上千条；默认 6.0 m / 2.5 m，
+        既保留台面、橱柜这类长条家具（单轴常超 2 m），又剪掉几十米外的远景与整房外壳。
     输入: env/robot 为仿真对象；exclude_names 为操作对象名（目标物、盒、砧板）；
           initial_base_xy 用于判定“包围机器人中心的整房壳”；其余同 ``extract_planar_obstacles``。
     输出: ``{"obstacles": [BoxObstacle3D], "base_xy", "counts", "skipped_*", "boxes"}``，
