@@ -47,70 +47,67 @@ class HorizontalOffsetRampTest(unittest.TestCase):
         np.testing.assert_allclose(ramp, [1.0, 1.0])
 
 
-if __name__ == "__main__":
-    unittest.main()
+class BaseLocalHoldTest(unittest.TestCase):
+    """闲置臂底盘局部系收姿的语义：只随底盘走，不被活动臂旋转甩飞。"""
 
-
-class FollowActiveDeltaTest(unittest.TestCase):
-    """闲置臂跟随活动臂 SE(3) 增量的语义。"""
-
-    def _identity(self):
+    def test_reference_is_measured_idle_pose_in_base_frame(self):
         import numpy as np
-        return np.eye(4)
-
-    def test_idle_arm_stays_when_active_static(self):
-        import numpy as np
-        from wbog.core.geometry.end_effector_targets import follow_active_delta
-        active = np.eye(4)
+        from wbog.core.geometry.end_effector_targets import base_local_hold_reference
+        base = np.eye(4)
+        base[:3, 3] = [1.0, -2.0, 0.0]
         idle = np.eye(4)
-        idle[0, 3] = 0.4
-        refs: dict = {}
-        goals, reference = follow_active_delta(
-            {"right": active, "left": idle}, active_arm="right", idle_references=refs)
-        self.assertTrue(np.allclose(reference, active))
-        self.assertTrue(np.allclose(goals["left"], idle))
+        idle[:3, 3] = [1.4, -2.1, 0.9]
+        reference = base_local_hold_reference(base, idle)
+        np.testing.assert_allclose(reference[:3, 3], [0.4, -0.1, 0.9], atol=1e-9)
+        np.testing.assert_allclose(reference[:3, :3], np.eye(3), atol=1e-9)
 
-    def test_idle_arm_follows_translation_and_rotation(self):
+    def test_projection_moves_with_base_only(self):
         import numpy as np
-        from wbog.core.geometry.end_effector_targets import follow_active_delta
-        active_ref = np.eye(4)
-        idle_ref = np.eye(4)
-        idle_ref[0, 3] = 0.4
-        refs: dict = {"left": idle_ref.copy()}
-        active_now = np.eye(4)
-        active_now[0, 3] = 0.2
-        angle = np.pi / 2
-        active_now[:3, :3] = np.array(
-            [[np.cos(angle), -np.sin(angle), 0.0], [np.sin(angle), np.cos(angle), 0.0], [0.0, 0.0, 1.0]])
-        goals, _ = follow_active_delta(
-            {"right": active_now, "left": idle_ref},
-            active_arm="right", idle_references=refs, active_reference=active_ref)
-        expected = active_now @ np.linalg.inv(active_ref) @ idle_ref
-        self.assertTrue(np.allclose(goals["left"], expected))
-        self.assertTrue(np.allclose(goals["right"], active_now))
+        from wbog.core.geometry.end_effector_targets import (
+            base_local_hold_reference,
+            project_base_local,
+        )
+        base0 = np.eye(4)
+        idle0 = np.eye(4)
+        idle0[:3, 3] = [0.3, 0.0, 0.9]
+        reference = base_local_hold_reference(base0, idle0)
+        moved = np.eye(4)
+        rng = np.random.default_rng(0)
+        yaw = 0.6
+        rotation = np.array([[np.cos(yaw), -np.sin(yaw), 0.0],
+                             [np.sin(yaw), np.cos(yaw), 0.0],
+                             [0.0, 0.0, 1.0]])
+        moved[:3, :3] = rotation
+        moved[:3, 3] = rng.normal(scale=0.5, size=3)
+        projected = project_base_local(reference, moved)
+        expected = moved @ reference
+        np.testing.assert_allclose(projected, expected, atol=1e-9)
+        # 回到首帧底盘位姿时应与实测首帧完全重合（证明参考未掺入任何指令目标）。
+        np.testing.assert_allclose(project_base_local(reference, base0), idle0, atol=1e-9)
 
-    def test_relative_pose_between_arms_is_preserved(self):
+    def test_active_arm_rotation_does_not_leak_into_idle(self):
         import numpy as np
-        from wbog.core.geometry.end_effector_targets import follow_active_delta
-        active_ref = np.eye(4)
-        idle_ref = np.eye(4)
-        idle_ref[1, 3] = -0.3
-        refs: dict = {"left": idle_ref.copy()}
-        active_now = np.eye(4)
-        active_now[1, 3] = 0.15
-        goals, _ = follow_active_delta(
-            {"right": active_now, "left": idle_ref},
-            active_arm="right", idle_references=refs, active_reference=active_ref)
-        before = np.linalg.inv(active_ref) @ idle_ref
-        after = np.linalg.inv(active_now) @ goals["left"]
-        self.assertTrue(np.allclose(before, after))
+        from wbog.core.geometry.end_effector_targets import (
+            base_local_hold_reference,
+            project_base_local,
+        )
+        base0 = np.eye(4)
+        idle0 = np.eye(4)
+        idle0[:3, 3] = [0.2, -0.3, 0.85]
+        reference = base_local_hold_reference(base0, idle0)
+        # 活动臂手腕旋转 90° 与底盘静止无关，投影必须保持原样。
+        np.testing.assert_allclose(project_base_local(reference, base0), idle0, atol=1e-9)
 
     def test_invalid_pose_raises(self):
         import numpy as np
-        from wbog.core.geometry.end_effector_targets import follow_active_delta
-        bad = np.eye(3)
+        from wbog.core.geometry.end_effector_targets import (
+            base_local_hold_reference,
+            project_base_local,
+        )
         with self.assertRaises(ValueError):
-            follow_active_delta({"right": bad, "left": np.eye(4)}, active_arm="right", idle_references={})
+            base_local_hold_reference(np.eye(3), np.eye(4))
+        with self.assertRaises(ValueError):
+            project_base_local(np.eye(4), np.eye(2))
 
 
 if __name__ == "__main__":

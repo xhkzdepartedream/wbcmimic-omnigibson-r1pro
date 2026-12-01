@@ -28,7 +28,10 @@ from wbog.core.geometry.spatial_clearance import (
     BoxObstacle3D,
     build_spatial_clearance_inequalities,
 )
-from wbog.core.geometry.end_effector_targets import follow_active_delta
+from wbog.core.geometry.end_effector_targets import (
+    base_local_hold_reference,
+    project_base_local,
+)
 from wbog.core.geometry.rigid_transforms import end_effector_error, pose_to_matrix_xyzw
 from wbog.data.media.rgb_video_export import (
     AsyncFrameWriter,
@@ -359,7 +362,7 @@ def run_controller_trajectory(
     arm_guard_spheres: Sequence[Mapping[str, Any]] | None = None,
     arm_obstacle_influence_m: float = 0.12,
     arm_obstacle_gain: float = 1.0,
-    arm_obstacle_exempt: Mapping[str, Sequence[tuple[int, int]]] | None = None,
+    arm_obstacle_exempt: Mapping[str, Any] | None = None,
     gate_steps: Sequence[int] = (),
     gate_wait_steps: int = 0,
 ) -> dict[str, Any]:
@@ -383,7 +386,8 @@ def run_controller_trajectory(
 
     ``arm_obstacles`` 与 ``arm_guard_spheres`` 同时非空时，每步用任意关键连杆的 FK 与 3x21 线速度雅可比
     构造球体避障半空间（``n^T J u >= -gain*max(0, clearance)``），并与底盘 2D 避障一起拼接到``extra``；
-    ``arm_obstacle_exempt`` 给每个障碍物名一个 ``[(lo, hi)]`` 步号窗口，命中窗口内跳过该盒（抓/放豁免）。
+    ``arm_obstacle_exempt`` 按障碍物名给抓/放窗口：值为 ``[(lo, hi)]`` 时窗口内整盒豁免，值为
+    ``{"windows": [...], "spheres": (...)}}`` 时只豁免列出的球体（肘/腕与闲置臂球体始终受保护）。
 
     ``gate_wait_steps`` 大于 0 时，对 ``gate_steps`` 中的每个关键步先检查活动臂到位情况，
     已达标 0 额外步放行，未达标就地伺服至多该步数再放行，统计写入 ``gate_waits``。
@@ -433,29 +437,55 @@ def run_controller_trajectory(
     }
     idle_active = bool(decouple_idle_arm)
     active_key = str(active_arm).strip().lower()
-    idle_follow = {"active_reference": idle_reference.get(active_key)}
     gate_set = {int(step) for step in (gate_steps or ())}
     gate_waits: list[dict[str, Any]] = []
-    exempt_windows = {
-        str(name): [(int(lo), int(hi)) for lo, hi in windows]
-        for name, windows in (arm_obstacle_exempt or {}).items()
-    }
+    exempt_spec: dict[str, tuple[list[tuple[int, int]], tuple[str, ...]]] = {}
+    for name, spec in (arm_obstacle_exempt or {}).items():
+        if isinstance(spec, Mapping):
+            windows = [(int(lo), int(hi)) for lo, hi in spec.get("windows", ())]
+            spheres = tuple(str(item) for item in spec.get("spheres", ()))
+        else:
+            windows = [(int(lo), int(hi)) for lo, hi in spec]
+            spheres = ()
+        exempt_spec[str(name)] = (windows, spheres)
 
-    def active_arm_obstacles(source_index):
-        """过滤出当前步未被豁免的 3D 障碍盒。"""
-        out = []
-        for item in arm_obstacles or ():
-            windows = exempt_windows.get(str(item.name), ())
-            if any(lo <= source_index <= hi for lo, hi in windows):
+    def hold_idle_arms(state, goals):
+        """把闲置臂目标换到底盘局部系保持位姿（按当前实测底盘位姿实时投影）。
+
+        首帧参考取实测 idle 末端位姿，绝不用已被 D(k) 挪进障碍的指令目标；之后每步投影，
+        所以底盘大位移时闲置手随车体平移，而活动臂的旋转增量不再以大杠杆甩到闲置臂上。
+        """
+        for arm in list(goals):
+            if arm == active_key:
                 continue
-            out.append(item)
-        return out
+            if arm not in idle_reference:
+                measured = buffers["measured_eef"]
+                if not measured:
+                    continue
+                idle_reference[arm] = base_local_hold_reference(
+                    state.base_pose_world, measured[-1][arm])
+            goals[arm] = project_base_local(idle_reference[arm], state.base_pose_world)
+        return goals
+
+    def exempt_mask(names, boxes, source_index):
+        """构造 (球体, 障碍) 豁免掩码，只豁免指定球体，肘/腕与闲置臂始终受保护。"""
+        if not exempt_spec:
+            return None
+        mask = np.zeros((len(names), len(boxes)), dtype=bool)
+        for col, item in enumerate(boxes):
+            windows, spheres = exempt_spec.get(str(item.name), ((), ()))
+            if not any(lo <= source_index <= hi for lo, hi in windows):
+                continue
+            for row, sphere_name in enumerate(names):
+                if not spheres or sphere_name in spheres:
+                    mask[row, col] = True
+        return mask if mask.any() else None
 
     def guard_inequalities(state, q21, source_index):
         """构造当前步的球体避障不等式；无激活对时返回 None。"""
         if not guard_spheres or not arm_obstacles:
             return None, 0
-        boxes = active_arm_obstacles(int(source_index))
+        boxes = list(arm_obstacles)
         if not boxes:
             return None, 0
         poses = runtime.kinematic_model.compute_link_poses_world(
@@ -477,7 +507,8 @@ def run_controller_trajectory(
         matrix, lows, highs, _debug = build_spatial_clearance_inequalities(
             np.asarray(centers, dtype=np.float64), jacs, boxes, radii,
             influence_distance_m=arm_obstacle_influence_m,
-            gain=arm_obstacle_gain, sphere_names=names)
+            gain=arm_obstacle_gain, sphere_names=names,
+            exempt=exempt_mask(names, boxes, int(source_index)))
         if not matrix.shape[0]:
             return None, 0
         return (matrix, lows, highs), int(matrix.shape[0])
@@ -508,12 +539,7 @@ def run_controller_trajectory(
             posture_reference = np.asarray(q21, dtype=float).copy()
         goals = {"left": left_target, "right": right_target}
         if idle_active:
-            goals, idle_follow["active_reference"] = follow_active_delta(
-                goals,
-                active_arm=active_key,
-                idle_references=idle_reference,
-                active_reference=idle_follow["active_reference"],
-            )
+            goals = hold_idle_arms(state, goals)
         extra = None
         active_obstacles = 0
         if base_obstacles:
@@ -732,8 +758,9 @@ def run_controller_trajectory(
         ],
         "influence_distance_m": float(arm_obstacle_influence_m),
         "gain": float(arm_obstacle_gain),
-        "exempt_windows": {name: [[lo, hi] for lo, hi in windows]
-                           for name, windows in exempt_windows.items()},
+        "exempt_spec": {name: {"windows": [[lo, hi] for lo, hi in windows],
+                                 "spheres": list(spheres)}
+                        for name, (windows, spheres) in exempt_spec.items()},
     }
     record = {
         "executed_actions": executed,

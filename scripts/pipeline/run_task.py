@@ -65,7 +65,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-radius", type=float, default=0.40,
                         help="底盘避障半径（米）；默认 0.40")
     parser.add_argument("--decouple-idle-arm", action="store_true",
-                        help="闲置臂跟随活动臂位姿增量（不被底盘大位移拖走）；默认关闭")
+                        help="闲置臂改在底盘局部坐标系保持首帧收姿；默认关闭")
+    parser.add_argument("--safe-stack", action="store_true",
+                        help="一键启用统一安全栈（底盘避障 + 3D 臂部气囊 + 闲置臂收姿 + 门控 30 步）；默认关闭")
     parser.add_argument("--lift-clearance-z", type=float, default=None,
                         help="高空再引入水平偏移的安全高度线（米）；缺省不启用")
     parser.add_argument("--avoid-arm-obstacles", action="store_true",
@@ -117,7 +119,7 @@ def build_task_arguments(args: argparse.Namespace) -> list[str]:
             argv += [f"--{name.replace('_', '-')}", str(value)]
     for name in ("approach_replay", "avoid_base_obstacles", "no_track_left",
                  "no_track_right", "lock_base", "save_all_frames",
-                 "decouple_idle_arm", "avoid_arm_obstacles"):
+                 "decouple_idle_arm", "avoid_arm_obstacles", "safe_stack"):
         if getattr(args, name):
             argv.append(f"--{name.replace('_', '-')}")
     return argv

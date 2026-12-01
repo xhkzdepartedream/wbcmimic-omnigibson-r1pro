@@ -132,6 +132,8 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="底盘避障用半径（米）；默认 0.40，来自 ep120020 轮电机实测 0.403 m")
     parser.add_argument("--decouple-idle-arm", action="store_true",
                         help="闲置臂改在底盘局部坐标系保持首帧收姿；默认关闭")
+    parser.add_argument("--safe-stack", action="store_true",
+                        help="一键启用统一安全栈：底盘避障 + 3D 臂部气囊 + 闲置臂底盘系收姿 + 门控 30 步")
     parser.add_argument("--lift-clearance-z", type=float, default=None,
                         help="可选安全高度线（米，世界系 z）；给定后手部低于该线时水平偏移保持 0")
     parser.add_argument("--avoid-arm-obstacles", action="store_true",
@@ -324,10 +326,23 @@ def _store_cache(args: argparse.Namespace, out_dir: str, prepared: dict[str, Any
     )
 
 
+def _apply_safe_stack(effective: argparse.Namespace) -> None:
+    """把统一安全栈展开成四个既有开关；未开启时不动任何参数。"""
+    if not getattr(effective, "safe_stack", False):
+        return
+    effective.avoid_base_obstacles = True
+    effective.avoid_arm_obstacles = True
+    # 单臂任务：闲置臂一律改到底盘局部系收姿，避免被活动臂的旋转增量甩飞。
+    effective.decouple_idle_arm = True
+    if not effective.gate_wait_steps:
+        effective.gate_wait_steps = 30
+
+
 def _group_args(args: argparse.Namespace,
                 settings: dict[str, Any] | None) -> argparse.Namespace:
     """把一个批清单分组解析成有效参数（未声明的键沿用命令行）。"""
     effective = argparse.Namespace(**vars(args))
+    _apply_safe_stack(effective)
     if settings is None:
         if effective.out is None:
             effective.out = time.strftime("outputs/runs/pnp_tabletop_augmented_%Y%m%d_%H%M%S")
@@ -344,7 +359,7 @@ def _group_args(args: argparse.Namespace,
         effective.skip_baseline = bool(settings["skip_baseline"])
     if "avoid_base_obstacles" in settings:
         effective.avoid_base_obstacles = bool(settings["avoid_base_obstacles"])
-    for key in ("decouple_idle_arm", "avoid_arm_obstacles"):
+    for key in ("decouple_idle_arm", "avoid_arm_obstacles", "safe_stack"):
         if key in settings:
             setattr(effective, key, bool(settings[key]))
     for key in ("lift_clearance_z", "gate_wait_steps", "arm_obstacle_radius_scale"):
@@ -352,6 +367,7 @@ def _group_args(args: argparse.Namespace,
             setattr(effective, key, settings[key])
     if settings.get("qp_config") is not None:
         effective.qp_config = settings["qp_config"]
+    _apply_safe_stack(effective)
     return effective
 
 

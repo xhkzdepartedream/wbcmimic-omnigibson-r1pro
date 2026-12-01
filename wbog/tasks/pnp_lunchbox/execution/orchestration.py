@@ -172,21 +172,32 @@ def run_pnp_augmentation(
         write_json(os.path.join(out_dir, "base_obstacles.json"), avoidance)
 
     arm_obstacles: list[Any] = []
+    arm_obstacle_exempt: dict[str, dict[str, Any]] = {}
     guard_spheres: list[dict[str, Any]] = []
     skipped_guard_links: list[str] = []
     if avoid_arm_obstacles:
         specs = arm_guard_spheres if arm_guard_spheres is not None else default_guard_spheres()
         guard_spheres, skipped_guard_links = resolve_guard_spheres(
             runtime.kinematic_model, specs, radius_scale=arm_obstacle_radius_scale)
-        # 手臂球体只关心固体几何：微波炉门/抽屉等可动附件同样会擦碰，故 3D 版不要求 fixed_base；
-        # 被操作物、放置容器、支撑面与砧板一律排除，避免把夹爪顶在半空抓不到物体。
+        # 手臂球体只关心固体几何：微波炉门/抽屉等可动附件同样会擦碰，故 3D 版不要求 fixed_base。
+        # 只排除被操作物与放置容器（抓取目标本身），支撑面/砧板留在障碍列表里，改为按球体+窗口豁免。
         extraction3d = extract_spatial_obstacles(
             env, robot=env.scene.robots[0],
-            exclude_names=(object_name, box_name, board_name, counter_name),
+            exclude_names=(object_name, box_name),
             fixed_only=False,
             initial_base_xy=np.asarray(source_pose, dtype=np.float64).reshape(-1)[:2],
             min_top_z_m=0.05)
         arm_obstacles = extraction3d["obstacles"]
+        # 抓/放窗口只豁免活动臂手背球体与支撑面（台面/砧板），肘腕与闲置臂全程受 3D 气囊保护。
+        hand_sphere = f"{str(active_arm).strip().lower()}_hand_back"
+        grasp_step = source.grasp_step if source.grasp_step is not None else 0
+        release_step = source.release_step if source.release_step is not None else 0
+        support_windows = [(max(0, (source.close_start or 0) - 3), grasp_step + 6),
+                           (max(0, release_step - 3), release_step + 6)]
+        arm_obstacle_exempt = {
+            str(name): {"windows": support_windows, "spheres": (hand_sphere,)}
+            for name in (board_name, counter_name) if name
+        }
         arm_avoidance = {
             "enabled": True,
             "influence_distance_m": float(arm_obstacle_influence_m),
@@ -201,6 +212,9 @@ def run_pnp_augmentation(
             "obstacle_names": [item.name for item in arm_obstacles],
             "obstacles": [{"name": item.name, "low": list(item.low), "high": list(item.high)}
                           for item in arm_obstacles],
+            "exempt": {name: {"windows": [[lo, hi] for lo, hi in spec["windows"]],
+                              "spheres": list(spec["spheres"])}
+                       for name, spec in arm_obstacle_exempt.items()},
             "extraction": {key: value for key, value in extraction3d.items() if key != "obstacles"},
         }
         summary["arm_obstacle_avoidance"] = arm_avoidance
@@ -297,6 +311,7 @@ def run_pnp_augmentation(
             decouple_idle_arm=decouple_idle_arm,
             idle_arm_reference=idle_reference,
             arm_obstacles=arm_obstacles, arm_guard_spheres=guard_spheres,
+            arm_obstacle_exempt=arm_obstacle_exempt,
             arm_obstacle_influence_m=arm_obstacle_influence_m,
             arm_obstacle_gain=arm_obstacle_gain,
             gate_steps=candidate_gate_steps,
