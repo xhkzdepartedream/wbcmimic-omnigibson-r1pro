@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-01T13:11:06Z",
+  "updated_at": "2026-12-01T13:14:07Z",
   "files": {
     "aoci.code.txt": {
       "role": "index",
@@ -413,9 +413,9 @@
     },
     "wbog/data/config/batch_manifest.py": {
       "role": "index",
-      "sha256": "9f53a04f49d7d45e5ea23e4fdc23446acad0a84110b802077e73637c6471b774",
-      "size": 7407,
-      "normalized_sha256": "9f53a04f49d7d45e5ea23e4fdc23446acad0a84110b802077e73637c6471b774"
+      "sha256": "c55e8ad12a7efe5b0ab34f646f44ea40841370cb852acc0d086cae5730f8687b",
+      "size": 7440,
+      "normalized_sha256": "c55e8ad12a7efe5b0ab34f646f44ea40841370cb852acc0d086cae5730f8687b"
     },
     "wbog/data/config/initialization_request.py": {
       "role": "index",
