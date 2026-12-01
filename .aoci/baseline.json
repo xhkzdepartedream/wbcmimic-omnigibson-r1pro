@@ -1,13 +1,13 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-01T09:29:02Z",
+  "updated_at": "2026-12-01T09:33:41Z",
   "files": {
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "b4a06e7fe03bbf5403bd7cff599e4b3b476160f21db27de5414da125875db90e",
-      "size": 26017,
-      "normalized_sha256": "b4a06e7fe03bbf5403bd7cff599e4b3b476160f21db27de5414da125875db90e"
+      "sha256": "4847e05e90ec378f0d27516dbcf0e927bb63734649cda2a7accf864088ca92a8",
+      "size": 26011,
+      "normalized_sha256": "4847e05e90ec378f0d27516dbcf0e927bb63734649cda2a7accf864088ca92a8"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -407,9 +407,9 @@
     },
     "wbog/data/config/batch_manifest.py": {
       "role": "index",
-      "sha256": "e6de595723d726375c58901107430a5ea543b20ccc93be40a9e5e10e1891a9f8",
-      "size": 6437,
-      "normalized_sha256": "e6de595723d726375c58901107430a5ea543b20ccc93be40a9e5e10e1891a9f8"
+      "sha256": "a6736d0604937da7b7e92f7d42fc06c94057a3307fe50a65f0c43f64ec6513b8",
+      "size": 6557,
+      "normalized_sha256": "a6736d0604937da7b7e92f7d42fc06c94057a3307fe50a65f0c43f64ec6513b8"
     },
     "wbog/data/config/initialization_request.py": {
       "role": "index",

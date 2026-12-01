@@ -49,6 +49,20 @@ class BatchManifestTests(unittest.TestCase):
         self.assertTrue(second["save_all_frames"])
         self.assertEqual(second["out"], "outputs/runs/b")
 
+    def test_tags_list_becomes_comma_string(self):
+        """清单里的 tags 列表转成命令行逗号串，供 --tags 直接使用。
+
+        输入: 含 ``tags`` 列表的清单。
+        输出: 断言成立即通过。
+        失败行为: 断言不成立时抛 AssertionError。
+        """
+        payload = {"groups": [{"name": "a", "out": "outputs/runs/a",
+                              "tags": ["rand_board_00", "rand_board_01"]}]}
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = load_batch_manifest(_write(directory, payload))
+        self.assertEqual(manifest.resolved(manifest.groups[0])["tags"],
+                         "rand_board_00,rand_board_01")
+
     def test_rejects_duplicate_out(self):
         """两个分组指向同一输出目录时报错。
 
@@ -84,7 +98,7 @@ class BatchManifestTests(unittest.TestCase):
         失败行为: 断言不成立或输入非法时抛异常。
         """
         payload = {"groups": [{"name": "a", "out": "outputs/runs/x",
-                               "all": True, "tags": "cand_00"}]}
+                               "all": True, "tags": ["cand_00"]}]}
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(BatchManifestError):
                 load_batch_manifest(_write(directory, payload))

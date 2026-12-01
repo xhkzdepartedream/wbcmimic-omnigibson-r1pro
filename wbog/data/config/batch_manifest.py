@@ -88,7 +88,8 @@ def _normalize(settings: Mapping[str, Any], where: str, *, allow_out: bool) -> d
         elif key == "tags":
             if not isinstance(value, (list, tuple)) or not value:
                 raise BatchManifestError(f"{where}.tags 必须是非空字符串列表")
-            normalized[key] = tuple(str(item) for item in value)
+            # 命令行 ``--tags`` 是逗号串，清单里写成列表更可读，这里统一成命令行口径。
+            normalized[key] = ",".join(str(item) for item in value)
         elif key in _PATH_KEYS or key == "out":
             if not isinstance(value, str) or not value.strip():
                 raise BatchManifestError(f"{where}.{key} 必须是非空字符串")
