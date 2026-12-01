@@ -432,7 +432,8 @@ def run_controller_trajectory(
         for arm, value in (idle_arm_reference or {}).items()
     }
     idle_active = bool(decouple_idle_arm)
-    idle_follow = {"active_reference": None}
+    active_key = str(active_arm).strip().lower()
+    idle_follow = {"active_reference": idle_reference.get(active_key)}
     gate_set = {int(step) for step in (gate_steps or ())}
     gate_waits: list[dict[str, Any]] = []
     exempt_windows = {
@@ -509,7 +510,7 @@ def run_controller_trajectory(
         if idle_active:
             goals, idle_follow["active_reference"] = follow_active_delta(
                 goals,
-                active_arm=str(active_arm).strip().lower(),
+                active_arm=active_key,
                 idle_references=idle_reference,
                 active_reference=idle_follow["active_reference"],
             )
