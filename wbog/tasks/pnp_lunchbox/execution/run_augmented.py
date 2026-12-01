@@ -138,6 +138,8 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="开启关键连杆球体-3D AABB 避障半空间；默认关闭")
     parser.add_argument("--arm-obstacle-influence-m", type=float, default=0.12,
                         help="球体避障激活距离（米）；默认 0.12")
+    parser.add_argument("--arm-obstacle-radius-scale", type=float, default=1.0,
+                        help="保护球半径乘数（薄障碍易穿透时可用 1.5-2.0）")
     parser.add_argument("--arm-obstacle-gain", type=float, default=1.0,
                         help="球体避障速度屏障增益；默认 1.0")
     parser.add_argument("--gate-wait-steps", type=int, default=0,
@@ -345,7 +347,7 @@ def _group_args(args: argparse.Namespace,
     for key in ("decouple_idle_arm", "avoid_arm_obstacles"):
         if key in settings:
             setattr(effective, key, bool(settings[key]))
-    for key in ("lift_clearance_z", "gate_wait_steps"):
+    for key in ("lift_clearance_z", "gate_wait_steps", "arm_obstacle_radius_scale"):
         if settings.get(key) is not None:
             setattr(effective, key, settings[key])
     if settings.get("qp_config") is not None:
@@ -397,6 +399,7 @@ def _run_group(args: argparse.Namespace, effective: argparse.Namespace, env: Any
         avoid_arm_obstacles=effective.avoid_arm_obstacles,
         arm_obstacle_influence_m=args.arm_obstacle_influence_m,
         arm_obstacle_gain=args.arm_obstacle_gain,
+        arm_obstacle_radius_scale=args.arm_obstacle_radius_scale,
         gate_wait_steps=effective.gate_wait_steps)
     summary["camera"] = camera_metadata
     if prepared.get("cache_source") is not None and args.source_mode == "hdf5_states":

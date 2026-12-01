@@ -72,6 +72,7 @@ def run_pnp_augmentation(
     arm_guard_spheres: list[dict[str, Any]] | None = None,
     arm_obstacle_influence_m: float = 0.12,
     arm_obstacle_gain: float = 1.0,
+    arm_obstacle_radius_scale: float = 1.0,
     gate_wait_steps: int = 0,
 ) -> dict[str, Any]:
     """回放源动作、构造分段增量并在候选初态上执行 WBC 增广。
@@ -144,6 +145,7 @@ def run_pnp_augmentation(
                     "avoid_arm_obstacles": bool(avoid_arm_obstacles),
                     "arm_obstacle_influence_m": float(arm_obstacle_influence_m),
                     "arm_obstacle_gain": float(arm_obstacle_gain),
+                    "arm_obstacle_radius_scale": float(arm_obstacle_radius_scale),
                     "gate_wait_steps": int(gate_wait_steps)},
         "base_obstacle_avoidance": None,
         "arm_obstacle_avoidance": None,
@@ -174,7 +176,8 @@ def run_pnp_augmentation(
     skipped_guard_links: list[str] = []
     if avoid_arm_obstacles:
         specs = arm_guard_spheres if arm_guard_spheres is not None else default_guard_spheres()
-        guard_spheres, skipped_guard_links = resolve_guard_spheres(runtime.kinematic_model, specs)
+        guard_spheres, skipped_guard_links = resolve_guard_spheres(
+            runtime.kinematic_model, specs, radius_scale=arm_obstacle_radius_scale)
         extraction3d = extract_spatial_obstacles(
             env, robot=env.scene.robots[0],
             exclude_names=(box_name, board_name, counter_name),
@@ -185,6 +188,7 @@ def run_pnp_augmentation(
             "enabled": True,
             "influence_distance_m": float(arm_obstacle_influence_m),
             "gain": float(arm_obstacle_gain),
+            "radius_scale": float(arm_obstacle_radius_scale),
             "spheres": [{"name": str(item.get("name", item["link"])),
                          "link": str(item["link"]),
                          "radius_m": float(item.get("radius", 0.0)),

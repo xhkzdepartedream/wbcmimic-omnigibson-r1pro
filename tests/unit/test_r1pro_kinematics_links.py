@@ -10,6 +10,7 @@ import numpy as np
 from wbog.runtime.robots.r1pro_kinematics import (
     Q21_NAMES,
     R1ProKinematicModel,
+    default_guard_spheres,
     resolve_guard_spheres,
 )
 
@@ -141,6 +142,42 @@ class LinkKinematicsTest(unittest.TestCase):
         self.assertEqual(skipped, ["not_a_link"])
         self.assertEqual(kept[0], specs[0])
         self.assertIsNot(kept[0], specs[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class GuardSphereScaleTest(unittest.TestCase):
+    """保护球默认半径与半径乘数。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        path = Path(cls._tmp.name) / "synthetic.urdf"
+        path.write_text(_SYNTHETIC_URDF, encoding="utf-8")
+        identity = np.eye(4)
+        cls.model = R1ProKinematicModel(
+            str(path), eef_offsets={"left": identity, "right": identity.copy()})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_default_spheres_are_chunky(self):
+        specs = default_guard_spheres()
+        self.assertEqual(len(specs), 8)
+        radii = {item["name"].split("_", 1)[1]: item["radius"] for item in specs}
+        self.assertGreaterEqual(radii["hand_back"], 0.08)
+        self.assertGreaterEqual(radii["elbow"], 0.10)
+
+    def test_radius_scale_multiplies(self):
+        specs = [{"name": "a", "link": "left_gripper_link",
+                  "offset": (0.0, 0.0, 0.0), "radius": 0.06}]
+        kept, _ = resolve_guard_spheres(self.model, specs, radius_scale=1.5)
+        self.assertAlmostEqual(kept[0]["radius"], 0.09)
+        with self.assertRaises(ValueError):
+            resolve_guard_spheres(self.model, specs, radius_scale=0.0)
 
 
 if __name__ == "__main__":

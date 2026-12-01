@@ -32,7 +32,7 @@ GROUP_KEYS = (
 _BOOL_KEYS = ("all", "save_all_frames", "skip_baseline", "avoid_base_obstacles",
               "decouple_idle_arm", "avoid_arm_obstacles")
 _PATH_KEYS = ("qp_config", "candidates_json")
-_FLOAT_KEYS = ("lift_clearance_z",)
+_FLOAT_KEYS = ("lift_clearance_z", "arm_obstacle_radius_scale")
 _INT_KEYS = ("gate_wait_steps",)
 
 
