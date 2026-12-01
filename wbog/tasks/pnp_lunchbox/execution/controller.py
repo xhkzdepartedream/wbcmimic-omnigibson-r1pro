@@ -379,15 +379,16 @@ def run_controller_trajectory(
     启用姿态回归时，以回合第 0 步的 ``q21`` 作为 ``posture_reference``；两个姿态成本都为 0
     时整项跳过，行为与旧版逐位一致。
 
-    ``decouple_idle_arm`` 为真时，闲置臂目标改为**跟随活动臂的 SE(3) 增量**
-    （``T_idle_goal = Δ_active(k) @ T_idle_ref``）：既不被底盘大位移拖进悬空障碍，
-    又保持与活动臂的已验证相对姿态（把闲置手固定在底盘正上方正前方反而更容易擦台面）；
-    仅对非 ``active_arm`` 生效。
+    ``decouple_idle_arm`` 为真时，闲置臂目标改为**底盘局部系保持**：首帧用实测闲置末端位姿算出
+    ``T_base_idle = inv(T_base_world) @ T_idle_world``，之后每步按当前实测底盘位姿投影回世界系
+    ``T_idle_goal = T_base_world @ T_base_idle``，于是底盘平移时闲置手随车体走，而活动臂的旋转增量
+    不再以大杠杆甩到闲置臂上（旧 ``follow_active_delta`` 语义已删除）。显式传入的 ``idle_arm_reference``
+    必须已是底盘局部系参考位姿；缺省时首帧自动取实测闲置末端。仅对非 ``active_arm`` 生效。
 
     ``arm_obstacles`` 与 ``arm_guard_spheres`` 同时非空时，每步用任意关键连杆的 FK 与 3x21 线速度雅可比
     构造球体避障半空间（``n^T J u >= -gain*max(0, clearance)``），并与底盘 2D 避障一起拼接到``extra``；
     ``arm_obstacle_exempt`` 按障碍物名给抓/放窗口：值为 ``[(lo, hi)]`` 时窗口内整盒豁免，值为
-    ``{"windows": [...], "spheres": (...)}}`` 时只豁免列出的球体（肘/腕与闲置臂球体始终受保护）。
+    ``{"windows": [...], "spheres": (...)}`` 时只豁免列出的球体（肘/腕与闲置臂球体始终受保护）。
 
     ``gate_wait_steps`` 大于 0 时，对 ``gate_steps`` 中的每个关键步先检查活动臂到位情况，
     已达标 0 额外步放行，未达标就地伺服至多该步数再放行，统计写入 ``gate_waits``。
@@ -463,7 +464,7 @@ def run_controller_trajectory(
                 if not measured:
                     continue
                 idle_reference[arm] = base_local_hold_reference(
-                    state.base_pose_world, measured[-1][arm])
+                    state.base_pose_world, measured[-1][0 if arm == "left" else 1])
             goals[arm] = project_base_local(idle_reference[arm], state.base_pose_world)
         return goals
 

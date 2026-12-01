@@ -226,8 +226,7 @@ def run_pnp_augmentation(
         (source.release_step if source.release_step is not None else 0) - 1,
     ]
     candidate_gate_steps = tuple(sorted({step for step in gate_candidates if step > 0}))
-    idle_reference = {arm: source.targets[0, index]
-                      for index, arm in enumerate(("left", "right"))}
+    idle_reference = None
 
     # shortcut: 首等待用 command_targets[close_start]，仍是初始物体位姿的全局 Δ；若预抓取仍不可达，再改成 close 帧的物体相对位姿。
     if source.close_start is None:
