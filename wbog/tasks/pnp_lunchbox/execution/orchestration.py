@@ -178,9 +178,12 @@ def run_pnp_augmentation(
         specs = arm_guard_spheres if arm_guard_spheres is not None else default_guard_spheres()
         guard_spheres, skipped_guard_links = resolve_guard_spheres(
             runtime.kinematic_model, specs, radius_scale=arm_obstacle_radius_scale)
+        # 手臂球体只关心固体几何：微波炉门/抽屉等可动附件同样会擦碰，故 3D 版不要求 fixed_base；
+        # 被操作物、放置容器、支撑面与砧板一律排除，避免把夹爪顶在半空抓不到物体。
         extraction3d = extract_spatial_obstacles(
             env, robot=env.scene.robots[0],
-            exclude_names=(box_name, board_name, counter_name),
+            exclude_names=(object_name, box_name, board_name, counter_name),
+            fixed_only=False,
             initial_base_xy=np.asarray(source_pose, dtype=np.float64).reshape(-1)[:2],
             min_top_z_m=0.05)
         arm_obstacles = extraction3d["obstacles"]
