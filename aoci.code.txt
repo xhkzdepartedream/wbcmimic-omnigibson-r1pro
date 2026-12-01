@@ -38,7 +38,7 @@ scene_binding.py[AW6L]: F:Binds R05 scene entities and encodes legacy task field
 trajectory_assessment.py[AW6M]: F:Scores R05 trajectories offline from decoded task traces | R:code:wbog/core/contracts/task_hooks.py | A:CloseDrawerEvaluator,assess_task_trajectory,compare_replay_task_state | S:All nine thresholds come from acceptance_config, none hardcoded
 
 ===/<repository>/wbog/core/===
-__init__.py[SZ3T]: F:Declares the pure foundation layer for contracts, geometry and control | R:- | A:core | S:-
+__init__.py[SZ3T]: F:Declares the pure foundation layer for contracts, geometry, control and observability | R:- | A:core | S:-
 
 ===/<repository>/wbog/core/contracts/===
 __init__.py[SZ3T]: F:Declares the interface-contract layer and its dependency limits | R:- | A:contracts | S:-
@@ -59,7 +59,7 @@ end_effector_targets.py[KD5T]: F:Transforms world-frame end-effector targets by 
 entity_group_transforms.py[KD5S]: F:Computes rigid transforms shared by a group of entities | R:- | A:rigid_delta,transform_group_poses,relative_pose_world | S:-
 rigid_transforms.py[KD6S]: F:Provides quaternion and homogeneous-pose math in wxyz order plus the end-effector pose error | R:- | A:quaternion_wxyz_to_matrix,pose_to_matrix,pose_to_matrix_xyzw,pose_inverse,rotation_angle_between,end_effector_error | S:Function names encode component order to avoid mixing wxyz and xyzw conventions; end_effector_error returns the axis-angle rotation magnitude, not a Frobenius norm
 oriented_boxes.py[CG7S]: F:Provides OBB construction, 15-axis SAT overlap, pose sweep tests, open-top walls and batched AABB prefilters | R:- | A:Obb,obb_from_aabb,obb_from_pose,obb_intersects,obb_sweep_intersects,open_top_box_walls | S:Degenerate cross axes below eps are skipped; open-top walls default to 0.01 m thickness, so task callers must pass their own value
-planar_clearance.py[CG7M]: F:Computes 2D disk-to-box clearances and vectorized zero-velocity-feasible base obstacle half-space rows | R:- | A:PlanarObstacle2D,compute_planar_obstacle_clearance,build_base_obstacle_inequalities | S:Half-space lower bound stays non-positive so u_base=0 is always feasible; inside-box normals use the nearest edge
+planar_clearance.py[CG7S]: F:Computes 2D disk-to-box clearances and vectorized zero-velocity-feasible base obstacle half-space rows | R:- | A:PlanarObstacle2D,compute_planar_obstacle_clearance,build_base_obstacle_inequalities | S:Half-space lower bound stays non-positive so u_base=0 is always feasible; inside-box normals use the nearest edge
 
 ===/<repository>/wbog/data/config/===
 __init__.py[SZ3T]: F:Declares the configuration assembly package and its import-time limits | R:- | A:config | S:-
@@ -98,7 +98,7 @@ __init__.py[SZ3T]: F:Declares the simulation adapter layer and its lazy dependen
 behavior_scene_restore.py[IR5S]: F:Restores a BEHAVIOR source scene, TRO state and robot | R:code:wbog/data/storage/json_files.py | A:restore_behavior_source_scene | S:-
 initial_state_updates.py[IR6M]: F:Executes initial-state pose plans and settling checks | R:code:wbog/core/contracts/task_hooks.py | A:execute_initial_state_plan,apply_poses_with_replay,hold_robot_for_steps | S:When pre-settling check rejects, settling step count is zero and no post-check is faked
 omnigibson_scene_access.py[IR7L]: F:Implements the SceneAccess protocol on the OmniGibson backend | R:code:wbog/core/contracts/scene_entities.py,code:wbog/core/geometry/rigid_transforms.py,code:wbog/data/storage/json_files.py | A:OmniGibsonSceneAccess,resolve_scene_entity,read_frame_pose_world,query_hand_contact_pairs | S:Task layer receives contracts only, never backend handles; quaternion/pose conversion and tensor-to-array come from geometry and storage.
-omnigibson_session.py[IR5M]: F:Manages OmniGibson sessions, stepping, snapshots and safe shutdown | R:- | A:create_omnigibson_session,step_environment_action,capture_simulation_snapshot,_call_shutdown_without_zero_exit,safe_simulation_shutdown,close_simulation_session | S:Backend imports are function-local; normal shutdown keeps zero-exit semantics; exception paths flush traceback to stderr and block zero exits
+omnigibson_session.py[IR5S]: F:Manages OmniGibson sessions, stepping, snapshots and safe shutdown | R:- | A:create_omnigibson_session,step_environment_action,capture_simulation_snapshot,_call_shutdown_without_zero_exit,safe_simulation_shutdown,close_simulation_session | S:Backend imports are function-local; normal shutdown keeps zero-exit semantics; exception paths flush traceback to stderr and block zero exits
 physx_geometry_restart.py[IR5S]: F:Rebuilds stopped-state collision geometry in the PhysX backend | R:- | A:play_with_rebuilt_physx_geometry | S:-
 r1pro_robot_runtime.py[IR7L]: F:Reads measured R1Pro state and executes actions through controllers | R:code:wbog/core/geometry/rigid_transforms.py,code:wbog/data/storage/json_files.py,code:wbog/runtime/robots/r1pro_kinematics.py | A:R1ProRobotRuntime,build_controller_table,read,act,controller_contract | S:Uses only public robot interfaces and controller tuples.
 scene_obstacles.py[RS6S]: F:Extracts fixed planar base-height obstacle AABBs from OmniGibson scenes while filtering dynamic objects and enclosing shells | R:code:wbog/core/geometry/planar_clearance.py | A:extract_planar_obstacles,aabb_min_max | S:Read-only scene scan; skips robot, excluded task objects, floor/ceiling categories and large enclosing shells
@@ -126,6 +126,10 @@ run_augmented.py[EW6M]: F:Parses CLI options including --camera none, restores s
 
 ===/<repository>/wbog/tasks/pnp_lunchbox/setup/===
 __init__.py[EG2T]: F:Declares the PnP setup subpackage for environments, source decoding and gripper phase detection | R:- | A:- | S:-
-env.py[IG6M]: F:Builds the OmniGibson PnP environment from HDF5 config and resolves cameras by alias or YAML key | R:- | A:build_environment,external_cameras,pnp_review_camera_from_config,pnp_camera_spec_from_config,resolve_pnp_camera_from_config,camera_world_pose_from_mount | S:camera_specs=[] clears config.env.external_sensors before build, so --camera none keeps the HDF5-only camera out of the physics scene
+env.py[IG6L]: F:Assembles the OmniGibson PnP environment config from HDF5 and resolves cameras by alias or YAML key | R:- | A:build_environment_config,build_environment,external_cameras,resolve_pnp_camera_from_config,pnp_camera_spec_from_config,camera_world_pose_from_mount | S:camera_specs=[] clears config.env.external_sensors before build; config assembly is split from Environment creation so it is testable without a simulation
 phases.py[DB4T]: F:Detects gripper close, grasp latch and release start for the configured active arm from source commands and assist state | R:- | A:detect_phase_steps | S:Gripper columns are left then right; active_arm defaults to right and accepts left
 source_path.py[DD6M]: F:Decodes per-frame world end-effector targets and grasp bounds via open-loop action replay or drift-free HDF5 serialized states | R:code:wbog/core/geometry/rigid_transforms.py,code:wbog/data/media/rgb_video_export.py,code:wbog/tasks/pnp_lunchbox/setup/phases.py | A:record_source_path,record_source_path_from_hdf5_states,PnpSourcePath | S:HDF5-state mode loads recorded base poses per frame to avoid base drift and falls back to motion-while-closed if assisted flags are absent
+
+===/<repository>/wbog/core/observability/===
+__init__.py[SZ3T]: F:Declares the pure observability subpackage used for timing instrumentation | R:- | A:observability | S:-
+phase_profile.py[CO5S]: F:Times named code phases and emits a merged JSON report for cold-start and batch diagnostics | R:- | A:enabled,phase,record,snapshot,emit,reset | S:Recording is skipped unless WBOG_PHASE_PROFILE is set, so disabled runs pay no measurable cost

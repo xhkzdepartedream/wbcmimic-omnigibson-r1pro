@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from dataclasses import dataclass
 
 import h5py
 
@@ -20,6 +21,8 @@ from omnigibson.envs.data_wrapper import (  # noqa: E402
     _align_scene_object_states_with_recorded_schema,
 )
 from omnigibson.utils.data_utils import merge_scene_files  # noqa: E402
+
+from wbog.core.observability.phase_profile import phase  # noqa: E402
 
 
 CAMERA_ALIASES: dict[str, str] = {
@@ -266,19 +269,41 @@ def camera_world_pose_from_mount(mount_world_pose, position, orientation):
     return transform
 
 
-def build_environment(hdf5_path: str, review_camera: dict | None = None, camera_specs: list[dict] | None = None):
-    """按 HDF5 自带 config + 官方 schema 对齐建物理环境（控制器启用，30/120 Hz）。
+@dataclass(frozen=True)
+class PnpEnvironmentConfig:
+    """建环境所需的配置与派生标识。
+
+    字段:
+      · config: 已改写好、可直接传给 ``Environment(configs=...)`` 的字典。
+      · task_id: 由 HDF5 demo id 反推的任务标识。
+      · task_name: 任务名。
+      · recorded_scene: HDF5 里记录的原始场景字典，供 schema 对齐使用。
+    """
+
+    config: dict
+    task_id: str
+    task_name: str
+    recorded_scene: dict
+
+
+def build_environment_config(hdf5_path: str, review_camera: dict | None = None, camera_specs: list[dict] | None = None):
+    """按 HDF5 自带 config 与官方 schema 装配好建环境配置（不创建仿真）。
 
     输入:
       · hdf5_path: BEHAVIOR 示范 HDF5，含 ``data`` 的 config 与 scene_file 属性。
+      · review_camera: 旧式单个/多个相机配置，``camera_specs`` 为 None 时生效。
+      · camera_specs: 项目 YAML 解析出的相机列表；``[]`` 表示纯物理零渲染。
     输出:
-      · (env, task_id, task_name, recorded_scene)。
+      · ``PnpEnvironmentConfig``，含 config 字典、任务标识、任务名与录制场景字典。
     失败行为:
       · HDF5 缺字段或场景合并失败时向上抛出。
+    说明:
+      · 拆出本函数是为了让配置装配可离线单测，也便于分段实测冷启动耗时。
     """
-    with h5py.File(hdf5_path, "r") as f:
-        config = json.loads(f["data"].attrs["config"])
-        recorded_scene = json.loads(f["data"].attrs["scene_file"])
+    with phase("pnp_env.hdf5_config"):
+        with h5py.File(hdf5_path, "r") as f:
+            config = json.loads(f["data"].attrs["config"])
+            recorded_scene = json.loads(f["data"].attrs["scene_file"])
     demo_id = int(os.path.basename(hdf5_path).split("_")[-1].split(".")[0])
     task_id = RO._infer_task_id_from_demo_id(demo_id)
     task_name = RO._get_task_name_from_task_id(task_id)
@@ -286,13 +311,42 @@ def build_environment(hdf5_path: str, review_camera: dict | None = None, camera_
     full_scene = RO._find_full_scene_file(task_name, scene_model)
     rooms = RO._load_room_instances(task_name)
 
-    merged = merge_scene_files(
-        scene_a=json.load(open(full_scene, encoding="utf-8")),
-        scene_b=recorded_scene,
-        keep_robot_from="b",
-    )
-    _add_recorded_non_kin_states_to_scene_file(scene_file=merged, recorded_scene_files=[recorded_scene])
+    with phase("pnp_env.scene_merge"):
+        merged = merge_scene_files(
+            scene_a=json.load(open(full_scene, encoding="utf-8")),
+            scene_b=recorded_scene,
+            keep_robot_from="b",
+        )
+        _add_recorded_non_kin_states_to_scene_file(scene_file=merged, recorded_scene_files=[recorded_scene])
 
+    with phase("pnp_env.config_rewrite"):
+        config = _rewrite_config_for_environment(
+            config, merged=merged, rooms=rooms, review_camera=review_camera, camera_specs=camera_specs)
+    return PnpEnvironmentConfig(
+        config=config, task_id=task_id, task_name=task_name, recorded_scene=recorded_scene)
+
+
+def _rewrite_config_for_environment(
+    config: dict,
+    *,
+    merged: dict,
+    rooms: list,
+    review_camera: dict | None,
+    camera_specs: list[dict] | None,
+) -> dict:
+    """把官方 config 改写成本仓的纯物理/相机口径（原地修改后返回）。
+
+    输入:
+      · config: HDF5 自带 config 字典。
+      · merged: 合并后的场景字典。
+      · rooms: 需要加载的房间实例列表。
+      · review_camera: 旧式相机配置。
+      · camera_specs: 项目 YAML 相机列表；``[]`` 表示不挂任何相机。
+    输出:
+      · 同一个 config 字典（原地修改）。
+    失败行为:
+      · 相机挂载路径解析失败时向上抛出 ``ValueError``。
+    """
     config["scene"]["scene_file"] = merged
     config["scene"]["load_room_types"] = None
     config["scene"]["load_room_instances"] = rooms
@@ -324,9 +378,30 @@ def build_environment(hdf5_path: str, review_camera: dict | None = None, camera_
     elif review_camera is not None:
         cameras = review_camera if isinstance(review_camera, list) else [review_camera]
         config["env"]["external_sensors"] = cameras
-    env = Environment(configs=config)
-    _align_scene_object_states_with_recorded_schema(scene=env.scene, recorded_scene_file=recorded_scene)
-    return env, task_id, task_name, recorded_scene
+    return config
+
+
+def build_environment(hdf5_path: str, review_camera: dict | None = None, camera_specs: list[dict] | None = None):
+    """按 HDF5 自带 config + 官方 schema 对齐建物理环境（控制器启用，30/120 Hz）。
+
+    输入:
+      · hdf5_path: BEHAVIOR 示范 HDF5，含 ``data`` 的 config 与 scene_file 属性。
+      · review_camera: 旧式单个/多个相机配置，``camera_specs`` 为 None 时生效。
+      · camera_specs: 项目 YAML 解析出的相机列表；``[]`` 表示纯物理零渲染。
+    输出:
+      · (env, task_id, task_name, recorded_scene)。
+    失败行为:
+      · HDF5 缺字段或场景合并失败时向上抛出；仿真内部异常原样透传。
+    说明:
+      · 分段计时由 ``WBOG_PHASE_PROFILE`` 开关控制，关闭时无额外开销。
+    """
+    built = build_environment_config(hdf5_path, review_camera=review_camera, camera_specs=camera_specs)
+    with phase("pnp_env.environment_init"):
+        env = Environment(configs=built.config)
+    with phase("pnp_env.schema_align"):
+        _align_scene_object_states_with_recorded_schema(
+            scene=env.scene, recorded_scene_file=built.recorded_scene)
+    return env, built.task_id, built.task_name, built.recorded_scene
 
 
 def external_cameras(env):
