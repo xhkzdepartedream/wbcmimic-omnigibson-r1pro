@@ -152,6 +152,8 @@ def extract_spatial_obstacles(
     initial_base_xy: Any = None,
     enclosing_extent_m: float = DEFAULT_ENCLOSING_EXTENT_M,
     min_top_z_m: float | None = None,
+    max_extent_m: float | None = 2.0,
+    max_distance_from_base_m: float | None = 2.5,
 ) -> dict[str, Any]:
     """提取静态 3D AABB 障碍，供任意关键连杆的球体避障使用。
 
@@ -160,7 +162,10 @@ def extract_spatial_obstacles(
         固定基座/整房大壳子），但**不做底盘高度带过滤**：手臂避障需要台面、微波炉、柜门等
         真实 3D 体积，而不是底盘高度层切片；
       · 地面/天花板/房间外壳仍按类别与包围尺度剔除，避免把地面平面当成障碍物;
-      · ``min_top_z_m`` 可选：丢弃顶面低于该高度的盒子（例如纯地面碰撞块），默认不过滤。
+      · ``min_top_z_m`` 可选：丢弃顶面低于该高度的盒子（例如纯地面碰撞块），默认不过滤；
+      · ``max_extent_m`` 与 ``max_distance_from_base_m`` 做尺度/距离剪枝：室外场景的灌木、
+        远房壳子单轴可达几十米，若不过滤会让每步约束数膨到上千条；两项默认 2.0 m / 2.5 m，
+        只保留机器人近场、人类尺度以内、真正可能与手臂干涉的体积。
     输入: env/robot 为仿真对象；exclude_names 为操作对象名（目标物、盒、砧板）；
           initial_base_xy 用于判定“包围机器人中心的整房壳”；其余同 ``extract_planar_obstacles``。
     输出: ``{"obstacles": [BoxObstacle3D], "base_xy", "counts", "skipped_*", "boxes"}``，
@@ -178,6 +183,8 @@ def extract_spatial_obstacles(
     skipped_dynamic: list[str] = []
     skipped_by_name: list[str] = []
     skipped_low: list[str] = []
+    skipped_large: list[str] = []
+    skipped_far: list[str] = []
     for obj in getattr(getattr(env, "scene", None), "objects", []) or []:
         name = str(getattr(obj, "name", "") or "")
         if not name or name == robot_name:
@@ -204,6 +211,16 @@ def extract_spatial_obstacles(
         if min_top_z_m is not None and float(high[2]) < float(min_top_z_m):
             skipped_low.append(name)
             continue
+        if max_extent_m is not None:
+            extent_max = float(np.max(high - low))
+            if extent_max > float(max_extent_m):
+                skipped_large.append(name)
+                continue
+        if max_distance_from_base_m is not None and base_xy is not None:
+            center_xy = 0.5 * (low[:2] + high[:2])
+            if float(np.linalg.norm(center_xy - base_xy)) > float(max_distance_from_base_m):
+                skipped_far.append(name)
+                continue
         obstacles.append(make_box_obstacle(name, low, high))
     return {
         "obstacles": obstacles,
@@ -215,9 +232,13 @@ def extract_spatial_obstacles(
             "skipped_dynamic": len(skipped_dynamic),
             "skipped_by_name": len(skipped_by_name),
             "skipped_low": len(skipped_low),
+            "skipped_large": len(skipped_large),
+            "skipped_far": len(skipped_far),
         },
         "skipped_enclosing_objects": skipped_enclosing[:20],
         "skipped_dynamic_objects": skipped_dynamic[:20],
         "skipped_by_name_objects": skipped_by_name[:20],
+        "skipped_large_objects": skipped_large[:20],
+        "skipped_far_objects": skipped_far[:20],
         "skipped_low_objects": skipped_low[:20],
     }

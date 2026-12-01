@@ -177,7 +177,9 @@ def run_pnp_augmentation(
         guard_spheres, skipped_guard_links = resolve_guard_spheres(runtime.kinematic_model, specs)
         extraction3d = extract_spatial_obstacles(
             env, robot=env.scene.robots[0],
-            exclude_names=(box_name, board_name, counter_name))
+            exclude_names=(box_name, board_name, counter_name),
+            initial_base_xy=np.asarray(source_pose, dtype=np.float64).reshape(-1)[:2],
+            min_top_z_m=0.05)
         arm_obstacles = extraction3d["obstacles"]
         arm_avoidance = {
             "enabled": True,

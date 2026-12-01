@@ -91,6 +91,28 @@ class SpatialObstacleExtractionTest(unittest.TestCase):
         self.assertEqual(result["boxes"][0]["low"], [0.0, 0.0, 0.0])
         self.assertEqual(result["boxes"][0]["high"], [1.0, 1.0, 1.0])
 
+    def test_far_and_large_boxes_filtered(self):
+        """远场与超尺度盒子被剪掉，近场人尺度盒子保留。
+
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
+        """
+        objects = [
+            _Obj("near_cabinet", (0.6, -0.4, 0.0), (1.2, 0.4, 0.9)),
+            _Obj("far_bush", (25.0, 25.0, 0.0), (26.0, 26.0, 1.6)),
+            _Obj("huge_wall", (-10.0, -10.0, 0.0), (10.0, -9.8, 3.0)),
+            _Obj("floor_slab", (-0.5, -0.5, -0.2), (0.5, 0.5, 0.0)),
+        ]
+        env = _Env(objects)
+        out = extract_spatial_obstacles(
+            env, robot=_Robot(), initial_base_xy=(0.0, 0.0),
+            min_top_z_m=0.05, max_extent_m=2.0, max_distance_from_base_m=2.5)
+        self.assertEqual([item.name for item in out["obstacles"]], ["near_cabinet"])
+        self.assertEqual(out["counts"]["skipped_far"], 1)
+        self.assertEqual(out["counts"]["skipped_large"], 1)
+        self.assertEqual(out["counts"]["skipped_low"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

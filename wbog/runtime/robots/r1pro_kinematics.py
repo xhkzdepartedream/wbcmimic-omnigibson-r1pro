@@ -202,8 +202,9 @@ class R1ProKinematicModel:
 
 
 
-ARM_WRIST_LINK = {"left": "left_wrist_link", "right": "right_wrist_link"}
-ARM_ELBOW_LINK = {"left": "left_elbow_link", "right": "right_elbow_link"}
+ARM_WRIST_LINK = {"left": "left_arm_link5", "right": "right_arm_link5"}
+ARM_ELBOW_LINK = {"left": "left_arm_link3", "right": "right_arm_link3"}
+ARM_FOREARM_LINK = {"left": "left_arm_link7", "right": "right_arm_link7"}
 
 
 def default_guard_spheres():
@@ -219,8 +220,8 @@ def default_guard_spheres():
         specs.extend([
             {"name": f"{arm}_hand_back", "link": ARM_GRIPPER_LINK[arm],
              "offset": (0.0, 0.0, -0.10), "radius": 0.055},
-            {"name": f"{arm}_hand_mid", "link": ARM_GRIPPER_LINK[arm],
-             "offset": (0.0, 0.0, -0.05), "radius": 0.050},
+            {"name": f"{arm}_hand_mid", "link": ARM_FOREARM_LINK[arm],
+             "offset": (0.0, 0.0, 0.0), "radius": 0.050},
             {"name": f"{arm}_wrist", "link": ARM_WRIST_LINK[arm],
              "offset": (0.0, 0.0, 0.0), "radius": 0.060},
             {"name": f"{arm}_elbow", "link": ARM_ELBOW_LINK[arm],
