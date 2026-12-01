@@ -185,8 +185,14 @@ def _camera_metadata(args: argparse.Namespace, camera: dict[str, Any],
 
 
 def _cache_digest(args: argparse.Namespace) -> str | None:
-    """计算前摇缓存指纹；未开启缓存时返回 None。"""
+    """计算前摇缓存指纹；未开启缓存或缓存不适用时返回 None。
+
+    源路径解码只存在于 ``hdf5_states`` 模式；``replay`` 模式的源路径由回放即时生成，
+    本来就没有可省的解码开销，因此不建条目，避免留下永远不会命中的空目录。
+    """
     if not args.source_cache_dir:
+        return None
+    if args.source_mode != "hdf5_states":
         return None
     return build_fingerprint(
         hdf5_path=args.hdf5, start=args.start, end=args.end,
@@ -479,10 +485,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     if len(results) == 1 and args.batch_manifest is None:
         single = results[0]
         single["cold_start"] = cold_start
-        print(json.dumps(single, ensure_ascii=False, indent=2))
+        # 必须显式 flush：退出 with 时 og.shutdown() 会关闭 Kit，缓冲区里的汇总会丢。
+        print(json.dumps(single, ensure_ascii=False, indent=2), flush=True)
     else:
         print(json.dumps({"cold_start": cold_start, "runs": results},
-                         ensure_ascii=False, indent=2))
+                         ensure_ascii=False, indent=2), flush=True)
     if store_failed:
         raise SystemExit(1)
 
