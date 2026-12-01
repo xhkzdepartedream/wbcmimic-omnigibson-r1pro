@@ -39,6 +39,55 @@ class PnpSourcePath:
     release_start: int | None = None
 
 
+def save_source_path_npz(run_dir: str, path: PnpSourcePath) -> str:
+    """把源路径逐帧数组落盘为 ``source_path.npz``。
+
+    输入: run_dir: 产物目录；path: 待落盘的 ``PnpSourcePath``。
+    输出: 返回写出的 npz 绝对路径；字段集合与历史产物保持一致。
+    失败行为: 目录不可写时异常原样抛出。
+    """
+    target = os.path.join(run_dir, "source_path.npz")
+    np.savez_compressed(
+        target,
+        actions=path.actions, targets=path.targets,
+        targets_before=path.targets_before, targets_after=path.targets_after,
+        measured_eef=path.measured_eef, object_pose=path.object_pose,
+        box_pose=path.box_pose, base_pose=path.base_pose, gripper=path.gripper,
+        grasp_step=-1 if path.grasp_step is None else path.grasp_step,
+        release_step=-1 if path.release_step is None else path.release_step,
+        close_start=path.close_start, release_start=path.release_start,
+    )
+    return target
+
+
+def load_source_path_npz(path: str) -> PnpSourcePath:
+    """从 ``source_path.npz`` 还原 ``PnpSourcePath``（前摇缓存命中时使用）。
+
+    输入: path: npz 文件路径。
+    输出: 返回等价的 ``PnpSourcePath``；``grasp_step``/``release_step`` 的 -1 还原为 None，
+        ``decode_errors`` 为空字典（该字段落在 ``source_path.json``，由调用方另行恢复）。
+    失败行为: 文件缺失或缺少必需数组时抛 ``FileNotFoundError`` / ``KeyError``。
+    """
+    with np.load(path, allow_pickle=True) as loaded:
+        grasp = int(loaded["grasp_step"])
+        release = int(loaded["release_step"])
+        close_start = loaded["close_start"].item() if "close_start" in loaded else None
+        release_start = loaded["release_start"].item() if "release_start" in loaded else None
+        return PnpSourcePath(
+            actions=loaded["actions"], targets=loaded["targets"],
+            targets_before=loaded["targets_before"], targets_after=loaded["targets_after"],
+            measured_eef=loaded["measured_eef"], object_pose=loaded["object_pose"],
+            box_pose=loaded["box_pose"], base_pose=loaded["base_pose"],
+            gripper=loaded["gripper"],
+            grasp_step=None if grasp < 0 else grasp,
+            release_step=None if release < 0 else release,
+            decode_errors={},
+            close_start=None if close_start is None or close_start == -1 else int(close_start),
+            release_start=(None if release_start is None or release_start == -1
+                           else int(release_start)),
+        )
+
+
 def record_source_path(
     env: Any,
     runtime: Any,
@@ -138,16 +187,7 @@ def record_source_path(
         close_start=close_start,
         release_start=release_start,
     )
-    np.savez_compressed(
-        os.path.join(run_dir, "source_path.npz"),
-        actions=path.actions, targets=path.targets,
-        targets_before=path.targets_before, targets_after=path.targets_after,
-        measured_eef=path.measured_eef, object_pose=path.object_pose,
-        box_pose=path.box_pose, base_pose=path.base_pose, gripper=path.gripper,
-        grasp_step=-1 if grasp_step is None else grasp_step,
-        release_step=-1 if release_step is None else release_step,
-        close_start=close_start, release_start=release_start,
-    )
+    save_source_path_npz(run_dir, path)
     return path
 
 
@@ -265,14 +305,5 @@ def record_source_path_from_hdf5_states(
         close_start=close_start,
         release_start=release_start,
     )
-    np.savez_compressed(
-        os.path.join(run_dir, "source_path.npz"),
-        actions=path.actions, targets=path.targets,
-        targets_before=path.targets_before, targets_after=path.targets_after,
-        measured_eef=path.measured_eef, object_pose=path.object_pose,
-        box_pose=path.box_pose, base_pose=path.base_pose, gripper=path.gripper,
-        grasp_step=-1 if grasp_step is None else grasp_step,
-        release_step=-1 if release_step is None else release_step,
-        close_start=close_start, release_start=release_start,
-    )
+    save_source_path_npz(run_dir, path)
     return path

@@ -1,0 +1,94 @@
+"""批清单解析的单元测试。
+
+覆盖：默认值继承、分组覆盖、重复目录拒绝、未知键拒绝、all 与 tags 互斥、缺失 out 拒绝。
+"""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from wbog.data.config.batch_manifest import BatchManifestError, load_batch_manifest
+
+
+def _write(directory: str, payload: dict) -> str:
+    """把清单写入临时 JSON 文件并返回路径。"""
+    path = Path(directory) / "manifest.json"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return str(path)
+
+
+class BatchManifestTests(unittest.TestCase):
+    """批清单的纯文件校验测试。"""
+
+    def test_groups_inherit_defaults_and_override(self):
+        """分组未声明的键沿用 defaults，声明的键覆盖。
+
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
+        """
+        payload = {
+            "defaults": {"qp_config": "configs/control/pink_t11_upright.yaml",
+                         "save_all_frames": False, "skip_baseline": True},
+            "groups": [
+                {"name": "before", "out": "outputs/runs/a"},
+                {"name": "after", "out": "outputs/runs/b",
+                 "qp_config": "configs/control/pink_t11_capj12.yaml",
+                 "save_all_frames": True},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = load_batch_manifest(_write(directory, payload))
+        self.assertEqual([group.name for group in manifest.groups], ["before", "after"])
+        first = manifest.resolved(manifest.groups[0])
+        second = manifest.resolved(manifest.groups[1])
+        self.assertEqual(first["qp_config"], "configs/control/pink_t11_upright.yaml")
+        self.assertTrue(first["skip_baseline"])
+        self.assertFalse(first["save_all_frames"])
+        self.assertEqual(second["qp_config"], "configs/control/pink_t11_capj12.yaml")
+        self.assertTrue(second["save_all_frames"])
+        self.assertEqual(second["out"], "outputs/runs/b")
+
+    def test_rejects_duplicate_out(self):
+        """两个分组指向同一输出目录时报错。
+
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
+        """
+        payload = {"groups": [{"name": "a", "out": "outputs/runs/x"},
+                              {"name": "b", "out": "outputs/runs/x"}]}
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(BatchManifestError):
+                load_batch_manifest(_write(directory, payload))
+
+    def test_rejects_unknown_key_and_missing_out(self):
+        """未知键与缺失 out 都必须被拒绝，避免静默忽略配置。
+
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(BatchManifestError):
+                load_batch_manifest(_write(directory, {
+                    "groups": [{"name": "a", "out": "outputs/runs/x", "unknown": 1}]}))
+            with self.assertRaises(BatchManifestError):
+                load_batch_manifest(_write(directory, {"groups": [{"name": "a"}]}))
+
+    def test_rejects_all_with_tags(self):
+        """``all`` 与 ``tags`` 同时出现属于语义冲突。
+
+        输入: 见测试上下文中的输入。
+        输出: 断言成立即通过或有返回值。
+        失败行为: 断言不成立或输入非法时抛异常。
+        """
+        payload = {"groups": [{"name": "a", "out": "outputs/runs/x",
+                               "all": True, "tags": "cand_00"}]}
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(BatchManifestError):
+                load_batch_manifest(_write(directory, payload))
+
+
+if __name__ == "__main__":
+    unittest.main()

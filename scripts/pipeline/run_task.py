@@ -74,6 +74,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="取帧相机名；缺省由任务决定默认机位")
     parser.add_argument("--save-all-frames", action="store_true",
                         help="每步保存外部相机帧，便于导出连续视频")
+    parser.add_argument("--source-cache-dir", default=None,
+                        help="前摇缓存根目录；命中时跳过前缀恢复与源路径回放，缺省不缓存")
+    parser.add_argument("--batch-manifest", default=None,
+                        help="批清单 YAML/JSON；同一场景多组配置共享一次冷启动")
     return parser
 
 
@@ -95,7 +99,8 @@ def build_task_arguments(args: argparse.Namespace) -> list[str]:
         argv += ["--out", str(args.out)]
     argv += ["--base-radius", str(args.base_radius)]
     for name in ("qp_config", "qp_preset", "qp_backend", "manipulability_weight", "base_weight_cap",
-                 "base_weight", "waist_weight", "cap_base_linear", "camera"):
+                 "base_weight", "waist_weight", "cap_base_linear", "camera",
+                 "source_cache_dir", "batch_manifest"):
         value = getattr(args, name)
         if value is not None:
             argv += [f"--{name.replace('_', '-')}", str(value)]

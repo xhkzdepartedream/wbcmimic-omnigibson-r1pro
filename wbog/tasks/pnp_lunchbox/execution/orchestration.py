@@ -16,6 +16,7 @@ from ..setup.source_path import (
     PnpSourcePath,
     record_source_path,
     record_source_path_from_hdf5_states,
+    save_source_path_npz,
 )
 
 def build_candidate_targets(source_targets: np.ndarray, transforms: np.ndarray) -> np.ndarray:
@@ -58,6 +59,7 @@ def run_pnp_augmentation(
     frozen: Any = None,
     active_arm: str = "right",
     hdf5_states: Any = None,
+    source_path_override: PnpSourcePath | None = None,
     avoid_base_obstacles: bool = False,
     base_radius_m: float = 0.40,
     base_obstacle_margin_m: float = 0.03,
@@ -77,7 +79,11 @@ def run_pnp_augmentation(
         raise ValueError(f"场景缺少放置盒 {box_name}")
 
     og.sim.load_state(copy.deepcopy(baseline_dump), serialized=False)
-    if hdf5_states is not None:
+    if source_path_override is not None:
+        # 前摇缓存命中时直接复用已验证的源路径，省掉 790 帧逐帧回放。
+        source = source_path_override
+        save_source_path_npz(out_dir, source)
+    elif hdf5_states is not None:
         source = record_source_path_from_hdf5_states(
             env, runtime, actions, hdf5_states, object_name, box_name, out_dir, cameras,
             active_arm=active_arm)

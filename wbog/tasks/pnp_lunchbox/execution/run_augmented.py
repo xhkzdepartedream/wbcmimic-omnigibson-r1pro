@@ -4,14 +4,19 @@
 然后调用 ``wbog.tasks.pnp_lunchbox.execution.orchestration.run_pnp_augmentation``。候选提议来自已有物理
 筛查或 ``screen_candidates`` 输出的 ``proposals`` 字段，本入口不重新采样，
 也不覆盖旧运行。
+
+同一场景的多组配置可通过 ``--batch-manifest`` 共享一次冷启动；
+``--source-cache-dir`` 落盘前摇产物，命中时跳过 401 帧前缀恢复与 790 帧源路径回放。
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
+import shutil
 import time
-from typing import Sequence
+from typing import Any, Sequence
 
 import torch
 
@@ -24,14 +29,29 @@ from wbog.tasks.pnp_lunchbox.setup.env import (  # noqa: E402
     resolve_pnp_camera_from_config,
 )
 from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw  # noqa: E402
+from wbog.data.config.batch_manifest import load_batch_manifest  # noqa: E402
 from wbog.data.storage.behavior_hdf5_demonstrations import (  # noqa: E402
     load_hdf5_episode_arrays,
     load_hdf5_episode_states,
     load_hdf5_prefix_states,
 )
+from wbog.data.storage.json_files import read_json  # noqa: E402
 from wbog.tasks.pnp_lunchbox import run_pnp_augmentation  # noqa: E402
+from wbog.tasks.pnp_lunchbox.setup.source_path import load_source_path_npz  # noqa: E402
+from wbog.tasks.pnp_lunchbox.setup.source_prefix_cache import (  # noqa: E402
+    SOURCE_JSON_NAME,
+    SOURCE_NPZ_NAME,
+    build_fingerprint,
+    load_snapshot_entry,
+    load_source_entry,
+    store_snapshot_entry,
+    store_source_entry,
+)
 from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime  # noqa: E402
-from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown  # noqa: E402
+from wbog.runtime.sim.omnigibson_session import (  # noqa: E402
+    SimulationSession,
+    safe_simulation_shutdown,
+)
 
 DEFAULT_OBJECT = "club_sandwich_209"
 DEFAULT_BOX = "packing_box_210"
@@ -56,15 +76,8 @@ def _load_candidates(path: str, tags: str | None, use_all: bool) -> tuple[list[d
     return proposals, counter
 
 
-def main(argv: Sequence[str] | None = None) -> None:
-    """解析参数、建环境并执行一次 PnP 候选增广。
-
-    输入: argv: 参数列表；None 时读 ``sys.argv``。
-    输出: 无返回值（推送到标准输出的 JSON 摘要即结果）。
-    失败行为:
-      · 运行目录已存在且非空、无可用相机、候选 JSON 缺 tag 时抛 ``SystemExit`` / ``ValueError``；
-        仿真异常原样上抛，并在 ``finally`` 里关闭环境。
-    """
+def _build_parser() -> argparse.ArgumentParser:
+    """构造任务参数解析器（含批量清单与前摇缓存开关）。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hdf5", default="/home/binjie/pnp_stage/episode_00120020.hdf5")
     parser.add_argument("--out", default=None, help="新运行目录；默认按时间戳生成")
@@ -124,47 +137,100 @@ def main(argv: Sequence[str] | None = None) -> None:
                         help="回放取帧机位：none 为纯物理零渲染；或 base / center / world / YAML 机位键名")
     parser.add_argument("--dump-scene-geometry", default=None,
                         help="可选：在恢复到 args.start 初态后把全部场景物体 pos/orn_xyzw/aabb 落盘到指定 JSON")
-    args = parser.parse_args(argv)
+    parser.add_argument("--source-cache-dir", default=None,
+                        help="可选：前摇缓存根目录；命中时跳过前缀恢复与源路径回放，缺省不缓存")
+    parser.add_argument("--batch-manifest", default=None,
+                        help="可选：批清单 YAML/JSON；同一场景多组配置共享一次冷启动")
+    return parser
 
-    out_dir = args.out or time.strftime("outputs/runs/pnp_tabletop_augmented_%Y%m%d_%H%M%S")
-    if os.path.exists(out_dir) and os.listdir(out_dir):
-        raise SystemExit(f"运行目录已存在且非空，拒绝覆盖: {out_dir}")
-    os.makedirs(out_dir, exist_ok=False)
-    if args.baseline_only:
-        candidates, counter = [], args.counter or "countertop_kelker_0"
+
+def _resolve_camera(args: argparse.Namespace) -> dict[str, Any]:
+    """按 ``--camera`` 解析相机装配参数；none 表示纯物理零渲染。"""
+    if str(args.camera).strip().lower() == "none":
+        return {"no_camera": True, "camera_spec": None, "camera_key": "none",
+                "camera_mode": "none", "camera_specs": [], "review_camera": None,
+                "camera_names": set()}
+    spec, key, mode = resolve_pnp_camera_from_config(args.review_camera_config, args.camera)
+    if mode == "mount":
+        specs, review = [spec], None
     else:
-        candidates, counter_from_json = _load_candidates(
-            args.candidates_json, args.tags, args.all)
-        counter = args.counter or counter_from_json
-        if not counter:
-            raise SystemExit("候选 JSON 未给出支撑台面，且未传 --counter")
+        specs, review = None, spec
+    return {"no_camera": False, "camera_spec": spec, "camera_key": key,
+            "camera_mode": mode, "camera_specs": specs, "review_camera": review,
+            "camera_names": {spec["name"]}}
 
-    no_camera = str(args.camera).strip().lower() == "none"
-    if no_camera:
-        camera_spec = None
-        camera_key, camera_mode = "none", "none"
-        camera_specs = []
-        review_camera = None
-        camera_names: set[str] = set()
-    else:
-        camera_spec, camera_key, camera_mode = resolve_pnp_camera_from_config(
-            args.review_camera_config, args.camera)
-        if camera_mode == "mount":
-            camera_specs = [camera_spec]
-            review_camera = None
-        else:
-            camera_specs = None
-            review_camera = camera_spec
-        camera_names = {camera_spec["name"]}
 
-    env = None
-    with safe_simulation_shutdown(og):
-        env, _, _, _ = build_environment(
-            args.hdf5, review_camera=review_camera, camera_specs=camera_specs)
-        cameras = external_cameras(env) if not no_camera else {}
-        cameras = {name: sensor for name, sensor in cameras.items() if name in camera_names}
-        if not no_camera and not cameras:
-            raise SystemExit("没有可用展示相机，无法保留关键帧")
+def _camera_metadata(args: argparse.Namespace, camera: dict[str, Any],
+                     cameras: dict[str, Any]) -> dict[str, Any]:
+    """生成写进 ``camera.json`` 的元信息。"""
+    capture = {"control_dt": 1.0 / 30.0, "frame_stride": 1}
+    metadata: dict[str, Any] = {
+        "selection": args.camera,
+        "preset": camera["camera_key"],
+        "mode": camera["camera_mode"],
+        "source": "none" if camera["no_camera"] else "project_yaml",
+        "config_path": os.path.abspath(args.review_camera_config),
+        "cameras": sorted(cameras),
+        "capture": capture,
+        "encode_fps": 1.0 / (capture["control_dt"] * capture["frame_stride"]),
+    }
+    spec = camera["camera_spec"]
+    if spec is not None:
+        metadata.update({
+            "position": spec["position"],
+            "orientation_xyzw": spec["orientation"],
+            "image_width": spec["sensor_kwargs"]["image_width"],
+            "image_height": spec["sensor_kwargs"]["image_height"],
+        })
+        if camera["camera_mode"] == "mount":
+            metadata["mount"] = "base_link"
+    return metadata
+
+
+def _cache_digest(args: argparse.Namespace) -> str | None:
+    """计算前摇缓存指纹；未开启缓存时返回 None。"""
+    if not args.source_cache_dir:
+        return None
+    return build_fingerprint(
+        hdf5_path=args.hdf5, start=args.start, end=args.end,
+        active_arm=args.active_arm, object_name=args.object,
+        box_name=args.box, source_mode=args.source_mode,
+    )
+
+
+def _prepare_scene(args: argparse.Namespace, env: Any, session: SimulationSession,
+                   digest: str | None) -> dict[str, Any]:
+    """建好环境后恢复到源起点帧，返回各分组的共享输入。
+
+    算法与依据:
+      · BEHAVIOR-1K 的逐帧状态是增量写法，只能从 f=0 顺序恢复到 start；
+        缓存命中时用落盘的基线快照直接回写，省掉 401 帧前缀恢复。
+      · 源路径回放成本约 26 s，缓存命中时直接复用已验证的逐帧数组。
+    输入: args: 解析结果；env: 已建环境；session: 会话句柄；digest: 缓存指纹或 None。
+    输出: 返回含 ``actions``/``hdf5_states``/``source_pose``/``baseline_dump`` 等字段的字典，
+        并附 ``cache_hit``/``prefix_ms``/``source_hit`` 便于回报分段耗时。
+    失败行为: HDF5 帧区间非法时抛 ``ValueError``；缓存损坏记录到 ``cache_warnings`` 后回退完整前摇。
+    """
+    prepared: dict[str, Any] = {"cache_hit": False, "source_hit": False,
+                                "prefix_ms": 0.0, "cache_warnings": []}
+    cached_source = None
+    if digest is not None:
+        meta, cached_source = load_source_entry(
+            args.source_cache_dir, digest, load_source_path_npz)
+        prepared["cache_meta"] = meta
+    if digest is not None and cached_source is not None:
+        try:
+            snapshot = load_snapshot_entry(args.source_cache_dir, digest)
+        except Exception as exc:  # noqa: BLE001 - 缓存损坏一律回退
+            snapshot = None
+            prepared["cache_warnings"].append(f"基线快照不可用: {exc}")
+        if snapshot is not None:
+            og.sim.load_state(copy.deepcopy(snapshot), serialized=False)
+            prepared["cache_hit"] = True
+            prepared["source_hit"] = True
+
+    if not prepared["cache_hit"]:
+        started = time.perf_counter()
         if args.source_mode == "hdf5_states":
             actions, hdf5_states = load_hdf5_episode_states(args.hdf5, args.start, args.end)
             if args.start > 0:
@@ -177,95 +243,278 @@ def main(argv: Sequence[str] | None = None) -> None:
             actions, state = load_hdf5_episode_arrays(args.hdf5, args.start, args.end)
             hdf5_states = None
             og.sim.load_state(torch.tensor(state, dtype=torch.float32), serialized=True)
-        sandwich = next(obj for obj in env.scene.objects if obj.name == args.object)
-        source_pos = np.asarray(sandwich.get_position().detach().cpu())
-        source_orn = np.asarray(sandwich.get_orientation().detach().cpu())
-        source_pose = pose_to_matrix_xyzw(source_pos, source_orn)
+        prepared["prefix_ms"] = (time.perf_counter() - started) * 1000.0
+        prepared["hdf5_states"] = hdf5_states if args.source_mode == "hdf5_states" else None
+        prepared["actions"] = actions
+    else:
+        prepared["hdf5_states"] = None
+        prepared["actions"] = np.asarray(cached_source.actions)
+
+    sandwich = next(obj for obj in env.scene.objects if obj.name == args.object)
+    source_pos = np.asarray(sandwich.get_position().detach().cpu())
+    source_orn = np.asarray(sandwich.get_orientation().detach().cpu())
+    prepared["source_pose"] = pose_to_matrix_xyzw(source_pos, source_orn)
+    prepared["source_orn"] = source_orn
+    if prepared["cache_hit"]:
+        # 缓存命中时物理状态已由 load_state 回写，重新 dump 出与生产路径同构的基线字典。
+        prepared["baseline_dump"] = og.sim.dump_state(serialized=False)
+    else:
         for _ in range(2):
             og.sim.step_physics()
-        baseline_dump = og.sim.dump_state(serialized=False)
-        if args.dump_scene_geometry:
-            geom_objects = {}
-            for obj in env.scene.objects:
-                try:
-                    pos = np.asarray(obj.get_position().detach().cpu(), dtype=float).tolist()
-                    orn = np.asarray(obj.get_orientation().detach().cpu(), dtype=float).tolist()
-                    aabb_min = np.asarray(obj.aabb[0].detach().cpu(), dtype=float).tolist()
-                    aabb_max = np.asarray(obj.aabb[1].detach().cpu(), dtype=float).tolist()
-                except Exception:  # noqa: BLE001
-                    continue
-                geom_objects[str(obj.name)] = {
-                    "name": str(obj.name),
-                    "pos": pos,
-                    "orn_xyzw": orn,
-                    "aabb_min": aabb_min,
-                    "aabb_max": aabb_max,
-                }
-            geom_path = os.path.abspath(args.dump_scene_geometry)
-            os.makedirs(os.path.dirname(geom_path), exist_ok=True)
-            with open(geom_path, "w", encoding="utf-8") as handle:
-                json.dump({"frame": int(args.start), "area_objects": geom_objects},
-                          handle, indent=2, ensure_ascii=False)
-        runtime = R1ProRobotRuntime(og, env, env.scene.robots[0], torch)
-        summary = run_pnp_augmentation(
-            env, runtime, baseline_dump, actions, candidates, out_dir,
-            args.object, args.box, args.board, counter,
-            source_pose, source_orn, args.settle_steps, cameras,
-            run_baseline=not args.skip_baseline,
-            wait_steps=args.wait_steps,
-            cap_base_linear=args.cap_base_linear,
-            base_weight=args.base_weight, save_all_frames=args.save_all_frames,
-            approach_replay=args.approach_replay,
-            track_left=not args.no_track_left,
-            track_right=not args.no_track_right,
-            lock_base=args.lock_base,
-            base_weight_cap=args.base_weight_cap,
-            waist_weight=args.waist_weight,
-            manipulability_weight=args.manipulability_weight,
-            qp_backend=args.qp_backend,
-            qp_preset=args.qp_preset,
-            qp_config_path=args.qp_config,
-            active_arm=args.active_arm,
-            hdf5_states=hdf5_states,
-            avoid_base_obstacles=args.avoid_base_obstacles,
-            base_radius_m=args.base_radius)
-        capture = {"control_dt": 1.0 / 30.0, "frame_stride": 1}
-        camera_metadata = {
-            "selection": args.camera,
-            "preset": camera_key,
-            "mode": camera_mode,
-            "source": "project_yaml" if not no_camera else "none",
-            "config_path": os.path.abspath(args.review_camera_config),
-            "cameras": sorted(cameras),
-            "capture": capture,
-            "encode_fps": 1.0 / (capture["control_dt"] * capture["frame_stride"]),
+        prepared["baseline_dump"] = og.sim.dump_state(serialized=False)
+    prepared["cache_source"] = cached_source if prepared["cache_hit"] else None
+    prepared["digest"] = digest
+
+    if args.dump_scene_geometry:
+        _dump_scene_geometry(env, args)
+    return prepared
+
+
+def _dump_scene_geometry(env: Any, args: argparse.Namespace) -> None:
+    """把全部物体位姿与 AABB 落盘，供离线核对场景规模。"""
+    geom_objects = {}
+    for obj in env.scene.objects:
+        try:
+            pos = np.asarray(obj.get_position().detach().cpu(), dtype=float).tolist()
+            orn = np.asarray(obj.get_orientation().detach().cpu(), dtype=float).tolist()
+            aabb_min = np.asarray(obj.aabb[0].detach().cpu(), dtype=float).tolist()
+            aabb_max = np.asarray(obj.aabb[1].detach().cpu(), dtype=float).tolist()
+        except Exception:  # noqa: BLE001
+            continue
+        geom_objects[str(obj.name)] = {
+            "name": str(obj.name), "pos": pos, "orn_xyzw": orn,
+            "aabb_min": aabb_min, "aabb_max": aabb_max,
         }
-        if camera_spec is not None:
-            camera_metadata.update({
-                "position": camera_spec["position"],
-                "orientation_xyzw": camera_spec["orientation"],
-                "image_width": camera_spec["sensor_kwargs"]["image_width"],
-                "image_height": camera_spec["sensor_kwargs"]["image_height"],
-            })
-            if camera_mode == "mount":
-                camera_metadata["mount"] = "base_link"
-        summary["camera"] = camera_metadata
-        with open(os.path.join(out_dir, "camera.json"), "w", encoding="utf-8") as handle:
-            json.dump(camera_metadata, handle, indent=2, ensure_ascii=False)
-        print(json.dumps({
-            "out_dir": os.path.abspath(out_dir),
-            "camera": camera_metadata,
-            "source": summary["source"],
-            "baseline_raw": summary["baseline_raw"],
-            "baseline_wbc": summary["baseline_wbc"],
-            "candidates": [{
-                "tag": item.get("tag"),
-                "status": item.get("status"),
-                "initial_state_legal": item.get("initial_state_legal"),
-                "delta_translation_m": item.get("delta_translation_m"),
-                "wbc": item.get("wbc"),
-            } for item in summary["candidates"]],
-        }, ensure_ascii=False, indent=2))
+    geom_path = os.path.abspath(args.dump_scene_geometry)
+    os.makedirs(os.path.dirname(geom_path), exist_ok=True)
+    with open(geom_path, "w", encoding="utf-8") as handle:
+        json.dump({"frame": int(args.start), "area_objects": geom_objects},
+                  handle, indent=2, ensure_ascii=False)
+
+
+def _store_cache(args: argparse.Namespace, out_dir: str, prepared: dict[str, Any]) -> None:
+    """把本次前摇产物写入缓存条目；``meta.json`` 由缓存层最后落盘。"""
+    digest = prepared.get("digest")
+    if digest is None or args.source_cache_dir is None:
+        return
+    source_npz = os.path.join(out_dir, SOURCE_NPZ_NAME)
+    if not os.path.isfile(source_npz):
+        return
+    source = load_source_path_npz(source_npz)
+    errors_path = os.path.join(out_dir, SOURCE_JSON_NAME)
+    if os.path.isfile(errors_path):
+        decoded = read_json(errors_path)
+        if isinstance(decoded, dict):
+            source.decode_errors = {str(key): float(value) for key, value in decoded.items()}
+    store_source_entry(
+        args.source_cache_dir, digest, source=source,
+        saver=lambda target: shutil.copy2(source_npz, os.path.join(target, SOURCE_NPZ_NAME)),
+        meta={"hdf5": os.path.abspath(args.hdf5), "start": int(args.start),
+              "end": int(args.end), "active_arm": str(args.active_arm),
+              "object": str(args.object), "box": str(args.box),
+              "source_mode": str(args.source_mode),
+              "prefix_ms": round(float(prepared.get("prefix_ms", 0.0)), 1)},
+    )
+    store_snapshot_entry(
+        args.source_cache_dir, digest, prepared["baseline_dump"],
+        frame=args.start)
+
+
+def _group_args(args: argparse.Namespace,
+                settings: dict[str, Any] | None) -> argparse.Namespace:
+    """把一个批清单分组解析成有效参数（未声明的键沿用命令行）。"""
+    effective = argparse.Namespace(**vars(args))
+    if settings is None:
+        if effective.out is None:
+            effective.out = time.strftime("outputs/runs/pnp_tabletop_augmented_%Y%m%d_%H%M%S")
+        return effective
+    effective.out = settings["out"]
+    for key in ("candidates_json", "tags"):
+        if settings.get(key) is not None:
+            setattr(effective, key, settings[key])
+    if "all" in settings:
+        effective.all = bool(settings["all"])
+    if "save_all_frames" in settings:
+        effective.save_all_frames = bool(settings["save_all_frames"])
+    if "skip_baseline" in settings:
+        effective.skip_baseline = bool(settings["skip_baseline"])
+    if "avoid_base_obstacles" in settings:
+        effective.avoid_base_obstacles = bool(settings["avoid_base_obstacles"])
+    if settings.get("qp_config") is not None:
+        effective.qp_config = settings["qp_config"]
+    return effective
+
+
+def _run_group(args: argparse.Namespace, effective: argparse.Namespace, env: Any,
+               runtime: Any, cameras: dict[str, Any], prepared: dict[str, Any],
+               camera_metadata: dict[str, Any],
+               candidates: list[dict] | None = None,
+               counter_from_json: str | None = None) -> dict[str, Any]:
+    """执行一组候选并把摘要写回该组目录。"""
+    out_dir = effective.out
+    counter = effective.counter
+    if effective.baseline_only:
+        candidates, counter = [], counter or "countertop_kelker_0"
+    elif candidates is None:
+        candidates, counter_from_json = _load_candidates(
+            effective.candidates_json, effective.tags, effective.all)
+    counter = counter or counter_from_json
+    if not effective.baseline_only and not counter:
+        raise SystemExit("候选 JSON 未给出支撑台面，且未传 --counter")
+    summary = run_pnp_augmentation(
+        env, runtime, prepared["baseline_dump"], prepared["actions"], candidates, out_dir,
+        args.object, args.box, args.board, counter,
+        prepared["source_pose"], prepared["source_orn"], args.settle_steps, cameras,
+        run_baseline=not effective.skip_baseline,
+        wait_steps=args.wait_steps,
+        cap_base_linear=args.cap_base_linear,
+        base_weight=args.base_weight, save_all_frames=effective.save_all_frames,
+        approach_replay=args.approach_replay,
+        track_left=not args.no_track_left,
+        track_right=not args.no_track_right,
+        lock_base=args.lock_base,
+        base_weight_cap=args.base_weight_cap,
+        waist_weight=args.waist_weight,
+        manipulability_weight=args.manipulability_weight,
+        qp_backend=args.qp_backend,
+        qp_preset=args.qp_preset,
+        qp_config_path=effective.qp_config,
+        active_arm=args.active_arm,
+        hdf5_states=prepared["hdf5_states"],
+        source_path_override=prepared["cache_source"],
+        avoid_base_obstacles=effective.avoid_base_obstacles,
+        base_radius_m=args.base_radius)
+    summary["camera"] = camera_metadata
+    if prepared.get("cache_source") is not None and args.source_mode == "hdf5_states":
+        # 缓存命中时没有 hdf5_states 可传，编排层会按 replay 记录；这里恢复真实模式。
+        summary["control"]["source_mode"] = "hdf5_states"
+    with open(os.path.join(out_dir, "camera.json"), "w", encoding="utf-8") as handle:
+        json.dump(camera_metadata, handle, indent=2, ensure_ascii=False)
+    return summary
+
+
+def _summary_payload(summary: dict[str, Any], out_dir: str,
+                     camera_metadata: dict[str, Any]) -> dict[str, Any]:
+    """把编排摘要裁剪成对外 JSON 结构。"""
+    return {
+        "out_dir": os.path.abspath(out_dir),
+        "camera": camera_metadata,
+        "source": summary["source"],
+        "baseline_raw": summary["baseline_raw"],
+        "baseline_wbc": summary["baseline_wbc"],
+        "candidates": [{
+            "tag": item.get("tag"),
+            "status": item.get("status"),
+            "initial_state_legal": item.get("initial_state_legal"),
+            "delta_translation_m": item.get("delta_translation_m"),
+            "wbc": item.get("wbc"),
+        } for item in summary["candidates"]],
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """解析参数、建环境并执行 PnP 候选增广（单组或批清单多组）。
+
+    输入: argv: 参数列表；None 时读 ``sys.argv``。
+    输出: 无返回值（推送到标准输出的 JSON 摘要即结果）。
+    失败行为:
+      · 运行目录已存在且非空、无可用相机、候选 JSON 缺 tag 时抛 ``SystemExit`` / ``ValueError``；
+        批清单下单组失败记录到该组 ``error`` 字段并继续，最终以非零退出码结束；
+        仿真异常原样上抛，并在 ``finally`` 里关闭环境。
+    """
+    args = _build_parser().parse_args(argv)
+
+    groups: list[tuple[str | None, dict[str, Any] | None]] = [(None, None)]
+    if args.batch_manifest:
+        manifest = load_batch_manifest(args.batch_manifest)
+        groups = [(group.name, manifest.resolved(group)) for group in manifest.groups]
+
+    # 建环境之前先把所有输出目录与候选校验一遍，避免白跑一次 140 s 冷启动。
+    planned: list[tuple[argparse.Namespace, list[dict] | None, str | None]] = []
+    for group_name, settings in groups:
+        effective = _group_args(args, settings)
+        if os.path.exists(effective.out) and os.listdir(effective.out):
+            raise SystemExit(f"运行目录已存在且非空，拒绝覆盖: {effective.out}")
+        candidates = None
+        counter_from_json = None
+        if not effective.baseline_only:
+            candidates, counter_from_json = _load_candidates(
+                effective.candidates_json, effective.tags, effective.all)
+            if not effective.counter and not counter_from_json:
+                raise SystemExit("候选 JSON 未给出支撑台面，且未传 --counter")
+        planned.append((effective, candidates, counter_from_json))
+    for effective, _, _ in planned:
+        os.makedirs(effective.out, exist_ok=False)
+
+    camera = _resolve_camera(args)
+    digest = _cache_digest(args)
+    results: list[dict[str, Any]] = []
+    with safe_simulation_shutdown(og):
+        env, _, _, _ = build_environment(
+            args.hdf5, review_camera=camera["review_camera"],
+            camera_specs=camera["camera_specs"])
+        cameras = external_cameras(env) if not camera["no_camera"] else {}
+        cameras = {name: sensor for name, sensor in cameras.items()
+                   if name in camera["camera_names"]}
+        if not camera["no_camera"] and not cameras:
+            raise SystemExit("没有可用展示相机，无法保留关键帧")
+        camera_metadata = _camera_metadata(args, camera, cameras)
+        session = SimulationSession(og=og, env=env, robot=env.scene.robots[0],
+                                    torch=torch, config={})
+        prepared = _prepare_scene(args, env, session, digest)
+        runtime = R1ProRobotRuntime(og, env, env.scene.robots[0], torch)
+        cold_start = {
+            "cache_enabled": digest is not None,
+            "cache_hit": bool(prepared["cache_hit"]),
+            "prefix_ms": round(float(prepared["prefix_ms"]), 1),
+            "cache_warnings": prepared["cache_warnings"],
+        }
+        store_failed = False
+        for index, (effective, group_candidates, counter_from_json) in enumerate(planned):
+            payload: dict[str, Any]
+            try:
+                summary = _run_group(args, effective, env, runtime, cameras,
+                                     prepared, camera_metadata, group_candidates,
+                                     counter_from_json)
+                payload = _summary_payload(summary, effective.out, camera_metadata)
+            except BaseException as exc:  # noqa: BLE001 - 单组失败不拖垮其余分组
+                if len(planned) == 1:
+                    raise
+                payload = {"out_dir": os.path.abspath(effective.out),
+                           "error": f"{type(exc).__name__}: {exc}"}
+                store_failed = True
+            results.append(payload)
+            if index == 0 and digest is not None and not prepared["cache_hit"]:
+                try:
+                    _store_cache(args, effective.out, prepared)
+                except Exception as exc:  # noqa: BLE001 - 缓存写失败不影响主流程
+                    cold_start["cache_warnings"].append(f"写入缓存失败: {exc}")
+            if len(planned) > 1:
+                # 同一进程内的后续分组复用同一份前摇，跳过再次回放源路径。
+                cold_start["warm_reuse"] = True
+                prepared["cache_source"] = prepared.get("cache_source") or _cached_source(
+                    args, digest, effective.out)
+
+    if len(results) == 1 and args.batch_manifest is None:
+        single = results[0]
+        single["cold_start"] = cold_start
+        print(json.dumps(single, ensure_ascii=False, indent=2))
+    else:
+        print(json.dumps({"cold_start": cold_start, "runs": results},
+                         ensure_ascii=False, indent=2))
+    if store_failed:
+        raise SystemExit(1)
+
+
+def _cached_source(args: argparse.Namespace, digest: str | None, out_dir: str) -> Any:
+    """同一进程内后续分组复用首组产出的源路径，避免重复回放。"""
+    source_npz = os.path.join(out_dir, SOURCE_NPZ_NAME)
+    if os.path.isfile(source_npz):
+        return load_source_path_npz(source_npz)
+    if digest is not None and args.source_cache_dir:
+        _, source = load_source_entry(args.source_cache_dir, digest, load_source_path_npz)
+        return source
+    return None
 
 
 if __name__ == "__main__":
