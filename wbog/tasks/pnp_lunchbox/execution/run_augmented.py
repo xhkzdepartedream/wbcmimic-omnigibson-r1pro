@@ -485,19 +485,19 @@ def main(argv: Sequence[str] | None = None) -> None:
                 prepared["cache_source"] = prepared.get("cache_source") or _cached_source(
                     args, digest, effective.out)
 
-    if len(results) == 1 and args.batch_manifest is None:
-        payload: dict[str, Any] = dict(results[0])
-        payload["cold_start"] = cold_start
-    else:
-        payload = {"cold_start": cold_start, "runs": results}
-    # 先落盘再打印：退出时 Kit 会接管/关闭标准输出，打印可能直接抛 BrokenPipeError。
-    write_json(os.path.join(results[0]["out_dir"], SUMMARY_NAME), payload)
-    try:
-        print(json.dumps(payload, ensure_ascii=False, indent=2, default=str), flush=True)
-    except Exception:  # noqa: BLE001 - 标准输出被关闭时忽略，汇总已经落盘
-        pass
-    if store_failed:
-        raise SystemExit(1)
+        if len(results) == 1 and args.batch_manifest is None:
+            payload: dict[str, Any] = dict(results[0])
+            payload["cold_start"] = cold_start
+        else:
+            payload = {"cold_start": cold_start, "runs": results}
+        # 必须在 with 内落盘：退出 with 时 og.shutdown() 会直接终止进程，之后的代码跑不到。
+        write_json(os.path.join(results[0]["out_dir"], SUMMARY_NAME), payload)
+        try:
+            print(json.dumps(payload, ensure_ascii=False, indent=2, default=str), flush=True)
+        except Exception:  # noqa: BLE001 - 标准输出被关闭时忽略，汇总已经落盘
+            pass
+        if store_failed:
+            raise SystemExit(1)
 
 
 def _cached_source(args: argparse.Namespace, digest: str | None, out_dir: str) -> Any:
