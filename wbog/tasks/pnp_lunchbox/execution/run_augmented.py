@@ -399,7 +399,7 @@ def _run_group(args: argparse.Namespace, effective: argparse.Namespace, env: Any
         avoid_arm_obstacles=effective.avoid_arm_obstacles,
         arm_obstacle_influence_m=args.arm_obstacle_influence_m,
         arm_obstacle_gain=args.arm_obstacle_gain,
-        arm_obstacle_radius_scale=args.arm_obstacle_radius_scale,
+        arm_obstacle_radius_scale=effective.arm_obstacle_radius_scale,
         gate_wait_steps=effective.gate_wait_steps)
     summary["camera"] = camera_metadata
     if prepared.get("cache_source") is not None and args.source_mode == "hdf5_states":
