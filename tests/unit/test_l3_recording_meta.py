@@ -47,6 +47,17 @@ SCENE = {
               "registry": {"system_registry": {}, "object_registry": {}}},
 }
 
+# 真实序列化 scene 的每个物体都在 state.registry.object_registry 里带一份状态，
+# merge_scene_files 的 validate_merged_scene 会强校验这一点。
+SCENE["state"]["registry"]["object_registry"] = {
+    name: {
+        "is_asleep": False,
+        "root_link": {"pos": [0.0, 0.0, 0.0], "ori": [0.0, 0.0, 0.0, 1.0]},
+        "non_kin": {},
+    }
+    for name in SCENE["objects_info"]["init_info"]
+}
+
 CONFIG = {
     "env": {"action_frequency": 30, "physics_frequency": 120},
     "scene": {"scene_model": "TestScene_int", "scene_file": "/old/abs/TestScene_int_task.json"},
