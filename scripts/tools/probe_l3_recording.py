@@ -151,6 +151,23 @@ def _entity_pose(env: Any, name: str) -> dict[str, Any] | None:
     return out
 
 
+def _aabb_bounds(obj: Any) -> tuple[Sequence[float], Sequence[float]]:
+    """取出物体的 AABB 上下界，兼容 ``(low, high)`` 元组与 ``.low/.high`` 属性。
+
+    输入: obj: 场景物体。
+    输出: ``(low, high)`` 两个三维序列。
+    失败行为: 两者都拿不到时抛 ``AttributeError``，不返回伪造边界。
+    """
+    bounds = getattr(obj, "aabb", None)
+    if bounds is None:
+        raise AttributeError(f"{getattr(obj, 'name', obj)} 没有 aabb")
+    if isinstance(bounds, (tuple, list)) and len(bounds) == 2:
+        low, high = bounds
+    else:
+        low, high = getattr(bounds, "low"), getattr(bounds, "high")
+    return ([float(item) for item in low], [float(item) for item in high])
+
+
 def _aabb_of(obj: Any) -> dict[str, Any] | None:
     """取物体世界 AABB 的上下界。
 
@@ -452,6 +469,11 @@ def _measure_state_restore(og: Any, session: Any, runtime: Any, states: Any, fra
                 np.count_nonzero(mismatch & binary_mask))
             entry["state_alignment"]["numeric_max_abs_diff"] = (
                 float(np.max(diff[~binary_mask])) if np.any(~binary_mask) else 0.0)
+            numeric_idx = np.where(mismatch & ~binary_mask)[0][:5]
+            entry["state_alignment"]["numeric_mismatches"] = [
+                {"index": int(idx), "recorded": float(recorded[idx]), "dumped": float(dumped[idx])}
+                for idx in numeric_idx
+            ]
         session.og.sim.step()
         stepped_objects = {name: _entity_pose(session.env, name) for name in focus}
         entry["direct_step"] = _summarize_reading(
@@ -599,9 +621,12 @@ def _measure_obstacles(env: Any, robot: Any, focus: Sequence[str], frame: int,
     result: dict[str, Any] = {
         "frame": int(frame),
         "planar": {
-            "count": int(planar.get("counts", {}).get("kept", len(planar.get("boxes", [])))),
+            "count": int(planar.get("counts", {}).get("kept", 0)),
             "counts": _json_ready(planar.get("counts", {})),
-            "boxes": _json_ready(planar.get("boxes", [])),
+            "boxes": [{"name": str(getattr(item, "name", "")),
+                       "min_xy": _json_ready(getattr(item, "min_xy", None)),
+                       "max_xy": _json_ready(getattr(item, "max_xy", None))}
+                      for item in planar.get("obstacles", [])],
             "base_xy": _json_ready(planar.get("base_xy")),
         },
         "spatial": {
@@ -616,12 +641,13 @@ def _measure_obstacles(env: Any, robot: Any, focus: Sequence[str], frame: int,
         try:
             obj_a = env.scene.object_registry("name", first)
             obj_b = env.scene.object_registry("name", second)
-            center = np.asarray(obj_a.aabb.center.tolist(), dtype=float).reshape(-1)[:2]
+            low_a, high_a = _aabb_bounds(obj_a)
+            low_b, high_b = _aabb_bounds(obj_b)
+            center = (np.asarray(low_a, dtype=float) + np.asarray(high_a, dtype=float)) / 2.0
             result["relation"] = {
                 "pair": [first, second],
                 "xy_surface_distance_m": float(aabb_xy_surface_distance(
-                    center, np.asarray(obj_b.aabb.low.tolist(), dtype=float).reshape(-1)[:2],
-                    np.asarray(obj_b.aabb.high.tolist(), dtype=float).reshape(-1)[:2])),
+                    center[:2], np.asarray(low_b, dtype=float)[:2], np.asarray(high_b, dtype=float)[:2])),
             }
         except Exception as exc:  # noqa: BLE001 - 关系计算失败只记录原因
             result["relation"] = {"pair": [first, second], "error": repr(exc)}
@@ -694,6 +720,7 @@ def _measure_decode(actions: Any, states: Any, runtime: Any, session: Any, og: A
     sampled = sorted(set(sampled))
 
     errors = {arm: {"translation_m": [], "rotation_deg": []} for arm in arms}
+    held_series: dict[str, list[dict[str, Any]]] = {arm: [] for arm in arms}
     base_samples: list[dict[str, Any]] = []
     for frame in sampled:
         data = read_frame(int(frame))
@@ -707,6 +734,12 @@ def _measure_decode(actions: Any, states: Any, runtime: Any, session: Any, og: A
             position_m, rotation_rad = end_effector_error(reading["eef"][arm], targets[arm])
             errors[arm]["translation_m"].append(float(position_m))
             errors[arm]["rotation_deg"].append(float(np.degrees(rotation_rad)))
+        held_now = getattr(session.robot, "_ag_obj_in_hand", {}) or {}
+        for arm in arms:
+            arm_held = held_now.get(arm) if isinstance(held_now, Mapping) else held_now
+            names = sorted(_held_names(arm_held))
+            if names and (not held_series[arm] or held_series[arm][-1]["held"] != names):
+                held_series[arm].append({"frame": int(frame), "held": names})
         base_samples.append({
             "frame": int(frame),
             "x": float(pose["translation"][0]),
@@ -750,6 +783,7 @@ def _measure_decode(actions: Any, states: Any, runtime: Any, session: Any, og: A
         "start": _summarize_reading(head, focus),
         "end": _summarize_reading(tail, focus),
         "held_scan": held_scan,
+        "held_spans": held_series,
     }
 
 
