@@ -231,9 +231,9 @@ class PhaseEventTests(unittest.TestCase):
 
 
 class ObstacleSectionTests(unittest.TestCase):
-    """`extract_planar_obstacles` 返回对象列表而非 boxes，关系距离也不能碰 `.center`。"""
+    """`extract_planar_obstacles` 返回对象列表，spatial 返回 obstacles，关系距离也不能碰 `.center`。"""
 
-    def _patch(self, planar_objects, spatial_boxes):
+    def _patch(self, planar_objects, spatial_obstacles):
         import wbog.runtime.sim.scene_obstacles as real
 
         planar_item = type("Planar", (), {"name": "bookcase_0", "min_xy": (3.9, 10.1),
@@ -244,7 +244,8 @@ class ObstacleSectionTests(unittest.TestCase):
                                             "base_xy": [5.25, 11.61],
                                             "counts": {"kept": len(planar_objects)}}),
             mock.patch.object(real, "extract_spatial_obstacles",
-                              return_value={"boxes": spatial_boxes, "counts": {"kept": len(spatial_boxes)}}),
+                              return_value={"obstacles": spatial_obstacles,
+                                            "counts": {"kept": len(spatial_obstacles)}}),
         )
 
     def test_planar_serialized_and_relation_uses_bounds(self):
@@ -259,8 +260,8 @@ class ObstacleSectionTests(unittest.TestCase):
             result = PROBE._measure_obstacles(session.env, session.robot, ["task_plate", "countertop"],
                                              frame=0, read_frame=lambda frame: None,
                                              relation="task_plate:countertop")
-        self.assertEqual(len(result["planar"]["boxes"]), 3)
-        self.assertEqual(result["planar"]["boxes"][0]["min_xy"], [3.9, 10.1])
+        self.assertEqual(len(result["planar"]["aabbs"]), 3)
+        self.assertEqual(result["planar"]["aabbs"][0]["min_xy"], [3.9, 10.1])
         self.assertNotIn("relation_error", result)
         self.assertGreater(result["relation"]["xy_surface_distance_m"], 0.0)
         self.assertEqual(result["spatial"]["count"], 1)

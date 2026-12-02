@@ -177,13 +177,13 @@ def _aabb_of(obj: Any) -> dict[str, Any] | None:
     """
     import numpy as np
 
-    box = getattr(obj, "aabb", None)
-    if box is None:
+    bounds = getattr(obj, "aabb", None)
+    if bounds is None:
         return None
-    if hasattr(box, "low") and hasattr(box, "high"):
-        raw_low, raw_high = box.low, box.high
-    elif isinstance(box, (tuple, list)) and len(box) == 2:
-        raw_low, raw_high = box
+    if hasattr(bounds, "low") and hasattr(bounds, "high"):
+        raw_low, raw_high = bounds.low, bounds.high
+    elif isinstance(bounds, (tuple, list)) and len(bounds) == 2:
+        raw_low, raw_high = bounds
     else:
         return None
     low = np.asarray(raw_low.tolist() if hasattr(raw_low, "tolist") else raw_low, dtype=float).reshape(-1)[:3]
@@ -618,30 +618,39 @@ def _measure_obstacles(env: Any, robot: Any, focus: Sequence[str], frame: int,
     read_frame(int(frame))
     planar = extract_planar_obstacles(env, robot=robot)
     spatial = extract_spatial_obstacles(env, robot=robot)
-    boxes: dict[str, Any] = {}
+    focus_aabbs: dict[str, Any] = {}
     for name in focus:
         try:
             obj = env.scene.object_registry("name", name)
         except Exception:  # noqa: BLE001 - 物体不存在记为 None
             obj = None
-        boxes[name] = None if obj is None else _aabb_of(obj)
+        focus_aabbs[name] = None if obj is None else _aabb_of(obj)
     result: dict[str, Any] = {
         "frame": int(frame),
         "planar": {
             "count": int(planar.get("counts", {}).get("kept", 0)),
             "counts": _json_ready(planar.get("counts", {})),
-            "boxes": [{"name": str(getattr(item, "name", "")),
+            "aabbs": [{"name": str(getattr(item, "name", "")),
                        "min_xy": _json_ready(getattr(item, "min_xy", None)),
                        "max_xy": _json_ready(getattr(item, "max_xy", None))}
                       for item in planar.get("obstacles", [])],
             "base_xy": _json_ready(planar.get("base_xy")),
         },
         "spatial": {
-            "count": len(spatial.get("boxes", [])),
+            "count": len(spatial.get("obstacles", [])),
             "counts": _json_ready(spatial.get("counts", {})),
-            "boxes": _json_ready(spatial.get("boxes", [])),
+            "aabbs": [
+                {"name": str(item.get("name", "")),
+                 "low": _json_ready(item.get("low")),
+                 "high": _json_ready(item.get("high"))}
+                if isinstance(item, dict) else
+                {"name": str(getattr(item, "name", "")),
+                 "low": _json_ready(getattr(item, "low", None)),
+                 "high": _json_ready(getattr(item, "high", None))}
+                for item in spatial.get("obstacles", [])
+            ],
         },
-        "focus_aabb": boxes,
+        "focus_aabb": focus_aabbs,
     }
     if relation and ":" in relation:
         first, second = [item.strip() for item in relation.split(":", 1)]
