@@ -163,8 +163,14 @@ def _aabb_of(obj: Any) -> dict[str, Any] | None:
     box = getattr(obj, "aabb", None)
     if box is None:
         return None
-    low = np.asarray(box.low.tolist() if hasattr(box.low, "tolist") else box.low, dtype=float).reshape(-1)[:3]
-    high = np.asarray(box.high.tolist() if hasattr(box.high, "tolist") else box.high, dtype=float).reshape(-1)[:3]
+    if hasattr(box, "low") and hasattr(box, "high"):
+        raw_low, raw_high = box.low, box.high
+    elif isinstance(box, (tuple, list)) and len(box) == 2:
+        raw_low, raw_high = box
+    else:
+        return None
+    low = np.asarray(raw_low.tolist() if hasattr(raw_low, "tolist") else raw_low, dtype=float).reshape(-1)[:3]
+    high = np.asarray(raw_high.tolist() if hasattr(raw_high, "tolist") else raw_high, dtype=float).reshape(-1)[:3]
     return {"low": low.tolist(), "high": high.tolist()}
 
 
@@ -405,6 +411,19 @@ def _measure_state_restore(og: Any, session: Any, runtime: Any, states: Any, fra
         entry: dict[str, Any] = {}
         reading = read_frame(int(frame))
         entry["direct"] = _summarize_reading(reading, focus)
+        dumped = np.asarray(og.sim.dump_state(serialized=True).tolist(), dtype=float).reshape(-1)
+        recorded = np.asarray(states[frame], dtype=float).reshape(-1)
+        common = min(dumped.size, recorded.size)
+        entry["state_alignment"] = {
+            "recorded_len": int(recorded.size),
+            "env_len": int(dumped.size),
+            "common_prefix_max_abs_diff": (float(np.max(np.abs(dumped[:common] - recorded[:common])))
+                                          if common else None),
+            "recorded_only_tail_abs_sum": (float(np.abs(recorded[common:]).sum())
+                                          if recorded.size > common else 0.0),
+            "env_only_tail_abs_sum": (float(np.abs(dumped[common:]).sum())
+                                      if dumped.size > common else 0.0),
+        }
         session.og.sim.step()
         stepped_objects = {name: _entity_pose(session.env, name) for name in focus}
         entry["direct_step"] = _summarize_reading(
@@ -433,13 +452,14 @@ def _summarize_reading(reading: Mapping[str, Any], focus: Sequence[str]) -> dict
     """
     robot_state = reading.get("robot_state")
     base = _pose_summary(reading["reading"]["T_world_base"])
-    out = {"base": base, "q_deg": {}, "objects": {}}
-    if robot_state is not None:
-        q = getattr(robot_state, "q", None)
-        if q is not None:
-            import numpy as np
+    out = {"base": base, "q_deg": [], "objects": {}}
+    import numpy as np
 
-            out["q_deg"] = np.degrees(np.asarray(q, dtype=float)).round(4).tolist()
+    q = getattr(robot_state, "q", None) if robot_state is not None else None
+    if q is None:
+        q = reading["reading"].get("q")
+    if q is not None:
+        out["q_deg"] = np.degrees(np.asarray(q, dtype=float)).reshape(-1).round(4).tolist()
     for name in focus:
         out["objects"][name] = reading.get("objects", {}).get(name)
     return out
@@ -644,7 +664,8 @@ def _measure_decode(actions: Any, states: Any, runtime: Any, session: Any, og: A
                     held = getattr(session.robot, "_ag_obj_in_hand", {}) or {}
                     flags.append({"frame": int(frame),
                                   "held": _json_ready(sorted(
-                                      str(name) for entry in held.values() for name in entry))})
+                                      str(name) for entry in held.values()
+                                      for name in (entry or ())))})
                 held_scan[arm][f"{key}@{center}"] = flags
     return {
         "events": events,
