@@ -248,9 +248,10 @@ def run_pnp_augmentation(
         baseline_dir = os.path.join(out_dir, "baseline_wbc")
         os.makedirs(baseline_dir, exist_ok=True)
         og.sim.load_state(copy.deepcopy(baseline_dump), serialized=False)
+        baseline_flush = 0
         if cameras:
             # 恢复初态只写物理，不刷新 RTX 管线；先冲一次渲染，首帧才是本轨迹画面。
-            record["render_flush_passes"] = flush_render_pipeline(og)
+            baseline_flush = flush_render_pipeline(og)
         summary["baseline_wbc"] = run_controller_trajectory(
             env, runtime, source, source.targets, baseline_dir,
             object_name, box_name, cameras,
@@ -266,6 +267,8 @@ def run_pnp_augmentation(
             base_obstacle_influence_m=base_obstacle_influence_m,
             base_obstacle_gain=base_obstacle_gain)
         summary["baseline_wbc"]["control_dt"] = 1.0 / 30.0
+        if cameras:
+            summary["baseline_wbc"]["render_flush_passes"] = baseline_flush
 
     for candidate in candidates:
         tag = candidate["tag"]
