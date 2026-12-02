@@ -188,15 +188,16 @@ def run_pnp_augmentation(
             fixed_only=False,
             min_top_z_m=0.05)
         arm_obstacles = extraction3d["obstacles"]
-        # 抓/放窗口只豁免活动臂手背球体与支撑面（台面/砧板），肘腕与闲置臂全程受 3D 气囊保护。
-        hand_sphere = f"{str(active_arm).strip().lower()}_hand_back"
-        grasp_step = source.grasp_step if source.grasp_step is not None else 0
-        release_step = source.release_step if source.release_step is not None else 0
-        support_windows = [(max(0, (source.close_start or 0) - 3), grasp_step + 6),
-                           (max(0, release_step - 3), release_step + 6)]
+        # 支撑面（台面/砧板）对**活动臂全部球体**全程豁免：抓取本来就要把手腕/手背压到支撑面上，
+        # 3D 气囊若在贴近支撑面时拦截，夹爪会被顶在半空，门控只能空等、抓取直接落空。
+        # 支撑面对**闲置臂**仍然生效（防止底盘大位移把闲置手拖进台面）。
+        arm_prefix = f"{str(active_arm).strip().lower()}_"
+        active_spheres = tuple(
+            spec["name"] for spec in guard_spheres if str(spec["name"]).startswith(arm_prefix))
+        full_window = [(0, 10**6)]
         arm_obstacle_exempt = {
-            str(name): {"windows": support_windows, "spheres": (hand_sphere,)}
-            for name in (board_name, counter_name) if name
+            str(name): {"windows": full_window, "spheres": active_spheres}
+            for name in (board_name, counter_name) if name and active_spheres
         }
         arm_avoidance = {
             "enabled": True,
