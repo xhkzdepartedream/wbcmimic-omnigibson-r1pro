@@ -217,6 +217,17 @@ def _plan(args: argparse.Namespace, meta: Any) -> dict[str, Any]:
     }
 
 
+def _write_report(out_path: Path, report: Mapping[str, Any]) -> None:
+    """把当前报告落盘，使分段执行中途失败也留下已得数据。
+
+    输入: out_path: 输出 JSON 路径；report: 已填充的报告字典。
+    输出: 无返回值，副作用是覆盖写出 JSON。
+    失败行为: 磁盘写入异常原样抛出（写不出产物视为失败）。
+    """
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(_json_ready(report), ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """执行探针并把 JSON 写入 ``--out``。
 
@@ -257,12 +268,13 @@ def _run_probe(args: argparse.Namespace, meta: Any, plan: Mapping[str, Any], rep
     """
     import numpy as np
 
-    from wbog.data.storage.behavior_hdf5_demonstrations import load_hdf5_episode_arrays
+    from wbog.data.storage.behavior_hdf5_demonstrations import load_hdf5_episode_states
     from wbog.runtime.sim.l3_recording_env import create_l3_session, missing_object_classes
     from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown
     from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
 
-    actions, states = load_hdf5_episode_arrays(args.recording, 0, meta.frames - 1, demo=args.demo)
+    # 逐帧状态按 state_size 截断：R05 的 1930/1949 两种维度都只能按当时维度回灌。
+    actions, states = load_hdf5_episode_states(args.recording, 0, meta.frames, demo=args.demo)
     camera_specs = [] if args.camera == "none" else None
     missing_classes = missing_object_classes(meta.scene)
     started = time.time()
@@ -285,6 +297,7 @@ def _run_probe(args: argparse.Namespace, meta: Any, plan: Mapping[str, Any], rep
             "config_objects_cleared": config.get("objects") == [],
         },
     }
+    _write_report(Path(plan["out"]), report)
     runtime = R1ProRobotRuntime(session.og, session.env, session.robot, session.torch)
     og, env = session.og, session.env
     env_state_dim = int(np.asarray(og.sim.dump_state(serialized=True).tolist()).reshape(-1).size)
@@ -309,24 +322,45 @@ def _run_probe(args: argparse.Namespace, meta: Any, plan: Mapping[str, Any], rep
             objects = {name: _entity_pose(env, name) for name in focus}
             return {"reading": reading, "robot_state": robot_state, "objects": objects}
 
-        report["state_restore"] = _measure_state_restore(
+        out_path = Path(plan["out"])
+
+        def run_section(name: str, measure: Any) -> None:
+            """执行一个测量段：失败只记录 traceback 与已得数据，不中断后续段落。
+
+            输入: name: 报告字段名；measure: 无参可调用对象。
+            输出: 无返回值，副作用是填充 ``report[name]`` 并落盘。
+            失败行为: 段内异常被捕获成 ``{"error": traceback}`` 后继续。
+            """
+            try:
+                report[name] = measure()
+            except Exception:  # noqa: BLE001 - 单段失败不能丢掉已得数据
+                report[name] = {"error": traceback.format_exc()}
+                print(f"[probe] 段落 {name} 失败，已记录 traceback")
+            _write_report(out_path, report)
+
+        run_section("state_restore", lambda: _measure_state_restore(
             og, session, runtime, states, plan["restore_frames"], plan["replay_stride"],
-            focus, read_frame, env_state_dim) if not args.no_restore else {"skipped": True}
+            focus, read_frame, env_state_dim) if not args.no_restore else {"skipped": True})
 
-        if args.no_obstacles:
-            report["obstacles"] = {"skipped": True}
-        else:
-            report["obstacles"] = _measure_obstacles(env, session.robot, focus,
-                                                     int(args.obstacle_frame), read_frame,
-                                                     args.relation)
+        run_section("obstacles", lambda: {"skipped": True} if args.no_obstacles else _measure_obstacles(
+            env, session.robot, focus, int(args.obstacle_frame), read_frame, args.relation))
 
-        if args.no_decode:
-            report["decode"] = {"skipped": True}
-        else:
-            report["decode"] = _measure_decode(actions, states, runtime, session, og, start, end,
-                                               int(args.decode_stride), focus, read_frame)
+        def decode_and_compact() -> dict[str, Any]:
+            """解码窗口动作并顺带算出紧凑化窗口与压缩后帧数。
+
+            输入: 无。
+            输出: 解码段结果字典（并在报告里写入 ``compaction``）。
+            失败行为: 解码异常向上抛出，由 ``run_section`` 记录。
+            """
+            if args.no_decode:
+                return {"skipped": True}
+            decoded = _measure_decode(actions, states, runtime, session, og, start, end,
+                                      int(args.decode_stride), focus, read_frame)
             report["compaction"] = _measure_compaction(
-                actions, start, end, report["decode"].get("events", {}), meta)
+                actions, start, end, decoded.get("events", {}), meta)
+            return decoded
+
+        run_section("decode", decode_and_compact)
 
         _ = env  # 保留句柄，供调试时观察；不额外做关闭动作。
     return
