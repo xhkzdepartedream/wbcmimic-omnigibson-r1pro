@@ -391,7 +391,8 @@ def run_controller_trajectory(
     ``{"windows": [...], "spheres": (...)}`` 时只豁免列出的球体（肘/腕与闲置臂球体始终受保护）。
 
     ``gate_wait_steps`` 大于 0 时，对 ``gate_steps`` 中的每个关键步先检查活动臂到位情况，
-    已达标 0 额外步放行，未达标就地伺服至多该步数再放行，统计写入 ``gate_waits``。
+    已达标 0 额外步放行，未达标就地伺服至多该步数，随后**仍正常执行该帧**（伺服只用于补足到位，
+    不替代该帧），统计写入 ``gate_waits``。
     """
     by_name = {obj.name: obj for obj in env.scene.objects}
     sand, box = by_name[object_name], by_name.get(box_name)
@@ -676,13 +677,14 @@ def run_controller_trajectory(
                 break
             gate_hit = gate_wait_steps > 0 and index in gate_set and executed > 0
             if gate_hit:
+                # 门控只做「闭爪/开爪前的原地伺服」，伺服完仍执行当前帧；
+                # 若在此直接 continue，整条轨迹会平移一帧（实测 grasp/release 从 328/662 变 327/660）。
                 pre_value = source.gripper[index - 1] if index > 0 else source.gripper[index]
                 stats = converge(command_targets[index, 0], command_targets[index, 1],
                                  pre_value, index, budget=int(gate_wait_steps), allow_zero=True)
                 stats["step"] = int(index)
                 gate_waits.append(stats)
-                continue
-            if (not gate_hit and wait_steps > 0 and source.release_step is not None
+            elif (wait_steps > 0 and source.release_step is not None
                     and index == source.release_step - 1):
                 pre_release_wait = converge(
                     command_targets[index, 0], command_targets[index, 1], source.gripper[index], index)
