@@ -33,11 +33,14 @@ SCENE = {
     },
     "objects_info": {
         "init_info": {
-            "Robot": {"class_module": "omnigibson.robots", "class_name": "Robot", "args": {"name": "Robot"}},
+            "Robot": {"class_module": "omnigibson.robots", "class_name": "Robot",
+                      "args": {"name": "Robot", "category": "agent", "model": "r1pro", "in_rooms": []}},
             "countertop_x": {"class_module": "omnigibson.objects", "class_name": "DatasetObject",
-                             "args": {"name": "countertop_x", "category": "countertop"}},
+                             "args": {"name": "countertop_x", "category": "countertop",
+                                      "model": "abcx", "in_rooms": ["kitchen"], "scale": [1.0, 1.0, 1.0]}},
             "task_plate": {"class_module": "omnigibson.objects", "class_name": "DatasetObject",
-                           "args": {"name": "task_plate", "category": "plate"}},
+                           "args": {"name": "task_plate", "category": "plate",
+                                    "model": "plated", "in_rooms": ["kitchen"], "scale": [1.0, 1.0, 1.0]}},
         }
     },
     "state": {"pos": [0.0, 0.0, 0.0], "ori": [0.0, 0.0, 0.0, 1.0],
