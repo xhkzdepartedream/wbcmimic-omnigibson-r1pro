@@ -10,6 +10,7 @@ import json
 import tempfile
 import unittest
 from dataclasses import replace
+from unittest import mock
 from pathlib import Path
 
 import h5py
@@ -68,11 +69,13 @@ CONFIG = {
 
 
 def _write_recording(path: Path, *, frames: int = 6, drop_attrs: tuple[str, ...] = (),
-                     demo: str = "demo_0", action_dim: int = 23, state_dim: int = 1949) -> None:
-    """写出一段结构等价于真实 L3 录制的最小 HDF5。"""
+                     demo: str = "demo_0", action_dim: int = 23, state_dim: int = 1949,
+                     scene: dict | None = None) -> None:
+    """写出一段结构等价于真实 L3 录制的最小 HDF5（``scene`` 可替换内嵌场景声明）。"""
     with h5py.File(path, "w") as handle:
         data = handle.create_group("data")
-        for name, payload in (("scene_file", SCENE), ("config", CONFIG)):
+        for name, payload in (("scene_file", SCENE if scene is None else scene),
+                              ("config", CONFIG)):
             if name not in drop_attrs:
                 data.attrs[name] = json.dumps(payload)
         data.attrs["n_episodes"] = 1
@@ -202,3 +205,114 @@ class BuildConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _scene_with_missing_class() -> dict:
+    """造一份带缺失物体类的 scene：``dishwasher_x`` 指向本机不存在的 ``mmb_sim``。
+
+    输入: 无。
+    输出: 独立深拷贝的 scene 字典，其余字段与 ``SCENE`` 一致。
+    失败行为: 不抛异常。
+    """
+    scene = json.loads(json.dumps(SCENE))
+    scene["objects_info"]["init_info"]["dishwasher_x"] = {
+        "class_module": "mmb_sim.scenes.dishwasher",
+        "class_name": "R05XlmierDishwasher",
+        "args": {"name": "dishwasher_x", "category": "dishwasher", "model": "xlmier",
+                 "in_rooms": ["kitchen"], "fixed_base": True, "scale": [1.0, 1.0, 1.0]},
+    }
+    scene["state"]["registry"]["object_registry"]["dishwasher_x"] = {
+        "is_asleep": False,
+        "root_link": {"pos": [0.0, 0.0, 0.0], "ori": [0.0, 0.0, 0.0, 1.0]},
+        "non_kin": {},
+    }
+    return scene
+
+
+def _fake_importable(available: set[str]):
+    """造一个只认给定模块名的 ``_module_importable`` 替身。
+
+    输入: available: 视为可导入的模块名集合。
+    输出: 接受单个模块名、返回布尔值的函数。
+    失败行为: 不抛异常。
+    """
+    def _probe(module: str) -> bool:
+        return str(module) in available
+    return _probe
+
+
+BASE_AVAILABLE = {"omnigibson.objects", "omnigibson.robots.robot",
+                  "omnigibson.objects.dataset_object"}
+
+
+class MissingObjectClassTests(unittest.TestCase):
+    """缺失物体类的探测与 opt-in 替换。"""
+
+    def test_missing_object_classes_lists_unimportable(self) -> None:
+        from wbog.runtime.sim import l3_recording_env as module
+
+        scene = _scene_with_missing_class()
+        with mock.patch.object(module, "_module_importable", _fake_importable(BASE_AVAILABLE)):
+            missing = module.missing_object_classes(scene)
+        self.assertEqual(missing, {"dishwasher_x": "mmb_sim.scenes.dishwasher"})
+
+    def test_missing_object_classes_empty_when_all_available(self) -> None:
+        from wbog.runtime.sim import l3_recording_env as module
+
+        scene = _scene_with_missing_class()
+        available = BASE_AVAILABLE | {"mmb_sim.scenes.dishwasher"}
+        with mock.patch.object(module, "_module_importable", _fake_importable(available)):
+            self.assertEqual(module.missing_object_classes(scene), {})
+
+    def test_sanitize_substitutes_missing_class(self) -> None:
+        from wbog.runtime.sim import l3_recording_env as module
+
+        scene = _scene_with_missing_class()
+        with mock.patch.object(module, "_module_importable", _fake_importable(BASE_AVAILABLE)):
+            clean = module._sanitize_scene_file(scene, include_robots=True,
+                                               substitute_missing_classes=True)
+        entry = clean["objects_info"]["init_info"]["dishwasher_x"]
+        self.assertEqual(entry["class_module"], module.DATASET_OBJECT_CLASS_MODULE)
+        self.assertEqual(entry["class_name"], module.DATASET_OBJECT_CLASS_NAME)
+        self.assertEqual(entry["args"]["model"], "xlmier")
+        kept = clean["objects_info"]["init_info"]["countertop_x"]
+        self.assertEqual(kept["class_module"], "omnigibson.objects")
+        self.assertIn("dishwasher_x", clean["state"]["registry"]["object_registry"])
+
+    def test_sanitize_keeps_missing_class_by_default(self) -> None:
+        from wbog.runtime.sim import l3_recording_env as module
+
+        scene = _scene_with_missing_class()
+        with mock.patch.object(module, "_module_importable", _fake_importable(BASE_AVAILABLE)):
+            clean = module._sanitize_scene_file(scene, include_robots=True)
+        entry = clean["objects_info"]["init_info"]["dishwasher_x"]
+        self.assertEqual(entry["class_module"], "mmb_sim.scenes.dishwasher")
+
+    def test_sanitize_requires_fallback_available(self) -> None:
+        from wbog.runtime.sim import l3_recording_env as module
+
+        scene = _scene_with_missing_class()
+        with mock.patch.object(module, "_module_importable",
+                               _fake_importable({"omnigibson.objects"})):
+            with self.assertRaises(ValueError):
+                module._sanitize_scene_file(scene, include_robots=True,
+                                            substitute_missing_classes=True)
+
+    def test_build_environment_config_substitutes(self) -> None:
+        scene = _scene_with_missing_class()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "recording.hdf5"
+            _write_recording(path, scene=scene)
+            meta = read_l3_recording_scene(path)
+            from wbog.runtime.sim import l3_recording_env as module
+
+            with mock.patch.object(module, "_module_importable",
+                                   _fake_importable(BASE_AVAILABLE)):
+                config = build_l3_environment_config(meta, camera_specs=[],
+                                                     substitute_missing_classes=True)
+        embedded = config["scene"]["scene_file"]
+        entry = embedded["objects_info"]["init_info"]["dishwasher_x"]
+        self.assertEqual(entry["class_module"], "omnigibson.objects.dataset_object")
+        self.assertEqual(sorted(embedded["objects_info"]["init_info"]),
+                         sorted(scene["objects_info"]["init_info"]))
+        self.assertEqual(embedded["objects_info"]["init_info"]["Robot"]["class_name"], "Robot")

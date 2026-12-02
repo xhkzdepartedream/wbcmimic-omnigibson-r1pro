@@ -185,6 +185,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-decode", action="store_true", help="跳过解码段")
     parser.add_argument("--no-restore", action="store_true", help="跳过状态恢复对比")
     parser.add_argument("--no-obstacles", action="store_true", help="跳过障碍预览")
+    parser.add_argument("--allow-class-substitution", action="store_true",
+                        help="本机缺失的物体类替换为 DatasetObject（默认照原样重建）")
     parser.add_argument("--dry-run", action="store_true", help="只读元信息并打印计划，不建仿真")
     return parser
 
@@ -211,6 +213,7 @@ def _plan(args: argparse.Namespace, meta: Any) -> dict[str, Any]:
         },
         "out": str(Path(args.out).resolve()),
         "camera": args.camera,
+        "allow_class_substitution": bool(args.allow_class_substitution),
     }
 
 
@@ -255,14 +258,16 @@ def _run_probe(args: argparse.Namespace, meta: Any, plan: Mapping[str, Any], rep
     import numpy as np
 
     from wbog.data.storage.behavior_hdf5_demonstrations import load_hdf5_episode_arrays
-    from wbog.runtime.sim.l3_recording_env import create_l3_session
+    from wbog.runtime.sim.l3_recording_env import create_l3_session, missing_object_classes
     from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown
     from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
 
     actions, states = load_hdf5_episode_arrays(args.recording, 0, meta.frames - 1, demo=args.demo)
     camera_specs = [] if args.camera == "none" else None
+    missing_classes = missing_object_classes(meta.scene)
     started = time.time()
-    session, config = create_l3_session(meta, camera_specs=camera_specs)
+    session, config = create_l3_session(meta, camera_specs=camera_specs,
+                                        substitute_missing_classes=bool(args.allow_class_substitution))
     report["environment"] = {
         "build_seconds": round(time.time() - started, 3),
         "robot_count": len(getattr(session.env.scene, "robots", []) or []),
@@ -270,6 +275,9 @@ def _run_probe(args: argparse.Namespace, meta: Any, plan: Mapping[str, Any], rep
                          (getattr(session.env.scene, "robots", []) or [])],
         "scene_objects_loaded": len(getattr(session.env.scene, "objects", []) or []),
         "config_robots": [dict(item) for item in config.get("robots") or []],
+        "missing_object_classes": dict(sorted(missing_classes.items())),
+        "class_substitution": bool(args.allow_class_substitution),
+        "substituted_objects": sorted(missing_classes) if args.allow_class_substitution else [],
         "config_compat": {
             "robot_has_type_key": ["type" in item for item in config.get("robots") or []],
             "scene_file_is_embedded": isinstance(config.get("scene", {}).get("scene_file"), Mapping),

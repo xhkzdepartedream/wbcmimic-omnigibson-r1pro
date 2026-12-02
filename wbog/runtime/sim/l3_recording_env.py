@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
@@ -149,6 +150,37 @@ def read_l3_recording_scene(recording_path: str, demo: str = "demo_0") -> L3Reco
 
 _ROBOT_CLASS_MODULE_PREFIX = "omnigibson.robots"
 _ROBOT_CLASS_NAME = "Robot"
+DATASET_OBJECT_CLASS_MODULE = "omnigibson.objects.dataset_object"
+DATASET_OBJECT_CLASS_NAME = "DatasetObject"
+
+
+def _module_importable(module: str) -> bool:
+    """判断模块是否能在当前解释器里被导入（不真的执行导入）。
+
+    输入: module: 形如 ``mmb_sim.scenes.dishwasher`` 的点分模块名。
+    输出: 可导入为 True；父包缺失或名字非法为 False。
+    失败行为: 不抛异常，导入探测本身的异常一律视为不可导入。
+    """
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, AttributeError, ValueError):
+        return False
+
+
+def missing_object_classes(scene: Mapping[str, Any]) -> dict[str, str]:
+    """列出内嵌 scene 里 class_module 在本机无法导入的物体。
+
+    输入: 内嵌 scene 序列化字典。
+    输出: ``{物体名: class_module}``，按物体名校验；全部可导入时为空字典。
+    失败行为: 不抛异常；缺 ``objects_info`` 时返回空字典。
+    """
+    entries = (scene.get("objects_info") or {}).get("init_info") or {}
+    missing: dict[str, str] = {}
+    for name, entry in entries.items():
+        module = str(entry.get("class_module") or "")
+        if module and not _module_importable(module):
+            missing[name] = module
+    return missing
 
 
 def _is_robot_entry(entry: Mapping[str, Any]) -> bool:
@@ -163,7 +195,12 @@ def _is_robot_entry(entry: Mapping[str, Any]) -> bool:
     return class_module.startswith(_ROBOT_CLASS_MODULE_PREFIX) or class_name == _ROBOT_CLASS_NAME
 
 
-def _sanitize_scene_file(scene: Mapping[str, Any], *, include_robots: bool) -> dict[str, Any]:
+def _sanitize_scene_file(
+    scene: Mapping[str, Any],
+    *,
+    include_robots: bool,
+    substitute_missing_classes: bool = False,
+) -> dict[str, Any]:
     """把录制自带的序列化 scene 整理成可安全重建的版本。
 
     算法与依据:
@@ -173,7 +210,11 @@ def _sanitize_scene_file(scene: Mapping[str, Any], *, include_robots: bool) -> d
         ``sanity_check_object_compatibility``，强制要求 ``args`` 里含 ``category``/``model``/``in_rooms``，
         而真实录制中 ``task_plate``、``r1pro`` 等条目缺这些键，自合并必然 ``KeyError``；
       · 机器人条目按 ``class_module``/``class_name`` 识别，并把 ``class_name`` 归一成 ``Robot``（OG 的约定）。
-    输入: 内嵌 scene 序列化字典；``include_robots`` 是否保留机器人。
+      · ``substitute_missing_classes=True`` 时，把本机无法导入的 ``class_module`` 换成
+        ``omnigibson.objects.dataset_object.DatasetObject``（资产同名同 hash 时关节结构不变），
+        默认关闭，保持「照录制原样重建」的语义。
+    输入: 内嵌 scene 序列化字典；``include_robots`` 是否保留机器人；
+      ``substitute_missing_classes`` 是否替换本机缺失的物体类。
     输出: 新的场景字典（入参不被修改）。
     失败行为: 缺 ``objects_info.init_info`` 时抛 ``ValueError``。
     """
@@ -186,6 +227,10 @@ def _sanitize_scene_file(scene: Mapping[str, Any], *, include_robots: bool) -> d
     init_info["args"] = args
     clean["init_info"] = init_info
 
+    if substitute_missing_classes and not _module_importable(DATASET_OBJECT_CLASS_MODULE):
+        raise ValueError(
+            f"请求替换缺失的物体类，但回退目标 {DATASET_OBJECT_CLASS_MODULE} 在本机也不可导入"
+        )
     objects_info = dict(clean.get("objects_info") or {})
     entries = dict(objects_info.get("init_info") or {})
     if not entries:
@@ -203,6 +248,9 @@ def _sanitize_scene_file(scene: Mapping[str, Any], *, include_robots: bool) -> d
         item = dict(entry)
         if is_robot:
             item["class_name"] = _ROBOT_CLASS_NAME
+        elif substitute_missing_classes and not _module_importable(str(item.get("class_module") or "")):
+            item["class_module"] = DATASET_OBJECT_CLASS_MODULE
+            item["class_name"] = DATASET_OBJECT_CLASS_NAME
         kept_entries[name] = item
         if name in object_registry:
             kept_registry[name] = object_registry[name]
@@ -225,6 +273,7 @@ def build_l3_environment_config(
     keep_scene_robots: bool = True,
     camera_specs: Sequence[Mapping[str, Any]] | None = None,
     object_names: Sequence[str] | None = None,
+    substitute_missing_classes: bool = False,
 ) -> dict[str, Any]:
     """把录制声明改写成可直接交给 ``og.Environment`` 的配置字典。
 
@@ -241,6 +290,7 @@ def build_l3_environment_config(
       · camera_specs: 可选相机列表；``None`` 表示保持配置原样，空序列表示关闭相机
         （同时清空 ``env.external_sensors``）。
       · object_names: 可选，只保留这些物体名（用于轻量探针），``None`` 表示全部保留。
+      · substitute_missing_classes: 是否把本机缺失的物体类换成 ``DatasetObject``（默认关）。
     输出: 新的环境配置字典（原 ``recording.config`` 不被修改），含 ``scene.scene_file`` 序列化字典。
     失败行为: 内嵌 scene 缺 ``metadata``/``init_info``/``objects_info``/``state`` 之一、
       物体筛选名不存在时抛 ``ValueError``。
@@ -248,7 +298,11 @@ def build_l3_environment_config(
     missing_keys = [key for key in _REQUIRED_SCENE_KEYS if key not in recording.scene]
     if missing_keys:
         raise ValueError(f"内嵌 scene 缺少 {missing_keys}，无法重建环境")
-    merged = _sanitize_scene_file(recording.scene, include_robots=keep_scene_robots)
+    merged = _sanitize_scene_file(
+        recording.scene,
+        include_robots=keep_scene_robots,
+        substitute_missing_classes=substitute_missing_classes,
+    )
     if object_names is not None:
         known = set(merged.get("objects_info", {}).get("init_info", {}))
         missing = sorted(set(object_names) - known)
@@ -287,6 +341,7 @@ def create_l3_session(
     keep_scene_robots: bool = True,
     camera_specs: Sequence[Mapping[str, Any]] | None = None,
     object_names: Sequence[str] | None = None,
+    substitute_missing_classes: bool = False,
 ) -> tuple[Any, dict[str, Any]]:
     """按录制声明创建 OmniGibson 会话，并回传实际使用的配置。
 
@@ -301,12 +356,15 @@ def create_l3_session(
         keep_scene_robots=keep_scene_robots,
         camera_specs=camera_specs,
         object_names=object_names,
+        substitute_missing_classes=substitute_missing_classes,
     )
     return create_omnigibson_session(config), config
 
 
 __all__ = [
     "CONFIG_ATTR",
+    "DATASET_OBJECT_CLASS_MODULE",
+    "missing_object_classes",
     "L3RecordingScene",
     "SCENE_ATTR",
     "build_l3_environment_config",
