@@ -660,7 +660,7 @@ def _phase_events(series: Sequence[float], tol: float = 0.5) -> dict[str, Any]:
     算法与依据: 手指命令正值代表张开、负值代表闭合；越过 ``±tol`` 即为状态切换，
     只记录每次穿越后的第一个帧号，用于给解码段定位事件窗口。
     输入: series: 逐帧夹爪命令；tol: 判定阈值。
-    输出: ``{"close_starts": [...], "release_starts": [...]}`` 两个升序帧号列表。
+    输出: ``{"close_starts": [...], "release_starts": [...]}`` 两个升序帧号列表，窗口起点不算事件。
     失败行为: 序列为空时返回空列表。
     """
     close_starts: list[int] = []
@@ -668,11 +668,11 @@ def _phase_events(series: Sequence[float], tol: float = 0.5) -> dict[str, Any]:
     state = None
     for index, value in enumerate(series):
         if value <= -tol:
-            if state != "closed":
+            if state == "open":  # 只把真正的状态翻转记成事件，窗口起点不算
                 close_starts.append(index)
             state = "closed"
         elif value >= tol:
-            if state != "open":
+            if state == "closed":
                 release_starts.append(index)
             state = "open"
     return {"close_starts": close_starts, "release_starts": release_starts}
