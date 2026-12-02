@@ -407,7 +407,9 @@ def _measure_state_restore(og: Any, session: Any, runtime: Any, states: Any, fra
         （``replay_window=0`` 表示从第 0 帧全量回放；全量版本已在 R05 上验证与直接跳帧逐位一致，日常跑短窗口省时）；
       · ``direct``：只 ``load_state(states[k])`` 后立即读；
       · ``direct_step``：``load_state`` 后再推进一个物理步，检验相对量是否需要一步仿真才准确；
-      · 三者对同一批实体（机器人底盘/关节 + 关注物体）做位姿差比较。
+      · 三者对同一批实体（机器人底盘/关节 + 关注物体）做位姿差比较；
+      · ``state_alignment`` 另把 ``dump_state`` 与录制状态逐元素比对，并把「0/1 布尔标志差 1.0」
+        与「连续量差异」（``numeric_max_abs_diff``）分开统计，后者非零才意味着状态向量错位。
 
     输入: og/session/runtime/states/frames/replay_stride/focus/read_frame/env_state_dim。
     输出: 每个目标帧的三种变体位姿差与参考解位姿。
@@ -441,6 +443,15 @@ def _measure_state_restore(og: Any, session: Any, runtime: Any, states: Any, fra
             "max_diff_dumped": (float(dumped[np.argmax(np.abs(dumped[:common] - recorded[:common]))])
                                 if common else None),
         }
+        if common:
+            diff = np.abs(dumped[:common] - recorded[:common])
+            binary_mask = (((np.abs(recorded[:common]) < 1e-9) | (np.abs(recorded[:common] - 1.0) < 1e-9))
+                           & ((np.abs(dumped[:common]) < 1e-9) | (np.abs(dumped[:common] - 1.0) < 1e-9)))
+            mismatch = diff > 1e-6
+            entry["state_alignment"]["binary_flag_mismatches"] = int(
+                np.count_nonzero(mismatch & binary_mask))
+            entry["state_alignment"]["numeric_max_abs_diff"] = (
+                float(np.max(diff[~binary_mask])) if np.any(~binary_mask) else 0.0)
         session.og.sim.step()
         stepped_objects = {name: _entity_pose(session.env, name) for name in focus}
         entry["direct_step"] = _summarize_reading(
@@ -461,6 +472,17 @@ def _measure_state_restore(og: Any, session: Any, runtime: Any, states: Any, fra
         out["frames"][str(frame)] = entry
         print(f"[probe] 状态恢复对比完成 frame={frame}")
     return out
+
+
+def _yaw_gap_deg(left_deg: float, right_deg: float) -> float:
+    """计算两个偏航角的圆周最短夹角。
+
+    输入: left_deg/right_deg: 度制偏航角。
+    输出: 落在 [0, 180] 的绝对夹角，跨 ±180 时不会放大成 300 多度。
+    失败行为: 非数值输入按 float() 原生异常抛出。
+    """
+    delta = (float(left_deg) - float(right_deg) + 180.0) % 360.0 - 180.0
+    return abs(delta)
 
 
 def _held_names(held: Any) -> list[str]:
@@ -529,7 +551,7 @@ def _pose_diffs(left: Mapping[str, Any], right: Mapping[str, Any],
     a, b = np.asarray(left["base"]["translation"], dtype=float), np.asarray(right["base"]["translation"], dtype=float)
     diff = {
         "base_translation_m": float(np.linalg.norm(a - b)),
-        "base_yaw_deg": abs(float(left["base"]["yaw_deg"]) - float(right["base"]["yaw_deg"])),
+        "base_yaw_deg": _yaw_gap_deg(left["base"]["yaw_deg"], right["base"]["yaw_deg"]),
         "q_max_deg": float(np.max(np.abs(np.asarray(left.get("q_deg", []), dtype=float)
                                          - np.asarray(right.get("q_deg", []), dtype=float)))) if left.get("q_deg") else None,
         "objects": {},
@@ -693,7 +715,8 @@ def _measure_decode(actions: Any, states: Any, runtime: Any, session: Any, og: A
         })
 
     base_yaw = [item["yaw_deg"] for item in base_samples]
-    yaw_steps = [abs(base_yaw[i + 1] - base_yaw[i]) for i in range(len(base_yaw) - 1)]
+    unwrapped = np.degrees(np.unwrap(np.radians(np.asarray(base_yaw, dtype=float)))) if base_yaw else []
+    yaw_steps = [abs(float(unwrapped[i + 1] - unwrapped[i])) for i in range(len(unwrapped) - 1)]
     summary = {arm: {
         "samples": len(errors[arm]["translation_m"]),
         "translation_m_max": max(errors[arm]["translation_m"]) if errors[arm]["translation_m"] else None,
@@ -714,14 +737,15 @@ def _measure_decode(actions: Any, states: Any, runtime: Any, session: Any, og: A
                 for frame in range(max(start, center - 4), min(end, center + 8) + 1):
                     read_frame(int(frame))
                     held = getattr(session.robot, "_ag_obj_in_hand", {}) or {}
+                    arm_held = held.get(arm) if isinstance(held, Mapping) else held
                     flags.append({"frame": int(frame),
-                                  "held": sorted(_held_names(held))})
+                                  "held": sorted(_held_names(arm_held))})
                 held_scan[arm][f"{key}@{center}"] = flags
     return {
         "events": events,
         "errors": summary,
         "base_samples": base_samples,
-        "base_yaw_delta_deg": (max(base_yaw) - min(base_yaw)) if base_yaw else None,
+        "base_yaw_delta_deg": (float(unwrapped[-1] - unwrapped[0])) if len(unwrapped) else None,
         "base_yaw_step_max_deg": max(yaw_steps) if yaw_steps else None,
         "start": _summarize_reading(head, focus),
         "end": _summarize_reading(tail, focus),
