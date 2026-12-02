@@ -1,8 +1,9 @@
-"""速度 QP 的 `base_yaw_multiplier` 别名与转向预设 YAML 的加载链路单测。
+"""速度 QP 的 `base_yaw_multiplier` 别名与 YAML 覆盖链路单测。
 
-覆盖别名规整、别名与正式名冲突、未知键仍被拒、顶层直写别名、以及新增
-`configs/control/pink_t11_turn.yaml` 的生效数值；并确认既有 `pink_t11_upright.yaml`
-的默认降偏航权重未被改动。本文件只依赖配置层，不需要求解器 osqp。
+覆盖别名规整、别名与正式名冲突、未知键仍被拒、顶层直写别名、以及经 `overrides`
+把降偏航权重与偏航上限覆盖到转向候选值（用临时 YAML，不在仓内落预设文件）；
+并确认既有 `pink_t11_upright.yaml` 的默认降偏航权重未被改动。
+本文件只依赖配置层，不需要求解器 osqp。
 """
 from __future__ import annotations
 
@@ -19,8 +20,19 @@ from wbog.core.control.qp_config import (
 from wbog.data.config.qp_config_loader import load_qp_config_yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TURN_CONFIG = REPO_ROOT / "configs/control/pink_t11_turn.yaml"
 UPRIGHT_CONFIG = REPO_ROOT / "configs/control/pink_t11_upright.yaml"
+
+#: 转向候选值只在测试里内联，避免把未实测的预设 YAML 提前落盘：
+#: 以直立预设的 overrides 为底座，只把偏航权重降到 20、偏航上限提到 0.35。
+TURN_OVERRIDES_YAML = (
+    "preset: pink_t11\n"
+    "overrides:\n"
+    "  cap_base_linear: 0.35\n"
+    "  cap_joint_revolute: 1.2\n"
+    "  trunk_posture_cost: 0.03\n"
+    "  base_yaw_multiplier: 20.0\n"
+    "  cap_base_yaw: 0.35\n"
+)
 
 
 class OverrideAliasTests(unittest.TestCase):
@@ -61,15 +73,25 @@ class OverrideAliasTests(unittest.TestCase):
         self.assertEqual(dict(QP_OVERRIDE_ALIASES), {"base_yaw_multiplier": "yaw_extra_weight"})
 
 
-class TurnConfigTests(unittest.TestCase):
-    """新增转向预设与既有直立预设的加载结果。"""
+class YamlOverrideTests(unittest.TestCase):
+    """转向候选值经 YAML overrides 生效，既有直立预设零回归。"""
 
-    def test_turn_config_values(self):
-        """转向预设给出低偏航权重与更高偏航速度上限，且其余字段沿用直立预设。"""
-        bundle = load_qp_config_yaml(TURN_CONFIG)
+    def test_turn_candidate_values_via_overrides(self):
+        """别名写进 overrides 即得转向候选值，其余字段沿用直立预设。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "turn_candidate.yaml"
+            path.write_text(TURN_OVERRIDES_YAML, encoding="utf-8")
+            bundle = load_qp_config_yaml(path)
         config = bundle.config
         self.assertEqual(bundle.preset, "pink_t11")
         self.assertEqual(bundle.frozen, ())
+        self.assertEqual(bundle.overrides, {
+            "yaw_extra_weight": 20.0,
+            "cap_base_yaw": 0.35,
+            "cap_base_linear": 0.35,
+            "cap_joint_revolute": 1.2,
+            "trunk_posture_cost": 0.03,
+        })
         self.assertEqual(config.yaw_extra_weight, 20.0)
         self.assertEqual(config.cap_base_yaw, 0.35)
         self.assertEqual(config.base_face_gain, 0.5)

@@ -104,7 +104,7 @@ Do not preload, guess, or reconstruct these specialized workflows. The relevant 
 
 ## 项目总路由与抗压缩高压线
 
-- **唯一规范真源**：项目指导原则见 `/mnt/e/notes/具身智能-EmbodiedAI/benchmark/AGENTS.md`，运维路由与代码契约见 `/mnt/e/notes/具身智能-EmbodiedAI/benchmark/agent_guides/ops_and_code.md`，当前状态见 `/mnt/e/notes/具身智能-EmbodiedAI/benchmark/waypoint/00_当前状态.md`。
-- **远端与长任务**：访问 `robotsakura` 加密卷只走 `wbog-remote` / `wbog-run-probe` / `wbog-sync`（用法查 `-h`）；>1 min 任务由外层异步挂起等通知，**严禁 `bash sleep` 轮询与 `pkill -f`**，加密卷内永远前台。
-- **验收与门禁**：Kit 退出会吞异常返回 `RC=0`，**无产物 = 失败**；纯逻辑先用本机 `robocasa` Python 秒跑单测，开发同步用 `wbog-sync --no-codegraph`，**定稿验收只跑一次 `wbog-sync --test`**。
-- **代码纪律**：先查后写、通用层零单任务硬编码、禁私改 QP/YAML 默认值（新建/改默认值先做 3 行报备）、严禁 `git add -A` / `git add .`。
+- **唯一规范真源**：五条指导原则见 `/mnt/e/notes/具身智能-EmbodiedAI/benchmark/AGENTS.md`，运维路由与代码契约见 `/mnt/e/notes/具身智能-EmbodiedAI/benchmark/agent_guides/ops_and_code.md`，当前状态见 `/mnt/e/notes/具身智能-EmbodiedAI/benchmark/waypoint/00_当前状态.md`。
+- **先证后上卡 + GPU 熔断**：纯逻辑、解析、序列化与真实样本键/类型检查必须 100% 在本地跑通后再上卡；上卡前先算「步数×单步耗时」；**单次超 10 分钟或连续 2 次非预期失败立刻停手熔断回报**，严禁把 GPU 当调试器连撞多轮。
+- **远端与长任务**：只走 `wbog-remote` / `wbog-run-probe` / `wbog-sync`（用法查 `-h`）；>1 min 任务由外层异步挂起等通知，**严禁 `bash sleep` 轮询与 `pkill -f`**，加密卷内永远前台；掐断本地任务后须核查远端无残留占卡进程。
+- **最小改动与卫生**：**未经主手确认禁擅自新建 `.py`/`.yaml` 或做大封装**，无实测证据禁拍脑袋落盘配置，禁私改既有 QP/YAML 默认值，禁在代码仓建 `tmp_handoff/`；开发同步用 `wbog-sync --no-codegraph`，定稿验收只跑 1 次 `wbog-sync --test`；`tests/**` 不入 AOCI，严禁 `git add -A` / `git add .`。

@@ -5,9 +5,9 @@
 ``og.Environment`` 的配置。模块不关心具体任务实体名、控制器或动作语义，也不写入任何
 约定好的场景路径：旧绝对路径只作为诊断信息回传，装配时一律用内嵌 scene 覆盖。
 
-链路位置：``wbog.runtime.sim``（仿真运行时层），只依赖标准库与同目录的会话工具，
-不导入 ``omnigibson``（场景整理全在本地做），也不反向导入 ``wbog.flows`` / ``scripts`` /
-任何 ``wbog.tasks`` 模块。
+链路位置：``wbog.runtime.sim``（仿真运行时层），只依赖标准库，不导入 ``omnigibson``
+（场景整理全在本地做），也不反向导入 ``wbog.flows`` / ``scripts`` / 任何 ``wbog.tasks`` 模块。
+建会话本身不在本模块：调用方拿配置去 ``wbog.runtime.sim.omnigibson_session.create_omnigibson_session``。
 """
 from __future__ import annotations
 
@@ -335,32 +335,6 @@ def build_l3_environment_config(
     return config
 
 
-def create_l3_session(
-    recording: L3RecordingScene,
-    *,
-    keep_scene_robots: bool = True,
-    camera_specs: Sequence[Mapping[str, Any]] | None = None,
-    object_names: Sequence[str] | None = None,
-    substitute_missing_classes: bool = False,
-) -> tuple[Any, dict[str, Any]]:
-    """按录制声明创建 OmniGibson 会话，并回传实际使用的配置。
-
-    输入: 同 ``build_l3_environment_config``。
-    输出: ``(SimulationSession, config)``；会话由调用方负责用 ``close_simulation_session`` 关闭。
-    失败行为: 环境创建失败时异常原样抛出，不做降级重试。
-    """
-    from .omnigibson_session import create_omnigibson_session
-
-    config = build_l3_environment_config(
-        recording,
-        keep_scene_robots=keep_scene_robots,
-        camera_specs=camera_specs,
-        object_names=object_names,
-        substitute_missing_classes=substitute_missing_classes,
-    )
-    return create_omnigibson_session(config), config
-
-
 __all__ = [
     "CONFIG_ATTR",
     "DATASET_OBJECT_CLASS_MODULE",
@@ -368,6 +342,5 @@ __all__ = [
     "L3RecordingScene",
     "SCENE_ATTR",
     "build_l3_environment_config",
-    "create_l3_session",
     "read_l3_recording_scene",
 ]

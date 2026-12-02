@@ -301,8 +301,11 @@ def _run_probe(args: argparse.Namespace, meta: Any, plan: Mapping[str, Any], rep
     import numpy as np
 
     from wbog.data.storage.behavior_hdf5_demonstrations import load_hdf5_episode_states
-    from wbog.runtime.sim.l3_recording_env import create_l3_session, missing_object_classes
-    from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown
+    from wbog.runtime.sim.l3_recording_env import (
+        build_l3_environment_config,
+        missing_object_classes,
+    )
+    from wbog.runtime.sim.omnigibson_session import create_omnigibson_session, safe_simulation_shutdown
     from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
 
     # 逐帧状态按 state_size 截断：R05 的 1930/1949 两种维度都只能按当时维度回灌。
@@ -310,8 +313,12 @@ def _run_probe(args: argparse.Namespace, meta: Any, plan: Mapping[str, Any], rep
     camera_specs = [] if args.camera == "none" else None
     missing_classes = missing_object_classes(meta.scene)
     started = time.time()
-    session, config = create_l3_session(meta, camera_specs=camera_specs,
-                                        substitute_missing_classes=bool(args.allow_class_substitution))
+    config = build_l3_environment_config(
+        meta,
+        camera_specs=camera_specs,
+        substitute_missing_classes=bool(args.allow_class_substitution),
+    )
+    session = create_omnigibson_session(config)
     report["environment"] = {
         "build_seconds": round(time.time() - started, 3),
         "robot_count": len(getattr(session.env.scene, "robots", []) or []),
