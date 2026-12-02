@@ -18,6 +18,9 @@ from typing import Any, Mapping, Sequence
 SCENE_ATTR = "scene_file"
 CONFIG_ATTR = "config"
 
+# merge_scene_files 自合并所需的最小顶层键。
+_REQUIRED_SCENE_KEYS: tuple[str, ...] = ("metadata", "init_info", "objects_info", "state")
+
 
 @dataclass(frozen=True)
 class L3RecordingScene:
@@ -165,12 +168,14 @@ def build_l3_environment_config(
       · camera_specs: 可选相机列表；``None`` 表示保持配置原样，空序列表示关闭相机。
       · object_names: 可选，只保留这些物体名（用于轻量探针），``None`` 表示全部保留。
     输出: 新的环境配置字典（原 ``recording.config`` 不被修改），含 ``scene.scene_file`` 序列化字典。
-    失败行为: 内嵌 scene 缺 ``init_info``、物体筛选名不存在时抛 ``ValueError``。
+    失败行为: 内嵌 scene 缺 ``metadata``/``init_info``/``objects_info``/``state`` 之一、
+      物体筛选名不存在时抛 ``ValueError``。
     """
+    missing_keys = [key for key in _REQUIRED_SCENE_KEYS if key not in recording.scene]
+    if missing_keys:
+        raise ValueError(f"内嵌 scene 缺少 {missing_keys}，无法交给 merge_scene_files 自合并")
     from omnigibson.utils.data_utils import merge_scene_files
 
-    if "init_info" not in recording.scene:
-        raise ValueError("内嵌 scene 缺少 init_info，无法装配环境")
     merged = merge_scene_files(
         copy.deepcopy(recording.scene),
         copy.deepcopy(recording.scene),

@@ -10,6 +10,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import h5py
@@ -24,6 +25,7 @@ OG_AVAILABLE = importlib.util.find_spec("omnigibson") is not None
 
 SCENE = {
     "versions": {"omnigibson": {"version": "3.9.3"}},
+    "metadata": {"scene_model": "TestScene_int"},
     "init_info": {
         "class_module": "omnigibson.scenes.interactive_traversable_scene",
         "class_name": "InteractiveTraversableScene",
@@ -114,6 +116,21 @@ class ReadRecordingTests(unittest.TestCase):
                 read_l3_recording_scene(path)
 
 
+class BuildConfigGuardTests(unittest.TestCase):
+    """内嵌 scene 缺必需键时在导入 omnigibson 之前就报错。"""
+
+    def test_scene_without_required_keys_rejected(self):
+        """内嵌 scene 缺 metadata 等 merge_scene_files 必需键时给出可读报错。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "recording.hdf5"
+            _write_recording(path)
+            meta = read_l3_recording_scene(path)
+        broken = replace(meta, scene={k: v for k, v in meta.scene.items() if k != "metadata"})
+        with self.assertRaises(ValueError) as ctx:
+            build_l3_environment_config(broken)
+        self.assertIn("metadata", str(ctx.exception))
+
+
 @unittest.skipUnless(OG_AVAILABLE, "缺少 omnigibson，无法验证内嵌 scene 自合并")
 class BuildConfigTests(unittest.TestCase):
     """内嵌 scene 自合并后的环境配置改写。"""
@@ -143,6 +160,7 @@ class BuildConfigTests(unittest.TestCase):
         build_l3_environment_config(meta)
         self.assertEqual(meta.config["scene"]["scene_file"], "/old/abs/TestScene_int_task.json")
         self.assertEqual(meta.config["objects"], {"task_plate": {"type": "DatasetObject", "name": "task_plate"}})
+
 
 
 if __name__ == "__main__":
