@@ -199,6 +199,17 @@ def run_pnp_augmentation(
             str(name): {"windows": full_window, "spheres": active_spheres}
             for name in (board_name, counter_name) if name and active_spheres
         }
+        # 台面高度以下且顶面不高于抓取手部的家具（工作台/砧板/柜面）对活动臂同样不构成障碍：
+        # 抓取本就要在这个高度上作业，若当成障碍会把手臂挡在半空，只能空等门控并错过物体。
+        if active_spheres:
+            grasp_index = int(source.grasp_step) if source.grasp_step is not None else 0
+            local_active = 0 if str(active_arm).strip().lower() == "left" else 1
+            targets = np.asarray(source.targets, dtype=np.float64)
+            grasp_z = float(targets[grasp_index, local_active, 2, 3])
+            for item in arm_obstacles:
+                if float(item.high[2]) <= grasp_z + 0.05:
+                    arm_obstacle_exempt.setdefault(
+                        str(item.name), {"windows": full_window, "spheres": active_spheres})
         arm_avoidance = {
             "enabled": True,
             "influence_distance_m": float(arm_obstacle_influence_m),
