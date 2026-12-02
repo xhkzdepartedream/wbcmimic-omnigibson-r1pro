@@ -132,5 +132,75 @@ class ActionMappingTests(unittest.TestCase):
                 self.state_q18, np.zeros(20), self.contract, self.dt, {})
 
 
+class NoneLimitPassThroughTests(unittest.TestCase):
+    """底盘 command_input/output_limits=None（OmniGibson 不裁剪语义）的直传与显式拒绝。"""
+
+    def setUp(self):
+        """准备一个有 None 底盘限位的契约与 21 维速度。
+        输出: 设置 self.state_q18/u/dt/contract。
+        失败行为: 本方法不抛异常。
+        """
+        rng = np.random.default_rng(19)
+        self.state_q18 = rng.normal(size=18)
+        self.u = np.r_[rng.uniform(-2., 2., 3), rng.normal(size=18)]
+        self.dt = 1 / 30
+        self.contract = make_contract()
+        self.contract["base_command_input_limits"] = None
+        self.contract["base_command_output_limits"] = None
+
+    def test_none_limits_pass_through_physical_speed(self):
+        """None 限位时底盘三轴直传物理速度（可超 ±1），无 NaN、不套归一化检查。
+        输出: 断言 action[0:3] == u[:3] 且全数组有限。
+        失败行为: 直传被归一化或 NaN 污染时断言失败。
+        """
+        actual = map_body_velocity_to_environment_action(
+            self.state_q18, self.u, self.contract, self.dt, {})
+        self.assertTrue(np.isfinite(actual).all())
+        np.testing.assert_allclose(actual[:3], self.u[:3], rtol=0, atol=1e-12)
+        # 速度含 |u|>1，若仍走旧 >1 归一化范围检查会被拒；此处应放行。
+        self.assertGreater(np.abs(self.u[:3]).max(), 1.0)
+
+    def test_non_finite_limits_rejected_explicitly(self):
+        """限位数组含 NaN 时显式抛 ValueError，杜绝静默变 nan 后放行。
+        输出: 断言抛 ValueError。
+        失败行为: 非有限限位未校验、导致 NaN 动作时断言失败。
+        """
+        contract = make_contract()
+        contract["base_command_input_limits"] = (
+            np.array([np.nan, -1., -1.]), np.array([1., 1., 1.]))
+        with self.assertRaises(ValueError) as ctx:
+            map_body_velocity_to_environment_action(
+                self.state_q18, self.u, contract, self.dt, {})
+        self.assertIn("non-finite", str(ctx.exception))
+
+    def test_controller_contract_keeps_none_and_limits_for_raises(self):
+        """假 runtime 的 base.in_limits=None 时契约保留 None 且 limits_for 显式抛错。
+        输出: 断言契约两限位均为 None、limits_for('base') 抛 NotImplementedError。
+        失败行为: None 被转成 nan 数组或 limits_for 静默返回时断言失败。
+        """
+        from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
+
+        runtime = R1ProRobotRuntime.__new__(R1ProRobotRuntime)
+        runtime.robot_spec = None
+
+        class FakeRobot:
+            """提供 controller_action_idx 的假机器人。"""
+            controller_action_idx = {
+                "base": [0, 1, 2],
+                "gripper_left": [14], "gripper_right": [22],
+            }
+
+        runtime.robot = FakeRobot()
+        runtime.ctrl = {
+            "base": {"in_limits": None, "out_limits": (None, None),
+                      "dof_idx": [0, 1, 2]},
+        }
+        contract = runtime.controller_contract
+        self.assertIsNone(contract["base_command_input_limits"])
+        self.assertIsNone(contract["base_command_output_limits"])
+        with self.assertRaises(NotImplementedError):
+            runtime.limits_for("base")
+
+
 if __name__ == "__main__":
     unittest.main()

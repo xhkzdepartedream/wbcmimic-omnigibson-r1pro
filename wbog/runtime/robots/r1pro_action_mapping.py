@@ -34,11 +34,11 @@ def map_body_velocity_to_environment_action(state, body_velocity, controller_con
     """把 21 维速度映射成 23 维环境动作，不推进仿真。
     输入:
       · state: RobotState 或 18/21 维受控关节位置数组；body_velocity: 形状 (21,) 的有限速度。
-      · controller_contract: 普通 dict，键 action_idx（group->索引）、base_command_output_limits=[low3,high3]、base_command_input_limits=[il3,ih3]。
+      · controller_contract: 普通 dict，键 action_idx（group->索引）、base_command_output_limits=[low3,high3]、base_command_input_limits=[il3,ih3]；任一组限位为 None 表示该组不裁剪，底盘走物理速度直传。
       · control_dt_s: 控制周期，单位 s；gripper_commands: {left|right: 夹爪指令}，缺省 1.0；idle_arm_targets: 可选的 {arm: 7 维位置} 覆盖对应手臂。
     输出: 返回形状 (23,) 的 float64 动作：底盘 3 局部归一化速度、躯干 4 + 双臂 14 绝对关节位置、夹爪 2 单独写入。
     失败行为:
-      · body_velocity 形状非 (21,) 或含非有限值抛 ValueError('invalid speed')；底盘动作超范围抛 ValueError('base action range')；受控关节形状不符时由 _controlled_joint_positions 抛 ValueError。
+      · body_velocity 形状非 (21,) 或含非有限值抛 ValueError('invalid speed')；底盘动作超范围抛 ValueError('base action range')；限位含非有限值抛 ValueError('non-finite base command limits')；最终动作含非有限值抛 ValueError('non-finite action')；受控关节形状不符时由 _controlled_joint_positions 抛 ValueError。
     """
     u = np.asarray(body_velocity, dtype=float)
     if u.shape != (21,) or not np.isfinite(u).all():
@@ -46,13 +46,29 @@ def map_body_velocity_to_environment_action(state, body_velocity, controller_con
     q = _controlled_joint_positions(state)
     action_idx = controller_contract["action_idx"]
     action = np.zeros(23)
-    low, high = controller_contract["base_command_output_limits"]
-    il, ih = controller_contract["base_command_input_limits"]
-    low = np.asarray(low, dtype=np.float64)
-    high = np.asarray(high, dtype=np.float64)
-    il = np.asarray(il, dtype=np.float64)
-    ih = np.asarray(ih, dtype=np.float64)
-    action[action_idx["base"]] = il + (u[:3] - low) * (ih - il) / (high - low)
+    out_limits = controller_contract["base_command_output_limits"]
+    in_limits = controller_contract["base_command_input_limits"]
+    if out_limits is None:
+        low = high = None
+    else:
+        low, high = out_limits
+    if in_limits is None:
+        il = ih = None
+    else:
+        il, ih = in_limits
+    low = np.asarray(low, dtype=np.float64) if low is not None else None
+    high = np.asarray(high, dtype=np.float64) if high is not None else None
+    il = np.asarray(il, dtype=np.float64) if il is not None else None
+    ih = np.asarray(ih, dtype=np.float64) if ih is not None else None
+    if il is None or ih is None or low is None or high is None:
+        # OmniGibson 控制器 command_input/output_limits 缺省即不裁剪不缩放：
+        # R05 录制把 base 声明为 null 限位，物理速度 (m/s, rad/s) 直接写入动作。
+        action[action_idx["base"]] = u[:3]
+    else:
+        limits = np.concatenate([low, high, il, ih])
+        if not np.isfinite(limits).all():
+            raise ValueError('non-finite base command limits')
+        action[action_idx["base"]] = il + (u[:3] - low) * (ih - il) / (high - low)
     target = q + u[3:] * control_dt_s
     action[action_idx["trunk"]] = target[:4]
     action[action_idx["arm_left"]] = target[4:11]
@@ -62,6 +78,9 @@ def map_body_velocity_to_environment_action(state, body_velocity, controller_con
             action[action_idx["arm_" + arm]] = values
     for arm in ("left", "right"):
         action[action_idx["gripper_" + arm]] = (gripper_commands or {}).get(arm, 1.)
-    if np.abs(action[action_idx["base"]]).max() > 1 + 1e-8:
+    scaled = il is not None and ih is not None and low is not None and high is not None
+    if scaled and np.abs(action[action_idx["base"]]).max() > 1 + 1e-8:
         raise ValueError('base action range')
+    if not np.isfinite(action).all():
+        raise ValueError('non-finite action')
     return action

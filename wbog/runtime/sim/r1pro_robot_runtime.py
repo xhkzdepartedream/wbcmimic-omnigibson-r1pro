@@ -112,7 +112,11 @@ def build_controller_table(robot):
         else:
             out_low = to_numpy(control_limits[key][0])[dof]
             out_high = to_numpy(control_limits[key][1])[dof]
-        input_limits = to_numpy(CV.get_command_input_limits(group_key))
+        raw_input_limits = CV.get_command_input_limits(group_key)
+        # command_input_limits=None 表示控制器不裁剪输入（OmniGibson 语义），必须保留 None，
+        # 不能转成数组——np.asarray(None, dtype=float) 会静默变成 nan 并污染动作。
+        input_limits = (None if raw_input_limits is None
+                        else to_numpy(raw_input_limits))
         table[group] = {
             "group_key": group_key,
             "controller_idx": int(idx),
@@ -409,10 +413,14 @@ class R1ProRobotRuntime:
         if isinstance(self.robot_spec, Mapping):
             controller_config = self.robot_spec.get("controller_config") or {}
             base_config = controller_config.get("base") or {}
-            if "command_output_limits" in base_config and "command_input_limits" in base_config:
+            out_cfg = base_config.get("command_output_limits")
+            in_cfg = base_config.get("command_input_limits")
+            # 只有两者都非 None 才能转 float；None 是 OmniGibson 的“不裁剪”语义，
+            # np.asarray(None, dtype=float) 会静默变 nan，必须在源头保留。
+            if out_cfg is not None and in_cfg is not None:
                 spec_limits = (
-                    np.asarray(base_config["command_output_limits"], dtype=float),
-                    np.asarray(base_config["command_input_limits"], dtype=float),
+                    np.asarray(out_cfg, dtype=float),
+                    np.asarray(in_cfg, dtype=float),
                 )
         robot_index = getattr(self.robot, "controller_action_idx", None)
         if robot_index:
@@ -430,14 +438,28 @@ class R1ProRobotRuntime:
             low, high = output_limits[0], output_limits[1]
             in_low, in_high = input_limits[0], input_limits[1]
         else:
-            _in_low, _in_high, low, high = self.limits_for("base")
-            values = to_numpy(self.ctrl["base"]["in_limits"])
-            in_low = np.atleast_1d(values[0] if np.ndim(values) == 2 else values)
-            in_high = np.atleast_1d(values[1] if np.ndim(values) == 2 else values)
+            base_ctrl = self.ctrl["base"]
+            raw_in = base_ctrl["in_limits"]
+            if raw_in is None:
+                # 输入限位缺省 = 物理速度直传：契约返回 None，映射层据此绕过归一化。
+                # 输出限位此时不参与映射，原样保留（可能为 None，不能在返回处转成 nan）。
+                in_low = in_high = None
+                low, high = base_ctrl["out_limits"][0], base_ctrl["out_limits"][1]
+            else:
+                _in_low, _in_high, low, high = self.limits_for("base")
+                values = to_numpy(raw_in)
+                in_low = np.atleast_1d(values[0] if np.ndim(values) == 2 else values)
+                in_high = np.atleast_1d(values[1] if np.ndim(values) == 2 else values)
+        base_in_limits = None
+        if in_low is not None and in_high is not None:
+            base_in_limits = [np.asarray(in_low, dtype=float), np.asarray(in_high, dtype=float)]
+        base_out_limits = None
+        if low is not None and high is not None:
+            base_out_limits = [np.asarray(low, dtype=float), np.asarray(high, dtype=float)]
         return {
             "action_idx": action_idx,
-            "base_command_output_limits": [np.asarray(low, dtype=float), np.asarray(high, dtype=float)],
-            "base_command_input_limits": [np.asarray(in_low, dtype=float), np.asarray(in_high, dtype=float)],
+            "base_command_output_limits": base_out_limits,
+            "base_command_input_limits": base_in_limits,
         }
 
     def limits_for(self, group):
@@ -451,6 +473,11 @@ class R1ProRobotRuntime:
         controller = self.ctrl.get(group)
         if controller is None:
             raise KeyError(f"controller group {group} not found; have {list(self.ctrl)}")
+        if controller["in_limits"] is None:
+            raise NotImplementedError(
+                f"controller {group} has no explicit command input limits; "
+                "normalization is undefined (use the pass-through contract instead)"
+            )
         values = to_numpy(controller["in_limits"])
         in_low = np.atleast_1d(values[0] if np.ndim(values) == 2 else values)
         in_high = np.atleast_1d(values[1] if np.ndim(values) == 2 else values)
