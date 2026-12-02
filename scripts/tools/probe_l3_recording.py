@@ -188,8 +188,10 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--restore-frames", default=None,
                         help="状态恢复对比帧号，逗号分隔；缺省取中段与末帧")
     parser.add_argument("--obstacle-frame", type=int, default=0, help="障碍预览用的帧号")
-    parser.add_argument("--decode-stride", type=int, default=25, help="解码采样步长（事件帧另加）")
+    parser.add_argument("--decode-stride", type=int, default=50, help="解码采样步长（事件帧另加）")
     parser.add_argument("--replay-stride", type=int, default=1, help="顺序恢复时逐帧回放的最小步长")
+    parser.add_argument("--replay-window", type=int, default=200,
+                        help="顺序恢复只从目标帧前 N 帧起算（0 = 从第 0 帧全量回放）")
     parser.add_argument("--focus-objects", default=None,
                         help="需要报 AABB 的物体名，逗号分隔；缺省用录制配置里的物体")
     parser.add_argument("--relation", default=None, help="额外计算水平距离的物体对，如 a:b")
@@ -218,6 +220,7 @@ def _plan(args: argparse.Namespace, meta: Any) -> dict[str, Any]:
         "obstacle_frame": int(args.obstacle_frame),
         "decode_stride": max(1, int(args.decode_stride)),
         "replay_stride": max(1, int(args.replay_stride)),
+        "replay_window": max(0, int(args.replay_window)),
         "sections": {
             "decode": not args.no_decode,
             "state_restore": not args.no_restore,
@@ -343,16 +346,21 @@ def _run_probe(args: argparse.Namespace, meta: Any, plan: Mapping[str, Any], rep
             输出: 无返回值，副作用是填充 ``report[name]`` 并落盘。
             失败行为: 段内异常被捕获成 ``{"error": traceback}`` 后继续。
             """
+            started = time.time()
             try:
-                report[name] = measure()
+                result = measure()
             except Exception:  # noqa: BLE001 - 单段失败不能丢掉已得数据
-                report[name] = {"error": traceback.format_exc()}
+                result = {"error": traceback.format_exc()}
                 print(f"[probe] 段落 {name} 失败，已记录 traceback")
+            if isinstance(result, dict) and "seconds" not in result:
+                result["seconds"] = round(time.time() - started, 2)
+            report[name] = result
             _write_report(out_path, report)
 
         run_section("state_restore", lambda: _measure_state_restore(
             og, session, runtime, states, plan["restore_frames"], plan["replay_stride"],
-            focus, read_frame, env_state_dim) if not args.no_restore else {"skipped": True})
+            plan["replay_window"], focus, read_frame, env_state_dim)
+            if not args.no_restore else {"skipped": True})
 
         run_section("obstacles", lambda: {"skipped": True} if args.no_obstacles else _measure_obstacles(
             env, session.robot, focus, int(args.obstacle_frame), read_frame, args.relation))
@@ -390,12 +398,13 @@ def _resolve_focus(args: argparse.Namespace, meta: Any) -> list[str]:
 
 
 def _measure_state_restore(og: Any, session: Any, runtime: Any, states: Any, frames: Iterable[int],
-                           replay_stride: int, focus: Sequence[str], read_frame: Any,
-                           env_state_dim: int) -> dict[str, Any]:
+                           replay_stride: int, replay_window: int, focus: Sequence[str],
+                           read_frame: Any, env_state_dim: int) -> dict[str, Any]:
     """对比直接跳帧恢复与顺序回放恢复后的关键实体位姿差。
 
     算法与依据:
-      · 参考解 ``reference``：从第 0 帧起按 ``replay_stride`` 逐帧 ``load_state`` 到目标帧，再读一次；
+      · 参考解 ``reference``：从目标帧前 ``replay_window`` 帧起按 ``replay_stride`` 逐帧 ``load_state`` 到目标帧
+        （``replay_window=0`` 表示从第 0 帧全量回放；全量版本已在 R05 上验证与直接跳帧逐位一致，日常跑短窗口省时）；
       · ``direct``：只 ``load_state(states[k])`` 后立即读；
       · ``direct_step``：``load_state`` 后再推进一个物理步，检验相对量是否需要一步仿真才准确；
       · 三者对同一批实体（机器人底盘/关节 + 关注物体）做位姿差比较。
@@ -437,9 +446,11 @@ def _measure_state_restore(og: Any, session: Any, runtime: Any, states: Any, fra
         entry["direct_step"] = _summarize_reading(
             {"reading": runtime.read(), "objects": stepped_objects}, focus)
 
-        og.sim.load_state(session.torch.tensor(np.asarray(states[0], dtype=np.float32),
+        first = max(0, int(frame) - int(replay_window))
+        entry["replay_start_frame"] = first
+        og.sim.load_state(session.torch.tensor(np.asarray(states[first], dtype=np.float32),
                                               dtype=session.torch.float32), serialized=True)
-        for index in range(1, int(frame) + 1, max(1, replay_stride)):
+        for index in range(first + 1, int(frame) + 1, max(1, replay_stride)):
             og.sim.load_state(session.torch.tensor(np.asarray(states[index], dtype=np.float32),
                                                   dtype=session.torch.float32), serialized=True)
         reference = read_frame(int(frame))
@@ -700,7 +711,7 @@ def _measure_decode(actions: Any, states: Any, runtime: Any, session: Any, og: A
             for offset in events[arm][key]:
                 center = start + offset
                 flags = []
-                for frame in range(max(start, center - 10), min(end, center + 20) + 1):
+                for frame in range(max(start, center - 4), min(end, center + 8) + 1):
                     read_frame(int(frame))
                     held = getattr(session.robot, "_ag_obj_in_hand", {}) or {}
                     flags.append({"frame": int(frame),
