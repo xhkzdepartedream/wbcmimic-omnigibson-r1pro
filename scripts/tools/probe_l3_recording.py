@@ -423,6 +423,14 @@ def _measure_state_restore(og: Any, session: Any, runtime: Any, states: Any, fra
                                           if recorded.size > common else 0.0),
             "env_only_tail_abs_sum": (float(np.abs(dumped[common:]).sum())
                                       if dumped.size > common else 0.0),
+            "mismatch_count": (int(np.count_nonzero(np.abs(dumped[:common] - recorded[:common]) > 1e-6))
+                               if common else 0),
+            "max_diff_index": (int(np.argmax(np.abs(dumped[:common] - recorded[:common])))
+                               if common else None),
+            "max_diff_recorded": (float(recorded[np.argmax(np.abs(dumped[:common] - recorded[:common]))])
+                                  if common else None),
+            "max_diff_dumped": (float(dumped[np.argmax(np.abs(dumped[:common] - recorded[:common]))])
+                                if common else None),
         }
         session.og.sim.step()
         stepped_objects = {name: _entity_pose(session.env, name) for name in focus}
@@ -442,6 +450,39 @@ def _measure_state_restore(og: Any, session: Any, runtime: Any, states: Any, fra
         out["frames"][str(frame)] = entry
         print(f"[probe] 状态恢复对比完成 frame={frame}")
     return out
+
+
+def _held_names(held: Any) -> list[str]:
+    """把 ``robot._ag_obj_in_hand`` 的不同形态统一成抓取中的物体名列表。
+
+    输入: held: 可能是 ``None``、物体对象、物体名或它们组成的容器（列表/字典）。
+    输出: 去重排序后的物体名字符串列表；无抓取时为空列表。
+    失败行为: 不抛异常；无法识别的值退化成其 ``str`` 形式。
+    """
+    names: list[str] = []
+
+    def collect(value: Any) -> None:
+        if value is None:
+            return
+        if isinstance(value, str):
+            names.append(value)
+            return
+        if isinstance(value, Mapping):
+            for item in value.values():
+                collect(item)
+            return
+        name = getattr(value, "name", None)
+        if isinstance(name, str):
+            names.append(name)
+            return
+        if isinstance(value, (list, tuple, set)):
+            for item in value:
+                collect(item)
+            return
+        names.append(str(value))
+
+    collect(held)
+    return sorted(set(names))
 
 
 def _summarize_reading(reading: Mapping[str, Any], focus: Sequence[str]) -> dict[str, Any]:
@@ -663,9 +704,7 @@ def _measure_decode(actions: Any, states: Any, runtime: Any, session: Any, og: A
                     read_frame(int(frame))
                     held = getattr(session.robot, "_ag_obj_in_hand", {}) or {}
                     flags.append({"frame": int(frame),
-                                  "held": _json_ready(sorted(
-                                      str(name) for entry in held.values()
-                                      for name in (entry or ())))})
+                                  "held": sorted(_held_names(held))})
                 held_scan[arm][f"{key}@{center}"] = flags
     return {
         "events": events,
