@@ -17,6 +17,8 @@ from wbog.data.processing.trajectory_compaction import (
     compact_trajectory,
     frame_deltas,
     gripper_changes,
+    gripper_state_changes,
+    gripper_states,
     remap_step,
 )
 
@@ -71,6 +73,30 @@ class GripperChangeTests(unittest.TestCase):
         """非正容差直接报错。"""
         with self.assertRaises(ValueError):
             gripper_changes(np.zeros((3, 2)), tolerance=0.0)
+
+
+class GripperStateTests(unittest.TestCase):
+    """电平翻转判定（适配平滑模拟量命令）。"""
+
+    def test_slow_ramp_yields_two_flip_frames(self):
+        """从闭合缓慢张开时单帧变化量极小，但电平翻转仍被准确捕获。"""
+        ramp = np.linspace(-1.5, 0.9, 100)[:, None]
+        states = gripper_states(ramp)
+        self.assertEqual(states[0, 0], -1)
+        self.assertEqual(states[-1, 0], 1)
+        flips = gripper_state_changes(ramp)
+        self.assertEqual(flips.size, 2)  # 闭→中间、中间→开
+        self.assertTrue(np.all(np.diff(flips) > 0))
+        self.assertTrue(np.any(np.abs(ramp[flips[:, None], 0]) <= DEFAULT_GRIPPER_TOL))
+
+    def test_steady_command_has_no_flips(self):
+        """恒定闭合命令没有电平翻转。"""
+        self.assertEqual(gripper_state_changes(np.full((10, 2), -1.5)).size, 0)
+
+    def test_dead_band_rejects_non_positive(self):
+        """非正中间带直接报错。"""
+        with self.assertRaises(ValueError):
+            gripper_state_changes(np.zeros((4, 1)), dead_band=0.0)
 
 
 class RemapStepTests(unittest.TestCase):
@@ -169,7 +195,7 @@ class RealL3WindowTests(unittest.TestCase):
         """压缩后帧数显著下降，且夹爪变化窗口与运动帧全部保留。"""
         gripper = self.actions[:, list(self.GRIPPER_COLUMNS)]
         deltas = frame_deltas(self.actions)
-        changes = gripper_changes(gripper, tolerance=DEFAULT_GRIPPER_TOL)
+        changes = gripper_state_changes(gripper, dead_band=DEFAULT_GRIPPER_TOL)
         pins = [int(index) for index in changes]
         result: TrajectoryCompaction = compact_trajectory(
             self.actions.shape[0], motion={"action": self.actions}, gripper=gripper,

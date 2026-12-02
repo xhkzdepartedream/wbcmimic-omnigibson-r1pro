@@ -97,6 +97,41 @@ def gripper_changes(gripper: Any, tolerance: float = DEFAULT_GRIPPER_TOL) -> np.
     return (np.flatnonzero(changed) + 1).astype(np.int64)
 
 
+def gripper_states(gripper: Any, dead_band: float = DEFAULT_GRIPPER_TOL) -> np.ndarray:
+    """把逐帧夹爪命令量化成三态（闭 / 中间 / 开）。
+
+    算法与依据:
+      · 命令绝对值不超过 ``dead_band`` 视为中间态 0，否则按符号取 -1（闭合）/ +1（张开）。
+      · 遥操作夹爪是平滑模拟量，单帧变化量往往极小（零点几毫弧/帧），只有电平翻转才是真正的抓放事件。
+    输入: gripper: 形状 ``(N,)`` 或 ``(N, k)`` 的逐帧夹爪命令；dead_band: 中间带半宽。
+    输出: ``(N, k)`` int8 三态矩阵。
+    失败行为: 数组维度非法、帧数为 0 或 dead_band 非正时抛 ``ValueError``。
+    """
+    array = np.asarray(gripper, dtype=np.float64)
+    if array.ndim == 1:
+        array = array[:, None]
+    if array.ndim != 2 or array.shape[0] == 0:
+        raise ValueError("gripper 必须是非空的 (N,) 或 (N, k) 数组")
+    if not np.isfinite(dead_band) or dead_band <= 0.0:
+        raise ValueError(f"dead_band 必须是有限正数，收到 {dead_band!r}")
+    if not np.isfinite(array).all():
+        raise ValueError("gripper 含 NaN 或无穷值")
+    states = np.sign(np.where(np.abs(array) <= dead_band, 0.0, array))
+    return states.astype(np.int8)
+
+
+def gripper_state_changes(gripper: Any, dead_band: float = DEFAULT_GRIPPER_TOL) -> np.ndarray:
+    """返回夹爪命令电平翻转的帧号（翻转帧即新状态的首帧）。
+
+    输入: gripper: 逐帧夹爪命令 ``(N,)`` 或 ``(N, k)``；dead_band: 中间带半宽（见 ``gripper_states``）。
+    输出: 升序 int64 帧号数组；无翻转时为空数组。
+    失败行为: 同 ``gripper_states``。
+    """
+    states = gripper_states(gripper, dead_band=dead_band)
+    changed = (states[1:] != states[:-1]).any(axis=-1)
+    return (np.flatnonzero(changed) + 1).astype(np.int64)
+
+
 def _window(center: int, before: int, after: int, frames: int) -> range:
     """把保护窗口裁剪到合法帧区间内。
 
@@ -167,7 +202,7 @@ def compact_trajectory(
     motion: Mapping[str, Any] | None = None,
     motion_tol: Mapping[str, float] | float | None = None,
     gripper: Any | None = None,
-    gripper_change_tol: float = DEFAULT_GRIPPER_TOL,
+    gripper_dead_band: float = DEFAULT_GRIPPER_TOL,
     pin_indices: Iterable[int] = (),
     still_run_min: int = 3,
     run_keep_head: int = 1,
@@ -188,7 +223,7 @@ def compact_trajectory(
       · motion: ``{信号名: 逐帧数组}``，任一信号在该帧有变化即视为活跃。
       · motion_tol: 统一容差或 ``{信号名: 容差}``；缺省按 ``DEFAULT_MOTION_TOL``。
       · gripper: 逐帧夹爪命令 ``(N,)`` 或 ``(N, k)``，``None`` 表示不参与。
-      · gripper_change_tol: 夹爪状态变化判定容差。
+      · gripper_dead_band: 夹爪电平判定的中间带半宽；电平翻转（闭↔开）帧才算状态变化。
       · pin_indices: 必须保留的帧号（如抓取帧、放盘帧）。
       · still_run_min / run_keep_head / run_keep_tail: 静止段最小裁剪长度与首尾缓冲帧数。
       · gripper_window / pin_window: 夹爪变化帧与保护帧的前后保留帧数。
@@ -233,7 +268,7 @@ def compact_trajectory(
 
     change_frames = np.zeros(0, dtype=np.int64)
     if gripper is not None:
-        change_frames = gripper_changes(gripper, tolerance=gripper_change_tol)
+        change_frames = gripper_state_changes(gripper, dead_band=gripper_dead_band)
         if np.asarray(gripper).shape[0] != total:
             raise ValueError(f"gripper 帧数应为 {total}，收到 {np.asarray(gripper).shape[0]}")
         for frame in change_frames:
@@ -299,5 +334,7 @@ __all__ = [
     "compact_trajectory",
     "frame_deltas",
     "gripper_changes",
+    "gripper_state_changes",
+    "gripper_states",
     "remap_step",
 ]
