@@ -165,7 +165,8 @@ def build_l3_environment_config(
     输入:
       · recording: ``read_l3_recording_scene`` 的结果。
       · keep_scene_robots: 是否使用内嵌 scene 自带的机器人。
-      · camera_specs: 可选相机列表；``None`` 表示保持配置原样，空序列表示关闭相机。
+      · camera_specs: 可选相机列表；``None`` 表示保持配置原样，空序列表示关闭相机
+        （同时清空 ``env.external_sensors``）。
       · object_names: 可选，只保留这些物体名（用于轻量探针），``None`` 表示全部保留。
     输出: 新的环境配置字典（原 ``recording.config`` 不被修改），含 ``scene.scene_file`` 序列化字典。
     失败行为: 内嵌 scene 缺 ``metadata``/``init_info``/``objects_info``/``state`` 之一、
@@ -205,6 +206,11 @@ def build_l3_environment_config(
         config["robots"] = [dict(item) for item in config.get("robots") or []]
     if camera_specs is not None:
         config["camera_specs"] = [dict(item) for item in camera_specs]
+        if not camera_specs:
+            # 空序列即「完全关相机」：同时清掉配置里声明过的外部传感器，避免仍去建 RTX 传感器。
+            env_cfg = dict(config.get("env") or {})
+            env_cfg["external_sensors"] = []
+            config["env"] = env_cfg
     return config
 
 
