@@ -1,13 +1,13 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-02T07:10:13Z",
+  "updated_at": "2026-12-02T08:29:21Z",
   "files": {
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "c9c61a5294db67fa20ae4d6b132530dd298bcd221256ed9c6e1de65c4ecbe016",
-      "size": 26852,
-      "normalized_sha256": "c9c61a5294db67fa20ae4d6b132530dd298bcd221256ed9c6e1de65c4ecbe016"
+      "sha256": "073b4ec03317600cbb6b5d23cfcc108ce6b7b61c2cadbcc8370372a87cc134ce",
+      "size": 28709,
+      "normalized_sha256": "073b4ec03317600cbb6b5d23cfcc108ce6b7b61c2cadbcc8370372a87cc134ce"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -164,6 +164,12 @@
       "sha256": "996299efe535a9f5e3682d4190fc45dbb083bb0fbdc160c33cb5df1b55da1f6d",
       "size": 2785,
       "normalized_sha256": "996299efe535a9f5e3682d4190fc45dbb083bb0fbdc160c33cb5df1b55da1f6d"
+    },
+    "scripts/tools/probe_l3_recording.py": {
+      "role": "index",
+      "sha256": "bf565a92dd59840f04b75d16f9d4534b0c55e9ab161eabd29371613f262b100f",
+      "size": 31012,
+      "normalized_sha256": "bf565a92dd59840f04b75d16f9d4534b0c55e9ab161eabd29371613f262b100f"
     },
     "scripts/tools/summarize_run.py": {
       "role": "index",
@@ -335,15 +341,15 @@
     },
     "wbog/core/control/qp_config.py": {
       "role": "index",
-      "sha256": "54fdcad4f1dd8c4d0ad9ff3af1d88e9b84b1c8d885c584db6f5d2ff6e86aaef3",
-      "size": 25323,
-      "normalized_sha256": "54fdcad4f1dd8c4d0ad9ff3af1d88e9b84b1c8d885c584db6f5d2ff6e86aaef3"
+      "sha256": "2914f0a9997530e78e820e7293fb7b23cc8a87c63c1acee13dfbae4c22ffb256",
+      "size": 26844,
+      "normalized_sha256": "2914f0a9997530e78e820e7293fb7b23cc8a87c63c1acee13dfbae4c22ffb256"
     },
     "wbog/core/control/whole_body_velocity_qp.py": {
       "role": "index",
-      "sha256": "c25acbd3947b5d5b79332dfa5fef27867a75f3a5dc3f88125f864c03023ea4dc",
-      "size": 23621,
-      "normalized_sha256": "c25acbd3947b5d5b79332dfa5fef27867a75f3a5dc3f88125f864c03023ea4dc"
+      "sha256": "9b0b66b31abc69e5f017f7f7f793353ba3d5686d20dd7b42277860ed08fa9462",
+      "size": 26828,
+      "normalized_sha256": "9b0b66b31abc69e5f017f7f7f793353ba3d5686d20dd7b42277860ed08fa9462"
     },
     "wbog/core/geometry/__init__.py": {
       "role": "index",
@@ -431,9 +437,9 @@
     },
     "wbog/data/config/qp_config_loader.py": {
       "role": "index",
-      "sha256": "1241f3d2fa5ddde7d743c0ba58941174d3374b4a5275c4cbadf3929afe5bea88",
-      "size": 8544,
-      "normalized_sha256": "1241f3d2fa5ddde7d743c0ba58941174d3374b4a5275c4cbadf3929afe5bea88"
+      "sha256": "463a830d62f6add5f39130fac2a65e50bc8037cf09c022528b3fe11b94979bb4",
+      "size": 9100,
+      "normalized_sha256": "463a830d62f6add5f39130fac2a65e50bc8037cf09c022528b3fe11b94979bb4"
     },
     "wbog/data/config/seed_manifest.py": {
       "role": "index",
@@ -464,6 +470,18 @@
       "sha256": "1e02d6239f69a263b2a61c3f41e08650315c939292755cff1d919e508bfb5f3a",
       "size": 10468,
       "normalized_sha256": "1e02d6239f69a263b2a61c3f41e08650315c939292755cff1d919e508bfb5f3a"
+    },
+    "wbog/data/processing/__init__.py": {
+      "role": "index",
+      "sha256": "85aea6e2c88b50a66640e4fab1686fb3c21a160b9e45e6e296098795b30b729e",
+      "size": 284,
+      "normalized_sha256": "85aea6e2c88b50a66640e4fab1686fb3c21a160b9e45e6e296098795b30b729e"
+    },
+    "wbog/data/processing/trajectory_compaction.py": {
+      "role": "index",
+      "sha256": "7ddea0a335e024a822aff8e1eb7025065994e610ec6f11ffa839f7f9ca971d6d",
+      "size": 15786,
+      "normalized_sha256": "7ddea0a335e024a822aff8e1eb7025065994e610ec6f11ffa839f7f9ca971d6d"
     },
     "wbog/data/storage/__init__.py": {
       "role": "index",
@@ -812,6 +830,12 @@
       "sha256": "05df1387a2e463b33f01131c0433457b0142ff751c6a0a258aba57da7d093eb0",
       "size": 12398,
       "normalized_sha256": "05df1387a2e463b33f01131c0433457b0142ff751c6a0a258aba57da7d093eb0"
+    },
+    "wbog/runtime/sim/l3_recording_env.py": {
+      "role": "index",
+      "sha256": "a5ec93573ca86aebe595f275673b06856c5a43ade16f1d8f3bfa2ee28f1b0823",
+      "size": 11437,
+      "normalized_sha256": "a5ec93573ca86aebe595f275673b06856c5a43ade16f1d8f3bfa2ee28f1b0823"
     },
     "wbog/runtime/sim/omnigibson_scene_access.py": {
       "role": "index",
