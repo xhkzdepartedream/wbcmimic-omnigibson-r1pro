@@ -115,7 +115,7 @@ def _entity_pose(env: Any, name: str) -> dict[str, Any] | None:
 
     输入: env: 已创建的 ``og.Environment``；name: 物体名。
     输出: ``_pose_summary`` 结果附加 ``joints`` 关节位置字典；物体不存在时返回 ``None``。
-    失败行为: 位姿读取异常原样抛出，不伪造单位阵。
+    失败行为: 位姿读取异常原样抛出，不伪造单位阵。内含关节的容器同时兼容字典与列表两种形态。
     """
     import numpy as np
 
@@ -135,7 +135,13 @@ def _entity_pose(env: Any, name: str) -> dict[str, Any] | None:
     matrix[:3, 3] = pos
     out = _pose_summary(matrix)
     joints: dict[str, float] = {}
-    for joint_name, joint in list(getattr(obj, "joints", {}) or {}).items():
+    raw_joints = getattr(obj, "joints", None) or ()
+    if isinstance(raw_joints, Mapping):
+        pairs = list(raw_joints.items())
+    else:
+        pairs = [(getattr(joint, "joint_name", f"joint_{index}"), joint)
+                 for index, joint in enumerate(raw_joints)]
+    for joint_name, joint in pairs:
         try:
             position = joint.get_state()[0]
             joints[str(joint_name)] = float(np.asarray(position).reshape(-1)[0])
@@ -283,8 +289,8 @@ def _run_probe(args: argparse.Namespace, meta: Any, plan: Mapping[str, Any], rep
     report["environment"] = {
         "build_seconds": round(time.time() - started, 3),
         "robot_count": len(getattr(session.env.scene, "robots", []) or []),
-        "robot_models": [getattr(item, "model_name", None) for item in
-                         (getattr(session.env.scene, "robots", []) or [])],
+        "robot_models": [getattr(item, "model", None) or getattr(item, "model_name", None)
+                         for item in (getattr(session.env.scene, "robots", []) or [])],
         "scene_objects_loaded": len(getattr(session.env.scene, "objects", []) or []),
         "config_robots": [dict(item) for item in config.get("robots") or []],
         "missing_object_classes": dict(sorted(missing_classes.items())),
