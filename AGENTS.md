@@ -102,11 +102,9 @@ Initialization, complete-index generation, Header generation, Entries generation
 Do not preload, guess, or reconstruct these specialized workflows. The relevant Guide, tool descriptions, model Prompt, and CLI help provide platform invocation, request format, batch limits, approval rules, index-format details, and recovery steps as needed.
 <!-- aoci:end -->
 
-## 工程硬红线（面向所有直接在本仓库工作的 Agent）
+## 项目总路由与抗压缩高压线
 
-- 先查后写：禁止重复造轮子。动手前先用 aoci / codegraph 核对 `wbog/core/geometry`、`wbog/data/{storage,media}`、`wbog/runtime/{robots,sim}` 是否已有可复用实现，确认后再决定落点。
-- 参数基线锁死：严禁在任务脚本或 CLI 中私自硬编码覆盖 `WholeBodyQpConfig` / `SolverConfig` 或 YAML 已验证默认值；确需覆盖必须显式传参，并写入本次产物参数快照。
-- 入口分层：`scripts/` 仅放任务无关的通用入口；未通用化的单任务实验与入口放 `wbog/tasks/<任务名>/`。由 `tests/unit/test_repo_hygiene.py` 守卫。
-- 禁养垃圾与长期 untracked：一次性探针只放 `/tmp`，用完即删；跨轮脚本当天入库。收尾前跑全量单测并核对 `git status`。
-- 新建文件、工具函数或改默认数值前，先做三行报备：查了哪个已有模块、放哪一层与清理方案、是否改默认值。
-- 完整项目背景、`vault-run` 规范与当前状态，以 `/mnt/e/notes/具身智能-EmbodiedAI/benchmark/AGENTS.md` 和 `/mnt/e/notes/具身智能-EmbodiedAI/benchmark/waypoint/00_当前状态.md` 为准；本段仅为工程硬红线摘要。
+- **唯一规范真源**：项目指导原则见 `/mnt/e/notes/具身智能-EmbodiedAI/benchmark/AGENTS.md`，运维路由与代码契约见 `/mnt/e/notes/具身智能-EmbodiedAI/benchmark/agent_guides/ops_and_code.md`，当前状态见 `/mnt/e/notes/具身智能-EmbodiedAI/benchmark/waypoint/00_当前状态.md`。
+- **远端与长任务**：访问 `robotsakura` 加密卷只走 `wbog-remote` / `wbog-run-probe` / `wbog-sync`（用法查 `-h`）；>1 min 任务由外层异步挂起等通知，**严禁 `bash sleep` 轮询与 `pkill -f`**，加密卷内永远前台。
+- **验收与门禁**：Kit 退出会吞异常返回 `RC=0`，**无产物 = 失败**；纯逻辑先用本机 `robocasa` Python 秒跑单测，开发同步用 `wbog-sync --no-codegraph`，**定稿验收只跑一次 `wbog-sync --test`**。
+- **代码纪律**：先查后写、通用层零单任务硬编码、禁私改 QP/YAML 默认值（新建/改默认值先做 3 行报备）、严禁 `git add -A` / `git add .`。
