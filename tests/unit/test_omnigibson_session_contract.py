@@ -202,5 +202,50 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
         self.assertEqual(result.stderr, "")
 
 
+class RenderFlushTest(unittest.TestCase):
+    def test_flush_calls_render_passes_times(self):
+        """默认冲两次渲染；计数可调且返回实际次数。"""
+        from wbog.runtime.sim.omnigibson_session import flush_render_pipeline
+
+        calls: list[int] = []
+
+        class _Sim:
+            def render(self):
+                calls.append(1)
+
+        class _Og:
+            sim = _Sim()
+
+        self.assertEqual(flush_render_pipeline(_Og()), 2)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(flush_render_pipeline(_Og(), passes=1), 1)
+        self.assertEqual(len(calls), 3)
+
+    def test_flush_noop_without_render(self):
+        """后端没有 render 接口时不做任何事，也不报错（纯物理路径）。"""
+        from wbog.runtime.sim.omnigibson_session import flush_render_pipeline
+
+        class _Og:
+            sim = object()
+
+        self.assertEqual(flush_render_pipeline(_Og()), 0)
+        self.assertEqual(flush_render_pipeline(_Og(), passes=0), 0)
+        self.assertEqual(flush_render_pipeline(object()), 0)
+
+    def test_flush_propagates_render_failure(self):
+        """render 自身报错时原样抛出，不静默跳过。"""
+        from wbog.runtime.sim.omnigibson_session import flush_render_pipeline
+
+        class _Sim:
+            def render(self):
+                raise RuntimeError("render_failure_marker")
+
+        class _Og:
+            sim = _Sim()
+
+        with self.assertRaises(RuntimeError):
+            flush_render_pipeline(_Og())
+
+
 if __name__ == "__main__":
     unittest.main()

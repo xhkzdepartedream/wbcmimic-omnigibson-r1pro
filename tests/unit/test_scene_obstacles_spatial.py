@@ -5,7 +5,11 @@ import unittest
 
 import numpy as np
 
-from wbog.runtime.sim.scene_obstacles import extract_spatial_obstacles
+from wbog.runtime.sim.scene_obstacles import (
+    aabb_xy_surface_distance,
+    extract_spatial_obstacles,
+    robot_base_xy,
+)
 
 
 class _Obj:
@@ -20,11 +24,16 @@ class _Obj:
 
 
 class _Robot:
-    """假机器人：只提供名字。"""
+    """假机器人：提供名字与底盘位置。"""
 
-    def __init__(self, name="robot_r1"):
-        """记录名字。"""
+    def __init__(self, name="robot_r1", position=(0.0, 0.0, 0.0)):
+        """记录名字与底盘世界中位置。"""
         self.name = name
+        self.position = np.asarray(position, dtype=float)
+
+    def get_position(self):
+        """返回底盘位置（与 OmniGibson 同名接口，形状 (3,)）。"""
+        return self.position.copy()
 
 
 class _Scene:
@@ -112,6 +121,40 @@ class SpatialObstacleExtractionTest(unittest.TestCase):
         self.assertEqual(out["counts"]["skipped_far"], 1)
         self.assertEqual(out["counts"]["skipped_large"], 1)
         self.assertEqual(out["counts"]["skipped_low"], 1)
+
+
+class ObstaclePruningGeometryTest(unittest.TestCase):
+    def test_surface_distance_not_center_distance(self):
+        """长条近处家具按「表面距离」保留，不被中心距离误剪。"""
+        robot = _Robot(position=(0.0, 0.0, 0.0))
+        objects = [
+            # 长条厨柜：中心在 3 m 外，近侧表面只 0.3 m
+            _Obj("long_cabinet", (0.3, -3.5, 0.0), (0.8, 3.5, 0.9)),
+            # 真正远场：表面也在 2.5 m 以外
+            _Obj("far_bed", (6.0, 6.0, 0.0), (7.0, 7.0, 0.6)),
+        ]
+        out = extract_spatial_obstacles(_Env(objects), robot=robot, max_extent_m=10.0)
+        names = [ob.name for ob in out["obstacles"]]
+        self.assertEqual(names, ["long_cabinet"])
+        self.assertEqual(out["counts"]["skipped_far"], 1)
+
+    def test_base_xy_defaults_to_robot_position(self):
+        """不传 initial_base_xy 时自动取机器人底盘 xy（不得取到 4×4 旋转项）。"""
+        robot = _Robot(position=(5.0, -1.0, 0.2))
+        out = extract_spatial_obstacles(_Env([_Obj("counter", (4.5, -1.5, 0.0), (6.0, -0.5, 0.9))]), robot=robot)
+        self.assertEqual(out["base_xy"], [5.0, -1.0])
+        self.assertEqual([ob.name for ob in out["obstacles"]], ["counter"])
+
+    def test_robot_base_xy_rejects_short_position(self):
+        """位置维度不足 2 时报错，避免静默回退到错误坐标。"""
+        with self.assertRaises(ValueError):
+            robot_base_xy(_Robot(position=(0.5,)))
+
+    def test_aabb_xy_surface_distance_semantics(self):
+        """矩形内为 0，正外侧为最小轴向间隙，斜外侧为欧氏距离。"""
+        self.assertEqual(aabb_xy_surface_distance((0.5, 0.5), (0.0, 0.0), (1.0, 1.0)), 0.0)
+        self.assertAlmostEqual(aabb_xy_surface_distance((1.3, 0.5), (0.0, 0.0), (1.0, 1.0)), 0.3)
+        self.assertAlmostEqual(aabb_xy_surface_distance((1.3, 1.4), (0.0, 0.0), (1.0, 1.0)), 0.5)
 
 
 if __name__ == "__main__":

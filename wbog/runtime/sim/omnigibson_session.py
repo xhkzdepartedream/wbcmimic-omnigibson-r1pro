@@ -102,6 +102,26 @@ def restore_simulation_snapshot(session: SimulationSession, state: Any, serializ
     session.og.sim.load_state(tensor, serialized=serialized)
 
 
+def flush_render_pipeline(og: Any, *, passes: int = 2) -> int:
+    """恢复仿真状态后冲刷一次渲染管线，让摄像头不再拿到上一条轨迹的残帧。
+
+    输入:
+      · og: 已启动的 OmniGibson 模块（``og.sim`` 提供 ``render``）。
+      · passes: 冲刷次数，0 或负数时不做任何事。
+    输出: 实际调用 ``render`` 的次数；后端没有渲染接口时返回 0。
+    失败行为: ``render`` 自身抛错时异常原样抛出，不静默跳过。
+    """
+    count = max(0, int(passes))
+    if count == 0:
+        return 0
+    render = getattr(getattr(og, "sim", None), "render", None)
+    if not callable(render):
+        return 0
+    for _ in range(count):
+        render()
+    return count
+
+
 def _call_shutdown_without_zero_exit(og: Any) -> None:
     """异常退出时关闭仿真，并阻止 shutdown 把失败吞成零退出。
 

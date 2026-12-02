@@ -10,6 +10,7 @@ import numpy as np
 from wbog.core.geometry.end_effector_targets import transform_end_effector_targets_per_frame
 from wbog.data.storage.json_files import write_json
 from wbog.runtime.robots.r1pro_kinematics import default_guard_spheres, resolve_guard_spheres
+from wbog.runtime.sim.omnigibson_session import flush_render_pipeline
 from wbog.runtime.sim.scene_obstacles import extract_planar_obstacles, extract_spatial_obstacles
 from ..candidates.settle_check import prepare_candidate
 from .controller import build_delta_profile, run_controller_trajectory
@@ -185,7 +186,6 @@ def run_pnp_augmentation(
             env, robot=env.scene.robots[0],
             exclude_names=(object_name, box_name),
             fixed_only=False,
-            initial_base_xy=np.asarray(source_pose, dtype=np.float64).reshape(-1)[:2],
             min_top_z_m=0.05)
         arm_obstacles = extraction3d["obstacles"]
         # 抓/放窗口只豁免活动臂手背球体与支撑面（台面/砧板），肘腕与闲置臂全程受 3D 气囊保护。
@@ -236,6 +236,9 @@ def run_pnp_augmentation(
         baseline_dir = os.path.join(out_dir, "baseline_wbc")
         os.makedirs(baseline_dir, exist_ok=True)
         og.sim.load_state(copy.deepcopy(baseline_dump), serialized=False)
+        if cameras:
+            # 恢复初态只写物理，不刷新 RTX 管线；先冲一次渲染，首帧才是本轨迹画面。
+            record["render_flush_passes"] = flush_render_pipeline(og)
         summary["baseline_wbc"] = run_controller_trajectory(
             env, runtime, source, source.targets, baseline_dir,
             object_name, box_name, cameras,
@@ -260,6 +263,9 @@ def run_pnp_augmentation(
             env, baseline_dump, candidate, source_orientation,
             object_name, board_name, counter_name, settle_steps)
         record = dict(prepared["record"])
+        if cameras:
+            # 候选初态恢复同样不刷新渲染管线，逐候选冲掉上一条轨迹的残帧。
+            record["render_flush_passes"] = flush_render_pipeline(og)
         if not prepared["legal"]:
             record.update(status="INITIAL_STATE_ILLEGAL", wbc=None)
             write_json(os.path.join(candidate_dir, "record.json"), record)

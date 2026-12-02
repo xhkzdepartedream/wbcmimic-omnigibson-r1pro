@@ -451,21 +451,29 @@ def run_controller_trajectory(
             spheres = ()
         exempt_spec[str(name)] = (windows, spheres)
 
-    def hold_idle_arms(state, goals):
+    def hold_idle_arms(state, goals, reading=None):
         """把闲置臂目标换到底盘局部系保持位姿（按当前实测底盘位姿实时投影）。
 
-        首帧参考取实测 idle 末端位姿，绝不用已被 D(k) 挪进障碍的指令目标；之后每步投影，
-        所以底盘大位移时闲置手随车体平移，而活动臂的旋转增量不再以大杠杆甩到闲置臂上。
+        首帧参考取**当前 reading 的实测**闲置末端位姿（不依赖上一帧缓冲，否则第 0 步会漏锁、
+        开局把闲置手甩出一米多）；之后每步投影，所以底盘大位移时闲置手随车体平移，
+        而活动臂的旋转增量不再以大杠杆甩到闲置臂上。
         """
         for arm in list(goals):
             if arm == active_key:
                 continue
             if arm not in idle_reference:
-                measured = buffers["measured_eef"]
-                if not measured:
-                    continue
+                measured = None
+                if reading is not None:
+                    eef = reading.get("eef") if hasattr(reading, "get") else None
+                    if eef is not None and arm in eef:
+                        measured = np.asarray(eef[arm], dtype=np.float64)
+                if measured is None:
+                    buffered = buffers["measured_eef"]
+                    if not buffered:
+                        continue
+                    measured = buffered[-1][0 if arm == "left" else 1]
                 idle_reference[arm] = base_local_hold_reference(
-                    state.base_pose_world, measured[-1][0 if arm == "left" else 1])
+                    state.base_pose_world, measured)
             goals[arm] = project_base_local(idle_reference[arm], state.base_pose_world)
         return goals
 
@@ -541,7 +549,7 @@ def run_controller_trajectory(
             posture_reference = np.asarray(q21, dtype=float).copy()
         goals = {"left": left_target, "right": right_target}
         if idle_active:
-            goals = hold_idle_arms(state, goals)
+            goals = hold_idle_arms(state, goals, reading)
         extra = None
         active_obstacles = 0
         if base_obstacles:

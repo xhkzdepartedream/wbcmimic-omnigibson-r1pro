@@ -50,6 +50,38 @@ def _contains_point_2d(min_xy: np.ndarray, max_xy: np.ndarray, point_xy: np.ndar
     return bool(np.all(point_xy >= min_xy - 1e-9) and np.all(point_xy <= max_xy + 1e-9))
 
 
+def aabb_xy_surface_distance(point_xy: Any, min_xy: Any, max_xy: Any) -> float:
+    """计算二维点到轴对齐矩形**表面**的距离（点在矩形内为 0）。
+
+    用中心点距离会把长条厨柜、台面这类「中心远、边缘近」的家具误剪掉，
+    而手臂真正会擦到的是它们的近侧表面，故剪枝一律用表面距离。
+
+    输入: point_xy 为 (2,)；min_xy/max_xy 为矩形两角。
+    输出: 非负距离（米）。
+    失败行为: 形状不符时由 NumPy 抛异常。
+    """
+    point = np.asarray(point_xy, dtype=float).reshape(-1)[:2]
+    low = np.asarray(min_xy, dtype=float).reshape(-1)[:2]
+    high = np.asarray(max_xy, dtype=float).reshape(-1)[:2]
+    gap = np.maximum(np.maximum(low - point, point - high), 0.0)
+    return float(np.hypot(gap[0], gap[1]))
+
+
+def robot_base_xy(robot: Any) -> np.ndarray:
+    """取机器人底盘中心的二维坐标，供障碍提取的距离剪枝使用。
+
+    输入: robot 需提供 ``get_position()``（可返回 torch 张量）。
+    输出: 形状 (2,) 的 float 数组。
+    失败行为: 位置维度不足 2 时抛 ValueError，避免把位姿矩阵的旋转项当成坐标。
+    """
+    position = robot.get_position()
+    position = position.detach().cpu() if hasattr(position, "detach") else position
+    flat = np.asarray(position, dtype=float).reshape(-1)
+    if flat.size < 2:
+        raise ValueError(f"机器人位置维度不足 2：shape={np.shape(position)}")
+    return flat[:2].copy()
+
+
 def extract_planar_obstacles(
     env: Any,
     *,
@@ -79,9 +111,7 @@ def extract_planar_obstacles(
     excluded = {str(name) for name in exclude_names}
     excluded_categories = {str(item).lower() for item in category_exclude}
     if initial_base_xy is None:
-        position = robot.get_position()
-        position = position.detach().cpu() if hasattr(position, "detach") else position
-        base_xy = np.asarray(position, dtype=float).reshape(-1)[:2]
+        base_xy = robot_base_xy(robot)
     else:
         base_xy = np.asarray(initial_base_xy, dtype=float).reshape(-1)[:2]
     robot_name = getattr(robot, "name", None)
@@ -164,8 +194,9 @@ def extract_spatial_obstacles(
       · 地面/天花板/房间外壳仍按类别与包围尺度剔除，避免把地面平面当成障碍物;
       · ``min_top_z_m`` 可选：丢弃顶面低于该高度的盒子（例如纯地面碰撞块），默认不过滤；
       · ``max_extent_m`` 与 ``max_distance_from_base_m`` 做尺度/距离剪枝：室外场景的灌木、
-        远房壳子单轴可达几十米，若不过滤会让每步约束数膨到上千条；默认 6.0 m / 2.5 m，
-        既保留台面、橱柜这类长条家具（单轴常超 2 m），又剪掉几十米外的远景与整房外壳。
+        远房壳子单轴可达几十米，若不过滤会让每步约束数膨到上千条；距离一律用「底盘中心到
+        AABB 表面的二维距离」，默认 6.0 m / 2.5 m，既保留台面、橱柜这类长条家具
+        （中心常在 3 m 外但表面很近），又剪掉几十米外的远景与整房外壳。
     输入: env/robot 为仿真对象；exclude_names 为操作对象名（目标物、盒、砧板）；
           initial_base_xy 用于判定“包围机器人中心的整房壳”；其余同 ``extract_planar_obstacles``。
     输出: ``{"obstacles": [BoxObstacle3D], "base_xy", "counts", "skipped_*", "boxes"}``，
@@ -175,9 +206,8 @@ def extract_spatial_obstacles(
     excluded = {str(name) for name in exclude_names}
     excluded_categories = {str(item).lower() for item in category_exclude}
     robot_name = getattr(robot, "name", None)
-    base_xy = None
-    if initial_base_xy is not None:
-        base_xy = np.asarray(initial_base_xy, dtype=np.float64).reshape(-1)[:2]
+    base_xy = robot_base_xy(robot) if initial_base_xy is None else np.asarray(
+        initial_base_xy, dtype=np.float64).reshape(-1)[:2]
     obstacles: list[BoxObstacle3D] = []
     skipped_enclosing: list[str] = []
     skipped_dynamic: list[str] = []
@@ -217,8 +247,7 @@ def extract_spatial_obstacles(
                 skipped_large.append(name)
                 continue
         if max_distance_from_base_m is not None and base_xy is not None:
-            center_xy = 0.5 * (low[:2] + high[:2])
-            if float(np.linalg.norm(center_xy - base_xy)) > float(max_distance_from_base_m):
+            if aabb_xy_surface_distance(base_xy, low[:2], high[:2]) > float(max_distance_from_base_m):
                 skipped_far.append(name)
                 continue
         obstacles.append(make_box_obstacle(name, low, high))
