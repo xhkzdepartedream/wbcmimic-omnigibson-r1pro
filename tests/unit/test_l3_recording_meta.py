@@ -59,7 +59,11 @@ SCENE["state"]["registry"]["object_registry"] = {
 }
 
 CONFIG = {
-    "env": {"action_frequency": 30, "physics_frequency": 120},
+    "env": {
+        "action_frequency": 30,
+        "physics_frequency": 120,
+        "external_sensors": [{"sensor_type": "VisionSensor", "name": "head"}],
+    },
     "scene": {"scene_model": "TestScene_int", "scene_file": "/old/abs/TestScene_int_task.json"},
     "robots": [{"model": "r1pro", "name": "r1pro", "fixed_base": True}],
     "objects": {"task_plate": {"type": "DatasetObject", "name": "task_plate"}},
