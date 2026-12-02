@@ -5,8 +5,9 @@
 ``og.Environment`` 的配置。模块不关心具体任务实体名、控制器或动作语义，也不写入任何
 约定好的场景路径：旧绝对路径只作为诊断信息回传，装配时一律用内嵌 scene 覆盖。
 
-链路位置：``wbog.runtime.sim``（仿真运行时层），依赖 ``omnigibson.utils.data_utils``
-与同目录的会话工具，不反向导入 ``wbog.flows`` / ``scripts`` / 任何 ``wbog.tasks`` 模块。
+链路位置：``wbog.runtime.sim``（仿真运行时层），只依赖标准库与同目录的会话工具，
+不导入 ``omnigibson``（场景整理全在本地做），也不反向导入 ``wbog.flows`` / ``scripts`` /
+任何 ``wbog.tasks`` 模块。
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from typing import Any, Mapping, Sequence
 SCENE_ATTR = "scene_file"
 CONFIG_ATTR = "config"
 
-# merge_scene_files 自合并所需的最小顶层键。
+# 整理内嵌 scene 前必须存在的顶层键。
 _REQUIRED_SCENE_KEYS: tuple[str, ...] = ("metadata", "init_info", "objects_info", "state")
 
 
@@ -146,6 +147,78 @@ def read_l3_recording_scene(recording_path: str, demo: str = "demo_0") -> L3Reco
     )
 
 
+_ROBOT_CLASS_MODULE_PREFIX = "omnigibson.robots"
+_ROBOT_CLASS_NAME = "Robot"
+
+
+def _is_robot_entry(entry: Mapping[str, Any]) -> bool:
+    """判断序列化 scene 里的物体条目是不是机器人。
+
+    输入: ``objects_info.init_info`` 的单条物体声明。
+    输出: 是否属于机器人（``class_module`` 落在 ``omnigibson.robots`` 下，或 ``class_name`` 为 ``Robot``）。
+    失败行为: 不抛异常；缺键按非机器人处理。
+    """
+    class_module = str(entry.get("class_module") or "")
+    class_name = str(entry.get("class_name") or "")
+    return class_module.startswith(_ROBOT_CLASS_MODULE_PREFIX) or class_name == _ROBOT_CLASS_NAME
+
+
+def _sanitize_scene_file(scene: Mapping[str, Any], *, include_robots: bool) -> dict[str, Any]:
+    """把录制自带的序列化 scene 整理成可安全重建的版本。
+
+    算法与依据:
+      · 语义等价于 ``omnigibson.utils.data_utils.merge_scene_files(scene, scene)`` 的单场景版本：
+        保留 ``metadata``/``objects_info``，清空 ``init_info.args`` 的房间过滤参数，``state.pos/ori`` 归零；
+      · 不复用 ``merge_scene_files`` 是因为它对「两侧同一物体」调用
+        ``sanity_check_object_compatibility``，强制要求 ``args`` 里含 ``category``/``model``/``in_rooms``，
+        而真实录制中 ``task_plate``、``r1pro`` 等条目缺这些键，自合并必然 ``KeyError``；
+      · 机器人条目按 ``class_module``/``class_name`` 识别，并把 ``class_name`` 归一成 ``Robot``（OG 的约定）。
+    输入: 内嵌 scene 序列化字典；``include_robots`` 是否保留机器人。
+    输出: 新的场景字典（入参不被修改）。
+    失败行为: 缺 ``objects_info.init_info`` 时抛 ``ValueError``。
+    """
+    clean = copy.deepcopy(dict(scene))
+    init_info = dict(clean.get("init_info") or {})
+    args = dict(init_info.get("args") or {})
+    args["load_room_types"] = None
+    args["load_room_instances"] = None
+    args["include_robots"] = bool(include_robots)
+    init_info["args"] = args
+    clean["init_info"] = init_info
+
+    objects_info = dict(clean.get("objects_info") or {})
+    entries = dict(objects_info.get("init_info") or {})
+    if not entries:
+        raise ValueError("内嵌 scene 缺少 objects_info.init_info，无法重建环境")
+    state = dict(clean.get("state") or {})
+    registry = dict(state.get("registry") or {})
+    object_registry = dict(registry.get("object_registry") or {})
+
+    kept_entries: dict[str, Any] = {}
+    kept_registry: dict[str, Any] = {}
+    for name, entry in entries.items():
+        is_robot = _is_robot_entry(entry)
+        if is_robot and not include_robots:
+            continue
+        item = dict(entry)
+        if is_robot:
+            item["class_name"] = _ROBOT_CLASS_NAME
+        kept_entries[name] = item
+        if name in object_registry:
+            kept_registry[name] = object_registry[name]
+
+    clean["objects_info"] = {**objects_info, "init_info": kept_entries}
+    clean["state"] = {
+        "pos": [0.0, 0.0, 0.0],
+        "ori": [0.0, 0.0, 0.0, 1.0],
+        "registry": {
+            "system_registry": dict(registry.get("system_registry") or {}),
+            "object_registry": kept_registry,
+        },
+    }
+    return clean
+
+
 def build_l3_environment_config(
     recording: L3RecordingScene,
     *,
@@ -156,8 +229,8 @@ def build_l3_environment_config(
     """把录制声明改写成可直接交给 ``og.Environment`` 的配置字典。
 
     算法与依据:
-      · 内嵌 scene 与自身做 ``merge_scene_files``，用同一份序列化字典充当局/物体两侧，
-        从而既保留全部物体，也把 ``init_info.args`` 里的旧绝对路径与房间过滤参数清成 ``None``；
+      · 内嵌 scene 经 ``_sanitize_scene_file`` 整理：保留全部物体，把 ``init_info.args`` 里的
+        房间过滤参数清成 ``None``、``state.pos/ori`` 归零，机器人 ``class_name`` 归一成 ``Robot``；
       · ``keep_scene_robots=True`` 时把 scene 里的机器人一并载入（录制状态的维度按含机器人计），
         ``False`` 时改由 ``config["robots"]`` 创建机器人；
       · ``config["objects"]`` 置空，避免与内嵌 scene 已声明的同名物体重复创建；
@@ -174,14 +247,8 @@ def build_l3_environment_config(
     """
     missing_keys = [key for key in _REQUIRED_SCENE_KEYS if key not in recording.scene]
     if missing_keys:
-        raise ValueError(f"内嵌 scene 缺少 {missing_keys}，无法交给 merge_scene_files 自合并")
-    from omnigibson.utils.data_utils import merge_scene_files
-
-    merged = merge_scene_files(
-        copy.deepcopy(recording.scene),
-        copy.deepcopy(recording.scene),
-        keep_robot_from="b" if keep_scene_robots else None,
-    )
+        raise ValueError(f"内嵌 scene 缺少 {missing_keys}，无法重建环境")
+    merged = _sanitize_scene_file(recording.scene, include_robots=keep_scene_robots)
     if object_names is not None:
         known = set(merged.get("objects_info", {}).get("init_info", {}))
         missing = sorted(set(object_names) - known)

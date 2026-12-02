@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import tempfile
 import unittest
@@ -21,8 +20,6 @@ from wbog.runtime.sim.l3_recording_env import (
     read_l3_recording_scene,
 )
 
-OG_AVAILABLE = importlib.util.find_spec("omnigibson") is not None
-
 SCENE = {
     "versions": {"omnigibson": {"version": "3.9.3"}},
     "metadata": {"scene_model": "TestScene_int"},
@@ -33,14 +30,13 @@ SCENE = {
     },
     "objects_info": {
         "init_info": {
-            "Robot": {"class_module": "omnigibson.robots", "class_name": "Robot",
-                      "args": {"name": "Robot", "category": "agent", "model": "r1pro", "in_rooms": []}},
+            "Robot": {"class_module": "omnigibson.robots.robot", "class_name": "Robot",
+                      "args": {"name": "r1pro", "model": "r1pro", "fixed_base": True, "scale": [1.0, 1.0, 1.0]}},
             "countertop_x": {"class_module": "omnigibson.objects", "class_name": "DatasetObject",
                              "args": {"name": "countertop_x", "category": "countertop",
                                       "model": "abcx", "in_rooms": ["kitchen"], "scale": [1.0, 1.0, 1.0]}},
             "task_plate": {"class_module": "omnigibson.objects", "class_name": "DatasetObject",
-                           "args": {"name": "task_plate", "category": "plate",
-                                    "model": "plated", "in_rooms": ["kitchen"], "scale": [1.0, 1.0, 1.0]}},
+                           "args": {"name": "task_plate"}},
         }
     },
     "state": {"pos": [0.0, 0.0, 0.0], "ori": [0.0, 0.0, 0.0, 1.0],
@@ -138,7 +134,7 @@ class BuildConfigGuardTests(unittest.TestCase):
     """内嵌 scene 缺必需键时在导入 omnigibson 之前就报错。"""
 
     def test_scene_without_required_keys_rejected(self):
-        """内嵌 scene 缺 metadata 等 merge_scene_files 必需键时给出可读报错。"""
+        """内嵌 scene 缺 metadata 等必需键时给出可读报错。"""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "recording.hdf5"
             _write_recording(path)
@@ -149,9 +145,8 @@ class BuildConfigGuardTests(unittest.TestCase):
         self.assertIn("metadata", str(ctx.exception))
 
 
-@unittest.skipUnless(OG_AVAILABLE, "缺少 omnigibson，无法验证内嵌 scene 自合并")
 class BuildConfigTests(unittest.TestCase):
-    """内嵌 scene 自合并后的环境配置改写。"""
+    """内嵌 scene 整理后的环境配置改写（不依赖 omnigibson）。"""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -171,6 +166,30 @@ class BuildConfigTests(unittest.TestCase):
         # 内嵌 scene 保留机器人，避免与配置里的 robots 重复创建
         names = sorted(config["scene"]["scene_file"]["objects_info"]["init_info"])
         self.assertIn("Robot", names)
+
+    def test_scene_sanitized_like_merge_scene_files(self):
+        """房间过滤参数清空、state 位姿归零、机器人 class_name 归一成 Robot。"""
+        meta = read_l3_recording_scene(self.path)
+        scene = build_l3_environment_config(meta)["scene"]["scene_file"]
+        args = scene["init_info"]["args"]
+        self.assertIsNone(args["load_room_types"])
+        self.assertIsNone(args["load_room_instances"])
+        self.assertTrue(args["include_robots"])
+        self.assertEqual(scene["state"]["pos"], [0.0, 0.0, 0.0])
+        self.assertEqual(scene["state"]["ori"], [0.0, 0.0, 0.0, 1.0])
+        self.assertEqual(scene["objects_info"]["init_info"]["Robot"]["class_name"], "Robot")
+        self.assertEqual(sorted(scene["state"]["registry"]["object_registry"]),
+                         ["Robot", "countertop_x", "task_plate"])
+        # 真实录制里 task_plate 这类条目缺 category/model/in_rooms，整理时不得依赖这些键
+        self.assertNotIn("category", scene["objects_info"]["init_info"]["task_plate"]["args"])
+
+    def test_robot_dropped_when_config_owns_it(self):
+        """keep_scene_robots=False 时内嵌 scene 去掉机器人，改由配置创建。"""
+        meta = read_l3_recording_scene(self.path)
+        scene = build_l3_environment_config(meta, keep_scene_robots=False)["scene"]["scene_file"]
+        self.assertNotIn("Robot", scene["objects_info"]["init_info"])
+        self.assertNotIn("Robot", scene["state"]["registry"]["object_registry"])
+        self.assertFalse(scene["init_info"]["args"]["include_robots"])
 
     def test_recording_untouched(self):
         """配置改写不影响录制解析出的快照本身。"""

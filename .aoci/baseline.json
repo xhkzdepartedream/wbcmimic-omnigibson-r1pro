@@ -1,13 +1,13 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-02T08:35:47Z",
+  "updated_at": "2026-12-02T08:38:09Z",
   "files": {
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "bae8c86da0b4fa93953c7bf36a01f0b3107cafacd3e3cd76894326555f8d2ba9",
-      "size": 28733,
-      "normalized_sha256": "bae8c86da0b4fa93953c7bf36a01f0b3107cafacd3e3cd76894326555f8d2ba9"
+      "sha256": "39a5f11566c684d72e576682a1f781e297dff23ebdf0843b57d96639a01e33d2",
+      "size": 28723,
+      "normalized_sha256": "39a5f11566c684d72e576682a1f781e297dff23ebdf0843b57d96639a01e33d2"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -833,9 +833,9 @@
     },
     "wbog/runtime/sim/l3_recording_env.py": {
       "role": "index",
-      "sha256": "ae184feeee89e4a3279255c6e7b748141520085459f9872b1e6cbb64ec850827",
-      "size": 12081,
-      "normalized_sha256": "ae184feeee89e4a3279255c6e7b748141520085459f9872b1e6cbb64ec850827"
+      "sha256": "ec5ad730380d58b320d13b7e9e98ceef94e8afbb380d76ac2f1342ef40938549",
+      "size": 15214,
+      "normalized_sha256": "ec5ad730380d58b320d13b7e9e98ceef94e8afbb380d76ac2f1342ef40938549"
     },
     "wbog/runtime/sim/omnigibson_scene_access.py": {
       "role": "index",
