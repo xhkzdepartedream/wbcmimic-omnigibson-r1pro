@@ -464,6 +464,35 @@ def validate_strategy_config(cfg: WholeBodyQpConfig) -> None:
             raise ValueError(f'{name} must be finite and positive, got {value!r}')
 
 
+#: 顶层覆盖项的兼容别名：历史名 → `WholeBodyQpConfig` 正式字段名。
+QP_OVERRIDE_ALIASES: dict[str, str] = {"base_yaw_multiplier": "yaw_extra_weight"}
+
+
+def normalize_qp_override_keys(overrides: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """把顶层覆盖项的兼容别名规整为正式字段名。
+
+    算法与依据:
+      · 只做键名到正式名的映射（如 `base_yaw_multiplier` → `yaw_extra_weight`），值不变，便于 YAML 沿用历史写法。
+      · 同一字段同时以别名与正式名给出时无法判断优先级，直接报错而不是默默覆盖。
+    输入: overrides: 覆盖映射或 `None`。
+    输出: 键名已规整的新字典；入参为 `None` 时返回 `None`。
+    失败行为: 入参非映射或同一字段重复给出时抛 `ValueError`。
+    """
+    if overrides is None:
+        return None
+    if not isinstance(overrides, Mapping):
+        raise ValueError(f"QP overrides must be a mapping, got {type(overrides).__name__}")
+    normalized: dict[str, Any] = {}
+    for key, value in overrides.items():
+        name = str(key)
+        canonical = QP_OVERRIDE_ALIASES.get(name, name)
+        if canonical in normalized:
+            raise ValueError(
+                f"QP overrides 同时给出 {canonical!r} 与其别名 {name!r}，请只保留一个")
+        normalized[canonical] = value
+    return normalized
+
+
 def apply_qp_overrides(
     cfg: WholeBodyQpConfig,
     overrides: Mapping[str, Any] | None,
@@ -472,16 +501,16 @@ def apply_qp_overrides(
 
     算法与依据:
       · 顶层键严格限定在 `WholeBodyQpConfig` 既有字段；`solver` 可传 `SolverConfig` 或子映射，其子键严格限定在 `SolverConfig` 既有字段。
+      · 兼容别名（见 `QP_OVERRIDE_ALIASES`，如 `base_yaw_multiplier` → `yaw_extra_weight`）先规整为正式字段名再校验。
       · 任何未知字段立即抛 `ValueError`，避免 YAML 拼错键名时静默失效。
       · 覆盖后立即调用 `validate_strategy_config` 做数值合法性校验。
     输入: cfg 为基础配置；overrides 为覆盖键值映射或 `None`。
     输出: 新的 `WholeBodyQpConfig`（原配置不被原地修改）。
-    失败行为: `overrides` 非映射、包含未知字段或覆盖后字段数值非法时抛 `ValueError`。
+    失败行为: `overrides` 非映射、包含未知字段、同一字段同时以别名与正式名给出、或覆盖后字段数值非法时抛 `ValueError`。
     """
     if overrides is None:
         return replace(cfg, solver=SolverConfig(**asdict(cfg.solver)))
-    if not isinstance(overrides, Mapping):
-        raise ValueError(f"QP overrides must be a mapping, got {type(overrides).__name__}")
+    overrides = normalize_qp_override_keys(overrides)
     valid_top = {item.name for item in fields(WholeBodyQpConfig)}
     valid_solver = {item.name for item in fields(SolverConfig)}
     unknown = sorted(set(overrides) - valid_top)

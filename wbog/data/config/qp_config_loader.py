@@ -12,13 +12,17 @@ from typing import Any, Mapping, Sequence
 import yaml
 
 from wbog.core.control.qp_config import (
+    QP_OVERRIDE_ALIASES,
     WholeBodyQpConfig,
     apply_qp_overrides,
+    normalize_qp_override_keys,
     resolve_qp_preset,
 )
 
 _META_KEYS = frozenset({"preset", "overrides", "frozen", "description"})
 _QP_FIELD_NAMES = frozenset(item.name for item in fields(WholeBodyQpConfig))
+#: 顶层允许直接书写的键：正式字段名与兼容别名（如 `base_yaw_multiplier`）。
+_ALLOWED_TOP_KEYS = _QP_FIELD_NAMES | frozenset(QP_OVERRIDE_ALIASES)
 
 
 @dataclass(frozen=True)
@@ -70,11 +74,12 @@ def _extract_yaml_fields(data: Mapping[str, Any]) -> tuple[str | None, dict[str,
     """从已解析的 YAML 字典拆分出 `(preset, overrides, frozen)`。
 
     算法与依据:
-      · 支持显式 `overrides:` 子块，也支持把合法 `WholeBodyQpConfig` 字段直接写在顶层，两种写法并存时禁止同键重复。
-      · 顶层出现既非元字段（`preset`/`overrides`/`frozen`/`description`）也非合法 QP 字段的键时立即报错。
+      · 支持显式 `overrides:` 子块，也支持把合法 `WholeBodyQpConfig` 字段（含 `base_yaw_multiplier` 等兼容别名）直接写在顶层，两种写法并存时禁止同键重复。
+      · 顶层出现既非元字段（`preset`/`overrides`/`frozen`/`description`）也非合法 QP 字段/别名的键时立即报错。
+      · 合并后的覆盖映射统一经 `normalize_qp_override_keys` 把别名规整为正式字段名，下游只见正式名。
     输入: data: `yaml.safe_load` 得到的映射。
-    输出: `(preset, overrides, frozen)` 三元组。
-    失败行为: 结构非映射、重复定义同一字段、或含未知键时抛 `ValueError`。
+    输出: `(preset, overrides, frozen)` 三元组，`overrides` 键名为正式字段名。
+    失败行为: 结构非映射、重复定义同一字段、含未知键或同一字段同时以别名与正式名给出时抛 `ValueError`。
     """
     if not isinstance(data, Mapping) or not data:
         raise ValueError("QP YAML config must be a non-empty mapping")
@@ -97,7 +102,7 @@ def _extract_yaml_fields(data: Mapping[str, Any]) -> tuple[str | None, dict[str,
     for key, value in data.items():
         if key in _META_KEYS:
             continue
-        if key in _QP_FIELD_NAMES:
+        if key in _ALLOWED_TOP_KEYS:
             if key in overrides:
                 raise ValueError(f"Duplicate QP field defined both at top-level and in overrides: {key!r}")
             top_overrides[key] = value
@@ -106,7 +111,8 @@ def _extract_yaml_fields(data: Mapping[str, Any]) -> tuple[str | None, dict[str,
     if unknown_keys:
         raise ValueError(f"Unknown keys in QP YAML config: {sorted(unknown_keys)}")
     merged_overrides = {**top_overrides, **overrides}
-    return preset, merged_overrides, frozen
+    normalized = normalize_qp_override_keys(merged_overrides)
+    return preset, normalized, frozen
 
 
 def load_qp_config_yaml(path: str | Path) -> QpConfigBundle:

@@ -166,23 +166,63 @@ def _build_weight_diagonal(model: VelocityKinematicModel, cfg: WholeBodyQpConfig
     return diag
 
 
+def _normalize_face_target(base_face_target_world: Sequence[float] | None) -> np.ndarray | None:
+    """校验并归一化底盘朝向目标点。
+
+    输入: base_face_target_world: `None`、世界系 `(x, y)` 或 `(x, y, z)` 点。
+    输出: 形状 `(3,)` 的世界系点（二维输入补 `z=0`），或 `None` 表示沿用旧行为。
+    失败行为: 长度非 2/3 或含非有限值时抛 `ValueError`。
+    """
+    if base_face_target_world is None:
+        return None
+    point = np.asarray(base_face_target_world, dtype=float).reshape(-1)
+    if point.size not in (2, 3):
+        raise ValueError(f"base_face_target_world 需为 (x, y) 或 (x, y, z)，收到长度 {point.size}")
+    if not np.isfinite(point).all():
+        raise ValueError("base_face_target_world 含 NaN 或无穷值")
+    return np.r_[point[:2], point[2] if point.size == 3 else 0.0]
+
+
+def _face_bearings(base: np.ndarray, poses: Mapping[str, np.ndarray],
+                   goals: Mapping[str, np.ndarray],
+                   face_target_world: np.ndarray | None) -> list[float]:
+    """求各跟踪手在底盘系下的方位角，作为朝向项输入。
+
+    公式与依据:
+      · 旧路径：目标点即该手世界系位置，`atan2(y_b, x_b)` 直接取自 `solve(base, pose)` 的平移。
+      · 给定 `base_face_target_world` 时：把同一世界点投到底盘系，全部跟踪手共用该方位角，
+        使底盘朝向与手臂是否够得着解耦（大转向请求由此解除封印）。
+    输入: base 为 `T_world_base`；poses/goals 为跟踪手当前位姿与目标；face_target_world 为已归一化点或 `None`。
+    输出: 与 `goals` 同序的底盘系方位角（弧度）列表。
+    """
+    if face_target_world is None:
+        return [float(np.arctan2(*np.linalg.solve(base, poses[a])[:2, 3][::-1])) for a in goals]
+    rotation = np.asarray(base, dtype=float)[:3, :3]
+    offset = face_target_world - np.asarray(base, dtype=float)[:3, 3]
+    local = rotation.T @ offset
+    bearing = float(np.arctan2(local[1], local[0]))
+    return [bearing for _ in goals]
+
+
 def _build_linear_cost(model: VelocityKinematicModel, cfg: WholeBodyQpConfig, base: np.ndarray,
                        q: np.ndarray, poses: Mapping[str, np.ndarray], goals: Mapping[str, np.ndarray],
-                       nv: int, manipulability_weight: float) -> np.ndarray:
+                       nv: int, manipulability_weight: float,
+                       face_target_world: np.ndarray | None = None) -> np.ndarray:
     """组装线性项：可操作度梯度（可关闭）与底盘朝向项。
 
     公式与依据:
       · `c[:21] -= manipulability_weight * ∇m`，各跟踪手梯度累加；权重为 0 时跳过梯度求值。
       · `c[2] = -base_face_gain * mean(atan2(y_b, x_b))`，覆盖索引 2 处的可操作度贡献（与第一代一致）。
-    输入: model/cfg/base/q/poses/goals/nv/manipulability_weight。
+      · `face_target_world` 非空时 `atan2` 改为相对该世界点的方位，`face_target_world=None` 与旧逻辑逐位一致。
+    输入: model/cfg/base/q/poses/goals/nv/manipulability_weight，可选已归一化的 `face_target_world`。
     输出: 形状 `(nv,)` 的线性项向量。
     """
     c = np.zeros(nv)
     if manipulability_weight > 0.0:
         for arm in goals:
             c[:21] -= manipulability_weight * compute_manipulability_gradient(model, base, q, arm)
-    c[2] = -cfg.base_face_gain * float(np.mean(
-        [np.arctan2(*np.linalg.solve(base, poses[a])[:2, 3][::-1]) for a in goals]))
+    bearings = _face_bearings(base, poses, goals, face_target_world)
+    c[2] = -cfg.base_face_gain * float(np.mean(bearings))
     return c
 
 
@@ -353,7 +393,8 @@ def build_whole_body_velocity_problem(model: VelocityKinematicModel, cfg: WholeB
                                       goals: Mapping[str, np.ndarray], frozen: Sequence[int] = (),
                                       base_weight_cap: float | None = None,
                                       extra_inequalities: Any = None,
-                                      posture_reference: np.ndarray | None = None) -> dict[str, Any]:
+                                      posture_reference: np.ndarray | None = None,
+                                      base_face_target_world: Sequence[float] | None = None) -> dict[str, Any]:
     """由实测状态与末端目标组装速度级 QP 的矩阵与边界。
 
     过程:
@@ -366,10 +407,14 @@ def build_whole_body_velocity_problem(model: VelocityKinematicModel, cfg: WholeB
       · base_weight_cap: 函数级底盘乘子上限覆盖，`None` 时沿用 `cfg.base_weight_cap`。
       · extra_inequalities: 可选附加不等式 `(A_extra, lo_extra, hi_extra)`，典型来源为底盘 2D 避障半空间。
       · posture_reference: 可选舒适姿态参考构型（形状 21），姿态成本全为 0 或传 `None` 时跳过。
-    输出: 含 `diag/c/A/lo/hi/E/desired`、`velocity_lo/velocity_hi/cap`、`solver` 及统计字段的字典。
+      · base_face_target_world: 可选世界系 `(x, y)`/`(x, y, z)` 点；给定后底盘朝向项改为指向该点，
+        `None` 时沿用「分别指向各跟踪手目标」的旧行为且结果逐位一致。
+    输出: 含 `diag/c/A/lo/hi/E/desired`、`velocity_lo/velocity_hi/cap`、`solver` 及统计字段的字典；
+          另带 `face_target_world`（`None` 或三维列表）便于回溯本次朝向来源。
     失败行为: 输入形状、策略字段、URDF 限速、附加不等式或矩阵有限性非法时抛 `ValueError`。
     """
     validate_strategy_config(cfg)
+    face_target_world = _normalize_face_target(base_face_target_world)
     q, manipulability_weight, goals = _validate_and_filter_goals(cfg, q, goals)
     poses = model.compute_end_effector_poses_world(base, q)
     jac = model.compute_end_effector_jacobians(base, q)
@@ -378,7 +423,8 @@ def build_whole_body_velocity_problem(model: VelocityKinematicModel, cfg: WholeB
     k = min(max(et, 1e-3) ** -4, cfg.slack_weight_cap)
     nv = 21 + 6 * len(goals)
     diag = _build_weight_diagonal(model, cfg, k, nv, base_weight_cap)
-    c = _build_linear_cost(model, cfg, base, q, poses, goals, nv, manipulability_weight)
+    c = _build_linear_cost(model, cfg, base, q, poses, goals, nv, manipulability_weight,
+                           face_target_world)
     posture_diag, posture_linear = _posture_terms(cfg, model, q, posture_reference)
     diag[:21] += posture_diag
     c[:21] -= posture_linear
@@ -394,6 +440,7 @@ def build_whole_body_velocity_problem(model: VelocityKinematicModel, cfg: WholeB
         velocity_lo=velocity_lo, velocity_hi=velocity_hi, cap=velocity_caps,
         et=et, k=k, gain=gain, frozen=frozen_columns, nv=nv, goals=list(goals),
         solver=asdict(cfg.solver), extra_inequality_rows=extra_row_count,
+        face_target_world=(None if face_target_world is None else face_target_world.tolist()),
     )
 
 
@@ -402,16 +449,19 @@ def solve_whole_body_velocity(model: VelocityKinematicModel, cfg: WholeBodyQpCon
                               frozen: Sequence[int] = (), backend: Any = None,
                               base_weight_cap: float | None = None,
                               extra_inequalities: Any = None,
-                              posture_reference: np.ndarray | None = None) -> dict[str, Any]:
+                              posture_reference: np.ndarray | None = None,
+                              base_face_target_world: Sequence[float] | None = None) -> dict[str, Any]:
     """组装并求解速度级全身 QP 的顶层入口。
 
     输入: 与 `build_whole_body_velocity_problem`、`solve_velocity_qp` 相同；`backend=None` 时按 `cfg.solver.backend` 分发。
+          `base_face_target_world` 为可选世界系朝向点，`None` 时与旧逻辑逐位一致。
     输出: 求解结果字典；组装阶段抛异常时不向上抛出，返回 `status='INPUT_ERROR'`、`u=None`、`solver_calls=0`。
     """
     try:
         problem = build_whole_body_velocity_problem(
             model, cfg, base, q, goals, frozen,
             base_weight_cap, extra_inequalities, posture_reference,
+            base_face_target_world=base_face_target_world,
         )
     except Exception as exc:
         return dict(status='INPUT_ERROR', u=None, solver_calls=0, message=repr(exc))
