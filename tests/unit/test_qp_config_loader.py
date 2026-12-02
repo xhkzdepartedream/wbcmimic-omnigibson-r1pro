@@ -235,6 +235,33 @@ class MobilePnpHooksAndCameraTests(unittest.TestCase):
             self.assertAlmostEqual(summary["chest_pitch_deg"]["min"], np.degrees(-0.20), places=5)
             self.assertAlmostEqual(summary["chest_pitch_deg"]["max"], np.degrees(0.40), places=5)
 
+    def test_repo_pink_t11_turn_yaml_loads_all_seven_overrides(self):
+        """pink_t11_turn.yaml 可经 resolve_qp_config_bundle 加载且 7 项覆盖全部生效。"""
+        yaml_path = REPO_ROOT / "configs" / "control" / "pink_t11_turn.yaml"
+        bundle = resolve_qp_config_bundle(qp_config_path=yaml_path)
+        self.assertEqual(bundle.preset, "pink_t11")
+        self.assertEqual(bundle.frozen, ())
+        cfg = bundle.config
+        self.assertAlmostEqual(cfg.cap_base_linear, 0.35)
+        self.assertAlmostEqual(cfg.cap_joint_revolute, 1.2)
+        self.assertAlmostEqual(cfg.trunk_posture_cost, 0.03)
+        self.assertAlmostEqual(cfg.chest_pitch_min_rad, -0.035)
+        self.assertAlmostEqual(cfg.chest_pitch_max_rad, 1.45)
+        self.assertAlmostEqual(cfg.cap_base_yaw, 0.8)
+        self.assertAlmostEqual(cfg.yaw_extra_weight, 0.2)
+        self.assertEqual(set(bundle.overrides), {
+            "cap_base_linear", "cap_joint_revolute", "trunk_posture_cost",
+            "chest_pitch_min_rad", "chest_pitch_max_rad",
+            "cap_base_yaw", "yaw_extra_weight",
+        })
+
+        # 大转向配置不得回写原 upright 配置。
+        upright = resolve_qp_config_bundle(
+            qp_config_path=REPO_ROOT / "configs" / "control" / "pink_t11_upright.yaml")
+        self.assertAlmostEqual(upright.config.chest_pitch_max_rad, 0.35)
+        self.assertAlmostEqual(upright.config.cap_base_yaw, 0.20)
+        self.assertAlmostEqual(upright.config.yaw_extra_weight, 200.0)
+
 
 if __name__ == "__main__":
     unittest.main()

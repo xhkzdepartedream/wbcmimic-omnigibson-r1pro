@@ -1,0 +1,16 @@
+# 大转向实证配置（C2-4 实测定稿；零改库默认值，完整继承 pink_t11_upright）。
+# 依据：r05_c2_step4_aug_c2step4/{base_c83,place_shift_b} 单次单会话实测——
+#   yaw_extra_weight=0.2 + cap_base_yaw=0.8 净偏航 +160.76°/+178.8°（源 +157.64°），
+#   取盘段底盘倾角 8.18°<15°，盘子真实位移 1.71 m 落入 countertop；
+#   chest_pitch_max_rad 放宽至 1.45 容许实现 C2 实测的大转身胸俯仰上界。
+# 具体数值待 C2 后续扫参可再调；本文件不改 pink_t11_upright.yaml 与库默认值。
+preset: pink_t11
+frozen: []
+overrides:
+  cap_base_linear: 0.35
+  cap_joint_revolute: 1.2
+  trunk_posture_cost: 0.03
+  chest_pitch_min_rad: -0.035
+  chest_pitch_max_rad: 1.45
+  cap_base_yaw: 0.8
+  yaw_extra_weight: 0.2
