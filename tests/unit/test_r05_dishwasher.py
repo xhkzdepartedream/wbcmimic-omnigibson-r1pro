@@ -9,7 +9,10 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from wbog.core.geometry.rigid_transforms import matrix_to_quaternion_wxyz
+from wbog.core.geometry.rigid_transforms import (
+    matrix_to_quaternion_wxyz,
+    quaternion_wxyz_to_xyzw,
+)
 from wbog.tasks import r05_dishwasher as r05
 from wbog.tasks.task_registry import registered_run_tasks, task_run_entry
 
@@ -197,7 +200,8 @@ class ApplyBasePerturbationTest(unittest.TestCase):
         source = self._source()
         delta = [0.05, -0.04, np.deg2rad(6.0)]
         target = r05.perturbed_base_pose(source.base_pose[0], delta)
-        quat = matrix_to_quaternion_wxyz(target[:3, :3])
+        # OmniGibson 的 get_position_orientation 返回 xyzw，假对象必须照同一约定喂回。
+        quat = quaternion_wxyz_to_xyzw(matrix_to_quaternion_wxyz(target[:3, :3]))
         runtime = self._Runtime((target[:3, 3].tolist(), quat))
         result = r05.apply_base_perturbation(runtime, source, delta)
         self.assertTrue(result["passed"])
