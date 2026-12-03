@@ -172,6 +172,28 @@ class BuildConfigTests(unittest.TestCase):
         self.assertNotIn("relative_prim_path", cameras[0])
         self.assertNotIn("camera_specs", config)
 
+    def test_robot_sensor_resolution_written_to_sensor_config(self):
+        """给了分辨率就把 ``VisionSensor`` 的 width/height 写进机器人条目的 sensor_config。"""
+        meta = read_l3_recording_scene(self.path)
+        config = build_l3_environment_config(
+            meta, robot_obs_modalities=["rgb"], robot_sensor_resolution=(320, 180))
+        entries = [item for item in config.get("robots") or [] if item]
+        self.assertTrue(entries, "配置里应当有机器人条目")
+        self.assertEqual(entries[0]["obs_modalities"], ["rgb"])
+        self.assertEqual(
+            entries[0]["sensor_config"]["VisionSensor"]["sensor_kwargs"],
+            {"image_width": 320, "image_height": 180})
+
+    def test_robot_sensor_settings_default_to_untouched(self):
+        """两项都不给时不动机器人观测声明。"""
+        meta = read_l3_recording_scene(self.path)
+        baseline = read_l3_recording_scene(self.path).config
+        config = build_l3_environment_config(meta)
+        before = (baseline.get("robots") or [{}])[0]
+        after = (config.get("robots") or [{}])[0]
+        self.assertEqual(after.get("obs_modalities"), before.get("obs_modalities"))
+        self.assertEqual(after.get("sensor_config"), before.get("sensor_config"))
+
     def test_mount_spec_rewritten_from_robot_config(self):
         """``/base_link/`` 挂载路径按实际机器人配置改写，前导斜杠保留。"""
         meta = read_l3_recording_scene(self.path)

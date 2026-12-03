@@ -111,7 +111,7 @@ def _targets(count: int, pose=None) -> np.ndarray:
     return np.repeat(np.stack([base, base])[None], count, axis=0)
 
 
-def _stepper(runtime, source, targets, *, config=None, solve_fn=None):
+def _stepper(runtime, source, targets, *, config=None, solve_fn=None, step_observer=None):
     """装配一个不需要真环境语义的 stepper。"""
     env = types.SimpleNamespace(scene=types.SimpleNamespace(
         objects=[_Object("target_obj"), _Object("box_obj", (0.0, 1.0, 0.5))],
@@ -128,6 +128,7 @@ def _stepper(runtime, source, targets, *, config=None, solve_fn=None):
                                "robot_object": False, "object_box": False},
         solve_fn=solve_fn or (lambda *a, **k: {"status": "SOLVED", "u": np.zeros(21)}),
         action_fn=lambda *a, **k: np.zeros(23),
+        step_observer=step_observer,
     )
     patcher.stop()
     # 生产代码在构造后不再调用 capture_robot_state 之外的注入点，故此处仍需要打补丁包住 run。
@@ -178,6 +179,30 @@ class StepOnceTest(unittest.TestCase):
         self.assertEqual(self.stepper.failure, "SOLVER_PRIMAL_INFEASIBLE")
         self.assertEqual(self.stepper.failure_message, "infeasible")
         self.assertEqual(self.stepper.executed, 0)
+
+
+class StepObserverTest(unittest.TestCase):
+    """``step_observer``：每步以执行步号与该步读取结果调用一次。"""
+
+    def test_observer_receives_executed_step_and_reading(self) -> None:
+        """两次推进依次传出步号 0/1，读取结果带本次 ``eef`` 与 ``base``。"""
+        seen = []
+        stepper, patcher = _stepper(
+            _Runtime(), _Source([[0.5, 0.5], [0.5, 0.5]]), _targets(2),
+            step_observer=lambda step, reading: seen.append((step, reading)))
+        with patcher:
+            stepper.step_once(_pose(), _pose(), [0.5, 0.5], 0)
+            stepper.step_once(_pose(), _pose(), [0.5, 0.5], 1)
+        self.assertEqual([step for step, _ in seen], [0, 1])
+        self.assertEqual(sorted(seen[0][1]), ["base", "eef", "q"])
+
+    def test_observer_absent_by_default(self) -> None:
+        """不传回调时推进照常，且未设置观察者。"""
+        stepper, patcher = _stepper(_Runtime(), _Source([[0.5, 0.5]]), _targets(1))
+        with patcher:
+            stepper.step_once(_pose(), _pose(), [0.5, 0.5], 0)
+        self.assertIsNone(stepper.step_observer)
+        self.assertEqual(stepper.executed, 1)
 
 
 class IdleArmTest(unittest.TestCase):

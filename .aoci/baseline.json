@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-03T12:44:01Z",
+  "updated_at": "2026-12-03T14:41:09Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "54dd1db7c9be1868613c7386cf8914c3f726c3bfa733b908747ed2bacd82372b",
-      "size": 23523,
-      "normalized_sha256": "54dd1db7c9be1868613c7386cf8914c3f726c3bfa733b908747ed2bacd82372b"
+      "sha256": "2df5fa776a35e1ee73a03e5d6c7e2f2bfc10a1346f0d020a19079a06eeda5a6e",
+      "size": 23538,
+      "normalized_sha256": "2df5fa776a35e1ee73a03e5d6c7e2f2bfc10a1346f0d020a19079a06eeda5a6e"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -857,9 +857,9 @@
     },
     "wbog/runtime/sim/environment.py": {
       "role": "index",
-      "sha256": "fba6983724b0751d388368f5978bc4e784a9868ffa28edb447553b195a38e1bc",
-      "size": 37282,
-      "normalized_sha256": "fba6983724b0751d388368f5978bc4e784a9868ffa28edb447553b195a38e1bc"
+      "sha256": "58d464e89df5991844ed3d96575175592ed8226f2f27a2bc22835392549b941e",
+      "size": 40615,
+      "normalized_sha256": "58d464e89df5991844ed3d96575175592ed8226f2f27a2bc22835392549b941e"
     },
     "wbog/runtime/sim/initial_state_updates.py": {
       "role": "index",
@@ -917,9 +917,9 @@
     },
     "wbog/runtime/sim/trajectory_stepper.py": {
       "role": "index",
-      "sha256": "4c7dc95a0ab117bc01d2745384e14b98e057feef593bb9b28b26c4ddccf5f859",
-      "size": 36848,
-      "normalized_sha256": "4c7dc95a0ab117bc01d2745384e14b98e057feef593bb9b28b26c4ddccf5f859"
+      "sha256": "682fd05aca44e2e17cb08e56357cf9215bb4df54af5c8580fba294d9af2228e7",
+      "size": 37263,
+      "normalized_sha256": "682fd05aca44e2e17cb08e56357cf9215bb4df54af5c8580fba294d9af2228e7"
     },
     "wbog/sim/__init__.py": {
       "role": "index",

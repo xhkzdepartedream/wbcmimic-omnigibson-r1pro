@@ -20,7 +20,7 @@ import os
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Iterator, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 import h5py
 
@@ -553,6 +553,40 @@ def _sanitize_scene_file(
     return clean
 
 
+def _robot_observation_settings(
+    robot_obs_modalities: Sequence[str] | None,
+    robot_sensor_resolution: tuple[int, int] | None,
+) -> tuple[list[str] | None, dict | None]:
+    """把观测模态与传感器分辨率规整成可写入机器人配置的两项设置。
+
+    输入:
+      · robot_obs_modalities: 观测模态序列（如 ``["rgb", "seg_instance"]``），``None`` 表示不改原声明。
+      · robot_sensor_resolution: ``(width, height)``，``None`` 表示不改原声明。
+    输出: ``(modalities, sensor_config)``，未给定的那一项为 ``None``。
+    失败行为: 分辨率含非整数时抛 ``ValueError``/``TypeError``。
+    """
+    modalities = [str(item) for item in robot_obs_modalities] if robot_obs_modalities else None
+    sensor_config = None
+    if robot_sensor_resolution:
+        width, height = (int(value) for value in robot_sensor_resolution)
+        sensor_config = {"VisionSensor": {"sensor_kwargs": {"image_width": width, "image_height": height}}}
+    return modalities, sensor_config
+
+
+def _apply_robot_observation_settings(
+    targets: Iterable[dict],
+    *,
+    modalities: list[str] | None,
+    sensor_config: dict | None,
+) -> None:
+    """把观测设置写进一组机器人配置字典，``None`` 项表示不碰该字段。"""
+    for entry in targets:
+        if modalities is not None:
+            entry["obs_modalities"] = list(modalities)
+        if sensor_config is not None:
+            entry["sensor_config"] = dict(sensor_config)
+
+
 def build_l3_environment_config(
     recording: L3RecordingScene,
     *,
@@ -561,6 +595,7 @@ def build_l3_environment_config(
     object_names: Sequence[str] | None = None,
     substitute_missing_classes: bool = False,
     robot_obs_modalities: Sequence[str] | None = None,
+    robot_sensor_resolution: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """把录制声明改写成可直接交给 ``og.Environment`` 的配置字典。
 
@@ -583,6 +618,8 @@ def build_l3_environment_config(
         ``init_info[name]["args"]`` 与 ``config["robots"]``——两处都要写，因为机器人由
         scene_file 创建时 ``config["robots"]`` 不参与，而 ``obs_modalities`` 为空会让
         ``_load_sensors`` 一个相机都不建。
+      · robot_sensor_resolution: 机器人相机 ``(width, height)``，``None`` 表示不动；
+        给定则写 ``sensor_config["VisionSensor"]["sensor_kwargs"]``。
     输出: 新的环境配置字典（原 ``recording.config`` 不被修改），含 ``scene.scene_file`` 序列化字典。
     失败行为: 内嵌 scene 缺 ``metadata``/``init_info``/``objects_info``/``state`` 之一、
       物体筛选名不存在时抛 ``ValueError``。
@@ -590,6 +627,7 @@ def build_l3_environment_config(
     missing_keys = [key for key in _REQUIRED_SCENE_KEYS if key not in recording.scene]
     if missing_keys:
         raise ValueError(f"内嵌 scene 缺少 {missing_keys}，无法重建环境")
+    modalities, sensor_config = _robot_observation_settings(robot_obs_modalities, robot_sensor_resolution)
     merged = _sanitize_scene_file(
         recording.scene,
         include_robots=keep_scene_robots,
@@ -617,15 +655,13 @@ def build_l3_environment_config(
     config["objects"] = []
     if not keep_scene_robots:
         config["robots"] = [dict(item) for item in config.get("robots") or []]
-    if robot_obs_modalities:
-        modalities = [str(item) for item in robot_obs_modalities]
+    if modalities is not None or sensor_config is not None:
         robot_args = [info.setdefault("args", {})
                       for info in merged.get("objects_info", {}).get("init_info", {}).values()
                       if str((info or {}).get("class_name")) == "Robot"]
-        for args in robot_args:
-            args["obs_modalities"] = list(modalities)
-        for entry in config.get("robots") or []:
-            entry["obs_modalities"] = list(modalities)
+        _apply_robot_observation_settings(robot_args, modalities=modalities, sensor_config=sensor_config)
+        _apply_robot_observation_settings(
+            config.get("robots") or [], modalities=modalities, sensor_config=sensor_config)
     if camera_specs is not None:
         env_cfg = dict(config.get("env") or {})
         # 与 HDF5 装配分支同口径：项目 YAML 的相机写进 env.external_sensors，
@@ -660,13 +696,22 @@ class EnvironmentSpec:
     recorded_scene: dict
 
 
-def build_behavior_environment_config(hdf5_path: str, review_camera: dict | None = None, camera_specs: list[dict] | None = None):
+def build_behavior_environment_config(
+    hdf5_path: str,
+    review_camera: dict | None = None,
+    camera_specs: list[dict] | None = None,
+    *,
+    robot_obs_modalities: Sequence[str] | None = None,
+    robot_sensor_resolution: tuple[int, int] | None = None,
+):
     """按 HDF5 自带 config 与官方 schema 装配好建环境配置（不创建仿真）。
 
     输入:
       · hdf5_path: BEHAVIOR 示范 HDF5，含 ``data`` 的 config 与 scene_file 属性。
       · review_camera: 旧式单个/多个相机配置，``camera_specs`` 为 None 时生效。
       · camera_specs: 项目 YAML 解析出的相机列表；``[]`` 表示纯物理零渲染。
+      · robot_obs_modalities: 机器人观测模态，``None`` 保持官方声明的空列表。
+      · robot_sensor_resolution: 机器人相机 ``(width, height)``，``None`` 保持空 ``sensor_config``。
     输出:
       · ``EnvironmentSpec``，含 config 字典、任务标识、任务名与录制场景字典。
     失败行为:
@@ -699,7 +744,8 @@ def build_behavior_environment_config(hdf5_path: str, review_camera: dict | None
 
     with phase("env.config_rewrite"):
         config = _rewrite_config_for_environment(
-            config, merged=merged, rooms=rooms, review_camera=review_camera, camera_specs=camera_specs)
+            config, merged=merged, rooms=rooms, review_camera=review_camera, camera_specs=camera_specs,
+            robot_obs_modalities=robot_obs_modalities, robot_sensor_resolution=robot_sensor_resolution)
     return EnvironmentSpec(
         config=config, task_id=task_id, task_name=task_name, recorded_scene=recorded_scene)
 
@@ -711,6 +757,8 @@ def _rewrite_config_for_environment(
     rooms: list,
     review_camera: dict | None,
     camera_specs: list[dict] | None,
+    robot_obs_modalities: Sequence[str] | None = None,
+    robot_sensor_resolution: tuple[int, int] | None = None,
 ) -> dict:
     """把官方 config 改写成本仓的纯物理/相机口径（原地修改后返回）。
 
@@ -720,6 +768,8 @@ def _rewrite_config_for_environment(
       · rooms: 需要加载的房间实例列表。
       · review_camera: 旧式相机配置。
       · camera_specs: 项目 YAML 相机列表；``[]`` 表示不挂任何相机。
+      · robot_obs_modalities: 机器人观测模态；``None`` 保持官方声明的空列表。
+      · robot_sensor_resolution: 机器人相机 ``(width, height)``；``None`` 保持空 ``sensor_config``。
     输出:
       · 同一个 config 字典（原地修改）。
     失败行为:
@@ -737,6 +787,9 @@ def _rewrite_config_for_environment(
     for robot_cfg in config["robots"]:
         robot_cfg["obs_modalities"] = []
         robot_cfg["sensor_config"] = {}
+    modalities, sensor_config = _robot_observation_settings(robot_obs_modalities, robot_sensor_resolution)
+    _apply_robot_observation_settings(
+        config["robots"], modalities=modalities, sensor_config=sensor_config)
     # 外部相机默认 modalities=[]，显式打开 rgb 以便导出关键帧。
     # camera_specs=[] 是纯物理零渲染模式，必须清空 HDF5 config 中的相机配置。
     if camera_specs == []:
@@ -759,13 +812,22 @@ def _rewrite_config_for_environment(
     return config
 
 
-def build_behavior_environment(hdf5_path: str, review_camera: dict | None = None, camera_specs: list[dict] | None = None):
+def build_behavior_environment(
+    hdf5_path: str,
+    review_camera: dict | None = None,
+    camera_specs: list[dict] | None = None,
+    *,
+    robot_obs_modalities: Sequence[str] | None = None,
+    robot_sensor_resolution: tuple[int, int] | None = None,
+):
     """按 HDF5 自带 config + 官方 schema 对齐建物理环境（控制器启用，30/120 Hz）。
 
     输入:
       · hdf5_path: BEHAVIOR 示范 HDF5，含 ``data`` 的 config 与 scene_file 属性。
       · review_camera: 旧式单个/多个相机配置，``camera_specs`` 为 None 时生效。
       · camera_specs: 项目 YAML 解析出的相机列表；``[]`` 表示纯物理零渲染。
+      · robot_obs_modalities: 机器人观测模态，``None`` 保持官方声明的空列表。
+      · robot_sensor_resolution: 机器人相机 ``(width, height)``，``None`` 保持空 ``sensor_config``。
     输出:
       · (env, task_id, task_name, recorded_scene)。
     失败行为:
@@ -776,7 +838,10 @@ def build_behavior_environment(hdf5_path: str, review_camera: dict | None = None
     from omnigibson.envs import Environment
     from omnigibson.envs.data_wrapper import _align_scene_object_states_with_recorded_schema
 
-    built = build_behavior_environment_config(hdf5_path, review_camera=review_camera, camera_specs=camera_specs)
+    built = build_behavior_environment_config(
+        hdf5_path, review_camera=review_camera, camera_specs=camera_specs,
+        robot_obs_modalities=robot_obs_modalities,
+        robot_sensor_resolution=robot_sensor_resolution)
     with phase("env.environment_init"):
         env = Environment(configs=built.config)
     with phase("env.schema_align"):

@@ -215,6 +215,7 @@ class TrajectoryStepper:
         action_fn: Callable[..., np.ndarray] | None = None,
         frame_fn: Callable[..., list[str]] | None = None,
         frame_sink: Any | None = None,
+        step_observer: Callable[[int, Any], None] | None = None,
     ) -> None:
         self.config = config or ExecutionConfig()
         by_name = {obj.name: obj for obj in env.scene.objects}
@@ -238,6 +239,9 @@ class TrajectoryStepper:
         if not 0 <= int(self.config.start_index) < self.count:
             raise ValueError("start_index 越界")
         self.cameras = cameras
+        # 每步观测回调（执行步号, runtime.read() 结果）：调用方可据此采集机器人相机，
+        # 执行内核不感知采集逻辑；默认 None 时零开销。
+        self.step_observer = step_observer
         # 帧写入端可整体注入（sink 只需 submit/finish 两个动作）：执行内核不再关心
         # PNG 编码与写盘线程的生命周期，离线测试可用纯内存假 sink 验证帧序。
         if frame_sink is not None:
@@ -390,6 +394,8 @@ class TrajectoryStepper:
         """执行一个 QP 控制步；返回活动臂 ``(位置误差, 转角误差)``，失败/终止返回 None。"""
         config = self.config
         reading = self.runtime.read()
+        if self.step_observer is not None:
+            self.step_observer(len(self.buffers["source_index"]), reading)
         state = capture_robot_state(runtime=self.runtime, reading=reading,
                                     include_relative_eef=False)
         q21 = self.runtime.q21(reading)
