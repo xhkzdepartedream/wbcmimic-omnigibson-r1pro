@@ -2,11 +2,12 @@
 
 逐帧推进、门控伺服与产物落盘已下沉到 ``wbog.runtime.sim.trajectory_stepper``；本模块只
 保留任务侧认定：历史 QP 回落值（cap 0.35 m/s、y 权重 0.01、可操作度 1.0、osqp）、候选的
-D(k) 剖面构造，以及对外 100% 向后兼容的函数签名。
+D(k) 剖面构造，以及把命令行开关收敛成两个入参的转换层——执行策略走 ``ExecutionConfig``，
+QP 覆盖项走 ``QpRequest``。
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -211,6 +212,69 @@ def build_qp_config(control_dt: float = 1.0 / 30.0, *, qp_config_path: str | Non
     ).config
 
 
+@dataclass(frozen=True)
+class QpRequest:
+    """速度 QP 的显式覆盖项集合（命令行与任务层到 ``QpConfigBundle`` 的唯一入口）。
+
+    输入: 各字段与 ``build_qp_bundle`` 的同名关键字一一对应，``None`` 表示“沿用预设/YAML/默认”。
+    输出: ``bundle(control_dt)`` 返回装好的 ``QpConfigBundle``；``record()`` 返回写进
+          ``comparison.json`` 的 ``control`` 段所需的 QP 字段。
+    失败行为: 值非法时由 ``build_qp_bundle`` 抛 ``ValueError`` / ``FileNotFoundError``。
+    """
+
+    config_path: str | None = None
+    preset: str | None = None
+    overrides: Mapping[str, Any] | None = None
+    frozen: Sequence[int] | None = None
+    cap_base_linear: float | None = None
+    base_weight: float | None = None
+    base_weight_cap: float | None = None
+    waist_weight: float | None = None
+    manipulability_weight: float | None = None
+    backend: str | None = None
+    track_left: bool = True
+    track_right: bool = True
+    lock_base: bool = False
+
+    def bundle(self, control_dt: float = 1.0 / 30.0) -> QpConfigBundle:
+        """按控制周期装配 QP 配置包（缺项自动回落历史 PnP 值）。"""
+        return build_qp_bundle(
+            control_dt,
+            qp_config_path=self.config_path,
+            qp_preset=self.preset,
+            qp_overrides=self.overrides,
+            frozen=self.frozen,
+            cap_base_linear=self.cap_base_linear,
+            base_weight=self.base_weight,
+            base_weight_cap=self.base_weight_cap,
+            waist_weight=self.waist_weight,
+            manipulability_weight=self.manipulability_weight,
+            qp_backend=self.backend,
+            track_left=self.track_left,
+            track_right=self.track_right,
+            lock_base=self.lock_base,
+        )
+
+    def record(self) -> dict[str, Any]:
+        """返回 ``control`` 段的 QP 字段快照（字段名与旧实现逐字一致）。"""
+        return {
+            "cap_base_linear": (None if self.cap_base_linear is None
+                                else float(self.cap_base_linear)),
+            "base_weight": None if self.base_weight is None else float(self.base_weight),
+            "track_left": bool(self.track_left),
+            "track_right": bool(self.track_right),
+            "lock_base": bool(self.lock_base),
+            "base_weight_cap": (None if self.base_weight_cap is None
+                                else float(self.base_weight_cap)),
+            "waist_weight": None if self.waist_weight is None else float(self.waist_weight),
+            "manipulability_weight": (None if self.manipulability_weight is None
+                                      else float(self.manipulability_weight)),
+            "qp_backend": None if self.backend is None else str(self.backend),
+            "qp_preset": self.preset,
+            "qp_config_path": self.config_path,
+        }
+
+
 def run_controller_trajectory(
     env: Any,
     runtime: Any,
@@ -220,93 +284,35 @@ def run_controller_trajectory(
     object_name: str,
     box_name: str,
     cameras: dict[str, Any] | None = None,
-    control_dt: float = 1.0 / 30.0,
-    wait_steps: int = 500,
-    cap_base_linear: float | None = None,
-    base_weight: float | None = None,
-    start_index: int = 0,
-    save_all_frames: bool = False,
-    approach_replay: bool = False,
-    track_left: bool = True,
-    track_right: bool = True,
-    lock_base: bool = False,
-    base_weight_cap: float | None = None,
-    waist_weight: float | None = None,
-    manipulability_weight: float | None = None,
-    qp_backend: str | None = None,
-    qp_preset: str | None = None,
-    qp_config_path: str | None = None,
-    frozen: Sequence[int] | None = None,
-    active_arm: str = "right",
+    *,
+    execution_config: ExecutionConfig,
     contact_probe: Any = None,
-    base_obstacles: Sequence[Any] | None = None,
-    base_radius_m: float = 0.40,
-    base_obstacle_margin_m: float = 0.03,
-    base_obstacle_influence_m: float = 0.25,
-    base_obstacle_gain: float = 3.0,
-    decouple_idle_arm: bool = False,
-    idle_arm_reference: Mapping[str, Any] | None = None,
-    arm_obstacles: Sequence[Any] | None = None,
-    arm_guard_spheres: Sequence[Mapping[str, Any]] | None = None,
-    arm_obstacle_influence_m: float = 0.12,
-    arm_obstacle_gain: float = 1.0,
-    arm_obstacle_exempt: Mapping[str, Any] | None = None,
-    gate_steps: Sequence[int] = (),
-    gate_wait_steps: int = 0,
-    execution_config: ExecutionConfig | None = None,
 ) -> dict[str, Any]:
-    """从当前机器人状态出发用 QP 跟踪双手世界目标，从 ``start_index`` 开始执行。
+    """从当前机器人状态出发用 QP 跟踪双手世界目标，从 ``config.start_index`` 开始执行。
 
-    ``start_index`` 为 0 时保持逐帧源跟踪；候选运行传入 ``source.close_start``，
-    从预抓取帧开始，避免把源第 0 帧手位当作可达路点。
+    ``execution_config`` 是**唯一**执行策略载体：``start_index`` 为 0 时逐帧跟源，候选运行
+    传入 ``source.close_start``，从预抓取帧开始，避免把源第 0 帧手位当作可达路点；
     ``base_obstacles`` 非空时每步以实测底盘位姿重建底盘避障半空间并作为 ``extra_inequalities``
-    注入 QP（``u_base = 0`` 恒可行）；关闭时与旧行为位级一致。
-    ``qp_preset`` 非空时先取该预设，再只叠加显式非 None 的覆盖项；不传预设时回落旧调用约定
-    （cap 0.35、y_weight 0.01、可操作度 1.0、osqp）。启用姿态回归时以回合第 0 步 ``q21`` 为参考。
-    ``decouple_idle_arm`` 为真时闲置臂目标改为底盘局部系保持（首帧实测锁定，之后按当前底盘位姿投影）。
-    ``arm_obstacles`` 与 ``arm_guard_spheres`` 同时非空时按关键连杆 FK/雅可比构造球体避障半空间；
-    ``arm_obstacle_exempt`` 按障碍物名给抓/放窗口豁免（可只豁免指定球体）。
-    ``gate_wait_steps`` 大于 0 时对 ``gate_steps`` 里的关键步先就地伺服补足到位，随后**仍执行该帧**
-    （伺服不替代该帧，否则整条轨迹会平移一帧）。
-
-    ``execution_config`` 若给出，则本函数的位置/伺服/避障开关全部改由它的字段决定（``control_dt``
-    也取其值），其余 QP 侧关键字仍生效；未给时按各自关键字构造等价的 ``ExecutionConfig``，
-    因此两种调用方式逐位一致。
+    注入 QP（``u_base = 0`` 恒可行）；``decouple_idle_arm`` 为真时闲置臂目标改为底盘局部系
+    保持（首帧实测锁定，之后按当前底盘位姿投影）；``arm_obstacles`` 与 ``arm_guard_spheres``
+    同时非空时按关键连杆 FK/雅可比构造球体避障半空间，``arm_obstacle_exempt`` 按障碍物名给
+    抓/放窗口豁免；``gate_wait_steps`` 大于 0 时对 ``gate_steps`` 里的关键步先就地伺服补足
+    到位，随后**仍执行该帧**（伺服不替代该帧，否则整条轨迹会平移一帧）。
+    QP 侧配置取自 ``execution_config.qp_bundle``；未给出时按 ``control_dt`` 装配历史回落
+    （cap 0.35 m/s、y 权重 0.01、可操作度 1.0、osqp），与旧调用约定逐位一致。
+    ``contact_probe`` 为可注入的接触采样回调，缺省用场景 link 映射的实测采样。
+    输入: env/runtime/source/command_targets/run_dir 与产物命名参数；execution_config 见上。
+    输出: 与旧 ``run_controller_trajectory`` 逐项一致的 record 字典。
+    失败行为: 求解未 ``SOLVED`` 时早停并写 ``failure``；``start_index`` 越界抛 ``ValueError``。
     """
-    config = execution_config
-    if config is None:
-        config = ExecutionConfig(
-            control_dt=control_dt,
-            wait_steps=wait_steps,
-            start_index=start_index,
-            save_all_frames=save_all_frames,
-            approach_replay=approach_replay,
-            active_arm=active_arm,
-            decouple_idle_arm=decouple_idle_arm,
-            idle_arm_reference=idle_arm_reference,
-            base_obstacles=base_obstacles,
-            base_radius_m=base_radius_m,
-            base_obstacle_margin_m=base_obstacle_margin_m,
-            base_obstacle_influence_m=base_obstacle_influence_m,
-            base_obstacle_gain=base_obstacle_gain,
-            arm_obstacles=arm_obstacles,
-            arm_guard_spheres=arm_guard_spheres,
-            arm_obstacle_influence_m=arm_obstacle_influence_m,
-            arm_obstacle_gain=arm_obstacle_gain,
-            arm_obstacle_exempt=arm_obstacle_exempt,
-            gate_steps=tuple(gate_steps or ()),
-            gate_wait_steps=gate_wait_steps,
-        )
-    bundle = build_qp_bundle(
-        config.control_dt, qp_config_path=qp_config_path, qp_preset=qp_preset, frozen=frozen,
-        cap_base_linear=cap_base_linear, base_weight=base_weight,
-        base_weight_cap=base_weight_cap, waist_weight=waist_weight,
-        manipulability_weight=manipulability_weight, qp_backend=qp_backend,
-        track_left=track_left, track_right=track_right, lock_base=lock_base)
+    bundle = execution_config.qp_bundle
+    if bundle is None:
+        bundle = build_qp_bundle(execution_config.control_dt)
     stepper = TrajectoryStepper(
         env=env, runtime=runtime, source=source, command_targets=command_targets,
         run_dir=run_dir, object_name=object_name, box_name=box_name,
-        qp_bundle=bundle, config=config, cameras=cameras, contact_probe=contact_probe,
+        qp_bundle=bundle, config=execution_config, cameras=cameras,
+        contact_probe=contact_probe,
         # 显式传本模块的符号：既有单测与调用方仍按 controller.<符号> 打桩，行为不变。
         solve_fn=solve_whole_body_velocity,
         action_fn=map_body_velocity_to_environment_action,

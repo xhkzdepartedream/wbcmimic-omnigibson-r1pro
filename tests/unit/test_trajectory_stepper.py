@@ -326,11 +326,11 @@ class PostureArtifactsTest(unittest.TestCase):
         self.assertEqual(data["q21"].shape, (3, 21))
 
 
-class CompatEntryTest(unittest.TestCase):
-    """``run_controller_trajectory`` 两种调用方式产物一致且键齐全。"""
+class EntryAndSinkTest(unittest.TestCase):
+    """``run_controller_trajectory`` 单一路径产物齐全，且帧写入可注入纯内存 sink。"""
 
-    def _run(self, use_config: bool, directory: str) -> dict:
-        """按指定风格调用入口，返回 record。"""
+    def _run(self, directory: str, frame_sink=None) -> dict:
+        """按唯一调用风格（ExecutionConfig）调用入口，返回 record。"""
         from wbog.tasks.pnp_lunchbox import controller
 
         runtime = _Runtime()
@@ -339,55 +339,67 @@ class CompatEntryTest(unittest.TestCase):
             objects=[_Object("target_obj"), _Object("box_obj", (0.0, 1.0, 0.5))],
             robots=[_Robot()]))
         fake_state = types.SimpleNamespace(base_pose_world=runtime.base_pose)
-        kwargs = dict(
-            env=env, runtime=runtime, source=source, command_targets=_targets(3),
-            run_dir=directory, object_name="target_obj", box_name="box_obj",
-            wait_steps=0, start_index=1)
+        config = ExecutionConfig(wait_steps=0, start_index=1)
         with mock.patch.object(stepper_mod, "capture_robot_state",
                                lambda runtime, reading=None, **_: fake_state), \
                 mock.patch.object(controller, "solve_whole_body_velocity",
                                   lambda *a, **k: {"status": "SOLVED", "u": np.zeros(21)}), \
                 mock.patch.object(controller, "map_body_velocity_to_environment_action",
                                   lambda *a, **k: np.zeros(23)):
-            if use_config:
-                kwargs["execution_config"] = ExecutionConfig(wait_steps=0, start_index=1)
-                kwargs["wait_steps"] = 500
-            return controller.run_controller_trajectory(**kwargs)
-
-    def test_two_call_styles_match_and_write_artifacts(self) -> None:
-        """关键字与 execution_config 两种方式记录一致，产物文件齐全。"""
-        first = tempfile.mkdtemp()
-        second = tempfile.mkdtemp()
-        record_kwargs = self._run(False, first)
-        from wbog.tasks.pnp_lunchbox import controller
-        runtime = _Runtime()
-        source = _Source([[0.5, 0.5]] * 3)
-        env = types.SimpleNamespace(scene=types.SimpleNamespace(
-            objects=[_Object("target_obj"), _Object("box_obj", (0.0, 1.0, 0.5))],
-            robots=[_Robot()]))
-        fake_state = types.SimpleNamespace(base_pose_world=runtime.base_pose)
-        with mock.patch.object(stepper_mod, "capture_robot_state",
-                               lambda runtime, reading=None, **_: fake_state), \
-                mock.patch.object(controller, "solve_whole_body_velocity",
-                                  lambda *a, **k: {"status": "SOLVED", "u": np.zeros(21)}), \
-                mock.patch.object(controller, "map_body_velocity_to_environment_action",
-                                  lambda *a, **k: np.zeros(23)):
-            record_config = controller.run_controller_trajectory(
+            if frame_sink is None:
+                return controller.run_controller_trajectory(
+                    env, runtime, source, _targets(3), directory,
+                    "target_obj", "box_obj", execution_config=config)
+            stepper = stepper_mod.TrajectoryStepper(
                 env=env, runtime=runtime, source=source, command_targets=_targets(3),
-                run_dir=second, object_name="target_obj", box_name="box_obj",
-                execution_config=ExecutionConfig(wait_steps=0, start_index=1))
-        self.assertEqual(sorted(record_kwargs), sorted(record_config))
+                run_dir=directory, object_name="target_obj", box_name="box_obj",
+                qp_bundle=QpConfigBundle(config=WholeBodyQpConfig()),
+                cameras={"review_camera": object()}, config=config,
+                frame_sink=frame_sink,
+                solve_fn=lambda *a, **k: {"status": "SOLVED", "u": np.zeros(21)},
+                action_fn=lambda *a, **k: np.zeros(23))
+            return stepper.run_sequence()
+
+    def test_single_call_style_writes_artifacts(self) -> None:
+        """唯一入口风格下 record 键齐全、产物文件齐全、源帧索引按 start_index 递增。"""
+        directory = tempfile.mkdtemp()
+        record = self._run(directory)
         for key in ("executed_actions", "planned_actions", "start_index", "grasp_step",
                     "release_step", "qp_config", "gate_waits", "elapsed_s"):
-            self.assertIn(key, record_kwargs)
-        self.assertEqual(record_kwargs["executed_actions"], record_config["executed_actions"])
+            self.assertIn(key, record)
+        self.assertEqual(record["start_index"], 1)
         for name in ("trajectory.npz", "contacts.json", "posture.npz", "posture.json"):
-            self.assertTrue(os.path.isfile(os.path.join(first, name)))
-            self.assertTrue(os.path.isfile(os.path.join(second, name)))
-        data = np.load(os.path.join(first, "trajectory.npz"))
+            self.assertTrue(os.path.isfile(os.path.join(directory, name)))
+        data = np.load(os.path.join(directory, "trajectory.npz"))
         self.assertIn("targets", data.files)
         self.assertIn("source_index", data.files)
         self.assertEqual(list(data["source_index"]), [1, 2])
+
+    def test_injected_frame_sink_receives_every_step(self) -> None:
+        """注入纯内存 sink 时按步序收帧，且不产生 PNG 文件或写盘线程。"""
+        directory = tempfile.mkdtemp()
+
+        class _RecordingSink:
+            """记录 (step, camera 名) 的离线 sink，不触碰磁盘。"""
+
+            def __init__(self):
+                self.calls = []
+                self.finished = False
+
+            def submit(self, run_dir, step, cameras):
+                self.calls.append((step, tuple(sorted(cameras))))
+                return []
+
+            def finish(self):
+                self.finished = True
+
+        sink = _RecordingSink()
+        record = self._run(directory, frame_sink=sink)
+        self.assertTrue(sink.finished)
+        self.assertEqual([step for step, _ in sink.calls],
+                         list(range(record["executed_actions"])))
+        self.assertTrue(all(cams == ("review_camera",) for _, cams in sink.calls))
+        self.assertFalse(os.path.isdir(os.path.join(directory, "frames")))
 
 
 if __name__ == "__main__":

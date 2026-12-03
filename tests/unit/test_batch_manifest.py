@@ -138,6 +138,62 @@ class BatchManifestTests(unittest.TestCase):
                 with self.assertRaises(BatchManifestError):
                     load_batch_manifest(_write(directory, payload))
 
+class SharedExecutionSwitchTest(unittest.TestCase):
+    """共享执行开关只有一张表：通用入口、任务 runner 与批清单三处必须对齐。"""
+
+    def _declared_dests(self, path: str) -> set[str]:
+        """用 AST 从源码里取出 ``add_argument`` 声明过的 dest / 选项名（不 import 模块）。"""
+        import ast
+        from pathlib import Path
+
+        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+        dests: set[str] = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if not (isinstance(func, ast.Attribute) and func.attr == "add_argument"):
+                continue
+            keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+            if node.args and isinstance(node.args[0], ast.Constant):
+                dests.add(str(node.args[0].value).lstrip("-").replace("-", "_"))
+            if "dest" in keywords and isinstance(keywords["dest"], ast.Constant):
+                dests.add(str(keywords["dest"].value))
+        return dests
+
+    def test_task_runner_declares_every_shared_switch(self):
+        """任务 runner 必须声明表里每个开关，否则通用入口的转发会落空。"""
+        from wbog.tasks.task_registry import SHARED_EXECUTION_OPTIONS
+
+        declared = self._declared_dests("wbog/tasks/pnp_lunchbox/run_augmented.py")
+        missing = [o.flag for o in SHARED_EXECUTION_OPTIONS
+                   if o.flag.lstrip("-").replace("-", "_") not in declared]
+        self.assertEqual(missing, [])
+
+    def test_generic_entry_declares_every_shared_switch(self):
+        """通用入口也必须声明表里每个开关（由 add_shared_execution_arguments 统一注册）。"""
+        from scripts.pipeline import run_task
+        from wbog.tasks.task_registry import SHARED_EXECUTION_OPTIONS
+
+        args = run_task.build_parser().parse_args([])
+        for option in SHARED_EXECUTION_OPTIONS:
+            self.assertTrue(hasattr(args, option.dest), option.dest)
+
+    def test_batch_keys_match_override_keys(self):
+        """表的批开关集合必须与 batch_manifest 的执行覆盖键逐项相等（qp_config 非开关）。"""
+        from wbog.data.config.batch_manifest import EXECUTION_OVERRIDE_KEYS
+        from wbog.tasks.task_registry import BATCH_EXECUTION_KEYS
+
+        self.assertEqual(sorted(BATCH_EXECUTION_KEYS),
+                         sorted(k for k in EXECUTION_OVERRIDE_KEYS if k != "qp_config"))
+
+    def test_base_radius_is_always_forwarded(self):
+        """``--base-radius`` 有默认几何语义，通用入口必须总是转发它。"""
+        from scripts.pipeline import run_task
+
+        argv = run_task.build_task_arguments(run_task.build_parser().parse_args([]))
+        self.assertIn("--base-radius", argv)
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -162,6 +218,62 @@ class ArmGuardKeysTest(unittest.TestCase):
         settings = dict(manifest.resolved(manifest.groups[0]))
         self.assertTrue(settings["avoid_arm_obstacles"])
         self.assertEqual(settings["arm_obstacle_radius_scale"], 1.8)
+
+class SharedExecutionSwitchTest(unittest.TestCase):
+    """共享执行开关只有一张表：通用入口、任务 runner 与批清单三处必须对齐。"""
+
+    def _declared_dests(self, path: str) -> set[str]:
+        """用 AST 从源码里取出 ``add_argument`` 声明过的 dest / 选项名（不 import 模块）。"""
+        import ast
+        from pathlib import Path
+
+        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+        dests: set[str] = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if not (isinstance(func, ast.Attribute) and func.attr == "add_argument"):
+                continue
+            keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+            if node.args and isinstance(node.args[0], ast.Constant):
+                dests.add(str(node.args[0].value).lstrip("-").replace("-", "_"))
+            if "dest" in keywords and isinstance(keywords["dest"], ast.Constant):
+                dests.add(str(keywords["dest"].value))
+        return dests
+
+    def test_task_runner_declares_every_shared_switch(self):
+        """任务 runner 必须声明表里每个开关，否则通用入口的转发会落空。"""
+        from wbog.tasks.task_registry import SHARED_EXECUTION_OPTIONS
+
+        declared = self._declared_dests("wbog/tasks/pnp_lunchbox/run_augmented.py")
+        missing = [o.flag for o in SHARED_EXECUTION_OPTIONS
+                   if o.flag.lstrip("-").replace("-", "_") not in declared]
+        self.assertEqual(missing, [])
+
+    def test_generic_entry_declares_every_shared_switch(self):
+        """通用入口也必须声明表里每个开关（由 add_shared_execution_arguments 统一注册）。"""
+        from scripts.pipeline import run_task
+        from wbog.tasks.task_registry import SHARED_EXECUTION_OPTIONS
+
+        args = run_task.build_parser().parse_args([])
+        for option in SHARED_EXECUTION_OPTIONS:
+            self.assertTrue(hasattr(args, option.dest), option.dest)
+
+    def test_batch_keys_match_override_keys(self):
+        """表的批开关集合必须与 batch_manifest 的执行覆盖键逐项相等（qp_config 非开关）。"""
+        from wbog.data.config.batch_manifest import EXECUTION_OVERRIDE_KEYS
+        from wbog.tasks.task_registry import BATCH_EXECUTION_KEYS
+
+        self.assertEqual(sorted(BATCH_EXECUTION_KEYS),
+                         sorted(k for k in EXECUTION_OVERRIDE_KEYS if k != "qp_config"))
+
+    def test_base_radius_is_always_forwarded(self):
+        """``--base-radius`` 有默认几何语义，通用入口必须总是转发它。"""
+        from scripts.pipeline import run_task
+
+        argv = run_task.build_task_arguments(run_task.build_parser().parse_args([]))
+        self.assertIn("--base-radius", argv)
 
 
 if __name__ == "__main__":

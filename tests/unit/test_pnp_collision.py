@@ -20,6 +20,7 @@ from wbog.tasks.pnp_lunchbox.screen import (
     delta_profile,
 )
 from wbog.runtime.sim.trajectory_source import DecodedSourcePath
+from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
 from wbog.tasks.pnp_lunchbox.controller import run_controller_trajectory
 
 
@@ -325,8 +326,7 @@ class ControllerContactProbeTest(unittest.TestCase):
             record = run_controller_trajectory(
                 env, _Runtime(), source, source.targets, run_dir,
                 "club_sandwich_209", "packing_box_210", cameras=None,
-                wait_steps=3, cap_base_linear=0.35, base_weight=0.01,
-                contact_probe=probe)
+                execution_config=ExecutionConfig(wait_steps=3), contact_probe=probe)
             with np.load(f"{run_dir}/trajectory.npz") as data:
                 arrays = {key: data[key].copy() for key in data.files}
             with open(f"{run_dir}/contacts.json", encoding="utf-8") as handle:

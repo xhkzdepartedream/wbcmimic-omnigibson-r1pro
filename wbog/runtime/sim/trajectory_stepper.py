@@ -27,7 +27,7 @@ from wbog.core.geometry.planar_clearance import build_base_obstacle_inequalities
 from wbog.core.geometry.rigid_transforms import end_effector_error, pose_to_matrix_xyzw
 from wbog.core.geometry.spatial_clearance import build_spatial_clearance_inequalities
 from wbog.data.config.qp_config_loader import QpConfigBundle, qp_bundle_snapshot
-from wbog.data.media.rgb_video_export import AsyncFrameWriter, save_camera_frames_async
+from wbog.data.media.rgb_video_export import AsyncFrameSink, save_camera_frames_async
 from wbog.runtime.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
 from wbog.runtime.robots.r1pro_kinematics import Q21_NAMES
 from wbog.runtime.robots.r1pro_state import capture_robot_state
@@ -189,7 +189,8 @@ class TrajectoryStepper:
     输入: ``env`` 只用于取场景物体与机器人（可传假对象）；``runtime`` 需提供
     ``read/q21/act/kinematic_model/controller_contract``；``source`` 需提供 ``gripper``、
     可选 ``release_step``；``qp_bundle`` 为已装配的 ``QpConfigBundle``；``config`` 为
-    ``ExecutionConfig``；``solve_fn``/``action_fn``/``frame_fn``/``contact_probe`` 可注入，
+    ``ExecutionConfig``；``solve_fn``/``action_fn``/``contact_probe`` 可注入，``frame_sink``
+    为帧写入端（缺省用 ``AsyncFrameSink``，可传纯内存假 sink 离线验帧序），
     既方便离线单测，也让任务层保留自己名字下的打桩点。
     输出: ``run_sequence()`` 返回与旧 ``run_controller_trajectory`` 逐项一致的 record 字典。
     失败行为: 求解未 ``SOLVED`` 时早停并把 ``failure``/``failure_message`` 写进 record；
@@ -213,6 +214,7 @@ class TrajectoryStepper:
         solve_fn: Callable[..., dict[str, Any]] | None = None,
         action_fn: Callable[..., np.ndarray] | None = None,
         frame_fn: Callable[..., list[str]] | None = None,
+        frame_sink: Any | None = None,
     ) -> None:
         self.config = config or ExecutionConfig()
         by_name = {obj.name: obj for obj in env.scene.objects}
@@ -236,7 +238,14 @@ class TrajectoryStepper:
         if not 0 <= int(self.config.start_index) < self.count:
             raise ValueError("start_index 越界")
         self.cameras = cameras
-        self.frame_writer = AsyncFrameWriter() if cameras else None
+        # 帧写入端可整体注入（sink 只需 submit/finish 两个动作）：执行内核不再关心
+        # PNG 编码与写盘线程的生命周期，离线测试可用纯内存假 sink 验证帧序。
+        if frame_sink is not None:
+            self.frame_sink: Any | None = frame_sink
+        elif cameras:
+            self.frame_sink = AsyncFrameSink(self.frame_fn)
+        else:
+            self.frame_sink = None
         self.buffers: dict[str, list[Any]] = {
             "targets": [], "measured_eef": [], "object_pose": [], "box_pose": [],
             "base_pose": [], "position_error_m": [], "rotation_error_rad": [],
@@ -290,12 +299,12 @@ class TrajectoryStepper:
     # ------------------------------------------------------------------ 帧写入
     def submit_frame(self, step: int) -> None:
         """按步号去重提交帧，避免末帧在循环收尾时重复入队。"""
-        if self.frame_writer is None:
+        if self.frame_sink is None:
             return
         if self.last_saved_step is not None and step <= self.last_saved_step:
             return
         self.capture_errors.extend(
-            self.frame_fn(self.run_dir, step, self.cameras, self.frame_writer))
+            self.frame_sink.submit(self.run_dir, step, self.cameras))
         self.last_saved_step = step
 
     # ------------------------------------------------------------------ 目标处理
@@ -468,7 +477,7 @@ class TrajectoryStepper:
         held = self.target_object in (getattr(self.robot, "_ag_obj_in_hand", {}) or {}).values()
         self.tracker.update(held, self.executed, source_index)
         self.executed += 1
-        if self.frame_writer is not None and (
+        if self.frame_sink is not None and (
                 config.save_all_frames or self.executed == 1
                 or (self.tracker.grasp_step is not None
                     and self.executed == self.tracker.grasp_step + 1)):
@@ -563,12 +572,12 @@ class TrajectoryStepper:
                 self.submit_frame(self.executed - 1)
         except BaseException:
             # 中途异常也要 flush 后台写盘线程，写盘失败作为后续异常显式抛出。
-            if self.frame_writer is not None:
-                self.frame_writer.flush()
+            if self.frame_sink is not None:
+                self.frame_sink.finish()
             raise
         else:
-            if self.frame_writer is not None:
-                self.frame_writer.flush()
+            if self.frame_sink is not None:
+                self.frame_sink.finish()
         finally:
             elapsed_s = time.perf_counter() - started_at
         return self.finalize(elapsed_s)

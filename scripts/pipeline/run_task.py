@@ -25,7 +25,9 @@ from typing import Sequence
 
 from wbog.tasks.task_registry import (
     UnknownTaskCliError,
+    add_shared_execution_arguments,
     registered_run_tasks,
+    shared_execution_arguments,
     task_run_entry,
 )
 
@@ -58,34 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="腰部独立速度正则权重；缺省不传，用预设或 WholeBodyQpConfig 默认")
     parser.add_argument("--cap-base-linear", type=float, default=None,
                         help="底盘线速度上限 m/s；缺省不传，用预设或任务自身基线")
-    parser.add_argument("--approach-replay", action="store_true",
-                        help="按下发帧重放接近段，不做单目标伺服；默认关闭")
-    parser.add_argument("--avoid-base-obstacles", action="store_true",
-                        help="开启底盘二维避障半空间约束；默认关闭")
-    parser.add_argument("--base-radius", type=float, default=0.40,
-                        help="底盘避障半径（米）；默认 0.40")
-    parser.add_argument("--decouple-idle-arm", action="store_true",
-                        help="闲置臂改在底盘局部坐标系保持首帧收姿；默认关闭")
-    parser.add_argument("--safe-stack", action="store_true",
-                        help="一键启用统一安全栈（底盘避障 + 3D 臂部气囊 + 闲置臂收姿 + 门控 30 步）；默认关闭")
-    parser.add_argument("--lift-clearance-z", type=float, default=None,
-                        help="高空再引入水平偏移的安全高度线（米）；缺省不启用")
-    parser.add_argument("--avoid-arm-obstacles", action="store_true",
-                        help="开启关键连杆球体-3D AABB 避障；默认关闭")
-    parser.add_argument("--arm-obstacle-radius-scale", type=float, default=None,
-                        help="保护球半径乘数（薄障碍易穿透时可用 1.5-2.0）")
-    parser.add_argument("--gate-wait-steps", type=int, default=None,
-                        help="关键路点到位门控最多等待步数；0 或未填均关闭")
-    parser.add_argument("--no-track-left", action="store_true",
-                        help="左手不作为 QP 跟踪约束")
-    parser.add_argument("--no-track-right", action="store_true",
-                        help="右手不作为 QP 跟踪约束")
-    parser.add_argument("--lock-base", action="store_true",
-                        help="底盘三轴速度锁死为 0，仅求解手臂")
+    add_shared_execution_arguments(parser)
     parser.add_argument("--camera", default=None,
                         help="取帧相机名；缺省由任务决定默认机位")
-    parser.add_argument("--save-all-frames", action="store_true",
-                        help="每步保存外部相机帧，便于导出连续视频")
     parser.add_argument("--source-cache-dir", default=None,
                         help="前摇缓存根目录；命中时跳过前缀恢复与源路径回放，缺省不缓存")
     parser.add_argument("--batch-manifest", default=None,
@@ -109,19 +86,14 @@ def build_task_arguments(args: argparse.Namespace) -> list[str]:
     argv: list[str] = []
     if args.out is not None:
         argv += ["--out", str(args.out)]
-    argv += ["--base-radius", str(args.base_radius)]
     for name in ("qp_config", "qp_preset", "qp_backend", "manipulability_weight", "base_weight_cap",
                  "base_weight", "waist_weight", "cap_base_linear", "camera",
-                 "source_cache_dir", "batch_manifest", "lift_clearance_z", "gate_wait_steps",
-                 "arm_obstacle_radius_scale"):
+                 "source_cache_dir", "batch_manifest"):
         value = getattr(args, name)
         if value is not None:
             argv += [f"--{name.replace('_', '-')}", str(value)]
-    for name in ("approach_replay", "avoid_base_obstacles", "no_track_left",
-                 "no_track_right", "lock_base", "save_all_frames",
-                 "decouple_idle_arm", "avoid_arm_obstacles", "safe_stack"):
-        if getattr(args, name):
-            argv.append(f"--{name.replace('_', '-')}")
+    # 执行开关一律由 task_registry.SHARED_EXECUTION_OPTIONS 驱动，避免三处重复声明。
+    argv += shared_execution_arguments(args)
     return argv
 
 

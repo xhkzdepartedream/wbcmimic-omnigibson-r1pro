@@ -1,10 +1,10 @@
 """批量运行清单的加载与校验（一次冷启动跑多组口径）。
 
 清单只描述“同一场景、同一 episode 下要多跑的几组参数”，不描述具体任务：
-``groups`` 每组用 ``out`` 指定产物目录，其余键（``qp_config`` / ``candidates_json`` /
-``tags`` / ``all`` / ``save_all_frames`` / ``skip_baseline`` / ``avoid_base_obstacles`` /
-``decouple_idle_arm`` / ``avoid_arm_obstacles`` / ``lift_clearance_z`` / ``gate_wait_steps``）
-按需覆盖 ``defaults`` 中的同名键。相机与环境级参数属于环境构建期，不在清单内。
+``groups`` 每组用 ``out`` 指定产物目录，其余键按需覆盖 ``defaults`` 中的同名键。
+键分两类：``EXECUTION_OVERRIDE_KEYS`` 是跨任务通用的执行开关，``TASK_OVERRIDE_KEYS`` 是
+任务自定义的候选与筛选键；调用方还能用 ``load_batch_manifest(..., extra_keys=(...))``
+追加自己支持的键。相机与环境级参数属于环境构建期，不在清单内。
 本模块只做结构校验，不读 HDF5、不创建环境、不导入仿真依赖。
 """
 
@@ -12,17 +12,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
-#: 组内允许出现的键；``defaults`` 只能用其中除 ``out`` 外的键。
-GROUP_KEYS = (
-    "out",
+#: 任务自定义的覆盖键（候选选择与筛选口径，与通用执行开关分开维护）。
+TASK_OVERRIDE_KEYS = ("candidates_json", "tags", "all", "skip_baseline")
+
+#: 跨任务通用的执行覆盖键（执行策略与安全栈开关，与命令行同名转下划线）。
+EXECUTION_OVERRIDE_KEYS = (
     "qp_config",
-    "candidates_json",
-    "tags",
-    "all",
     "save_all_frames",
-    "skip_baseline",
     "avoid_base_obstacles",
     "decouple_idle_arm",
     "avoid_arm_obstacles",
@@ -31,6 +29,9 @@ GROUP_KEYS = (
     "gate_wait_steps",
     "safe_stack",
 )
+
+#: 组内允许出现的键；``defaults`` 只能用其中除 ``out`` 外的键。
+GROUP_KEYS = ("out",) + EXECUTION_OVERRIDE_KEYS + TASK_OVERRIDE_KEYS
 _BOOL_KEYS = ("all", "save_all_frames", "skip_baseline", "avoid_base_obstacles",
               "decouple_idle_arm", "avoid_arm_obstacles", "safe_stack")
 _PATH_KEYS = ("qp_config", "candidates_json")
@@ -85,8 +86,9 @@ def _require_bool(key: str, value: Any, where: str) -> bool:
     return value
 
 
-def _normalize(settings: Mapping[str, Any], where: str, *, allow_out: bool) -> dict[str, Any]:
-    unknown = sorted(set(settings) - set(GROUP_KEYS))
+def _normalize(settings: Mapping[str, Any], where: str, *, allow_out: bool,
+               allowed: frozenset[str] | set[str] = frozenset(GROUP_KEYS)) -> dict[str, Any]:
+    unknown = sorted(set(settings) - set(allowed))
     if unknown:
         raise BatchManifestError(f"{where} 出现未支持的键: {', '.join(unknown)}")
     if not allow_out and "out" in settings:
@@ -112,23 +114,27 @@ def _normalize(settings: Mapping[str, Any], where: str, *, allow_out: bool) -> d
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise BatchManifestError(f"{where}.{key} 必须是非负整数")
             normalized[key] = int(value)
-        else:  # pragma: no cover - GROUP_KEYS 已穷尽
-            raise BatchManifestError(f"{where}.{key} 未处理")
+        else:
+            # 调用方通过 extra_keys 追加的键没有类型约定，原样透传由任务层校验。
+            normalized[key] = value
     if normalized.get("all") and normalized.get("tags"):
         raise BatchManifestError(f"{where} 不能同时给 all 与 tags")
     return normalized
 
 
-def load_batch_manifest(path: str | Path) -> BatchManifest:
+def load_batch_manifest(path: str | Path, *,
+                        extra_keys: Sequence[str] = ()) -> BatchManifest:
     """读取并校验 YAML 批量清单。
 
-    输入: path: 清单文件路径（``.yaml``/``.yml``）。
+    输入: path: 清单文件路径（``.yaml``/``.yml``）；extra_keys: 任务层额外支持的覆盖键，
+        追加在 ``GROUP_KEYS`` 之后原样透传（类型由任务层自行校验）。
     输出: 返回 ``BatchManifest``；``groups`` 顺序与文件一致。
     失败行为: 文件缺失、根节点非映射、``groups`` 为空、组名或 ``out`` 重复、
         出现未知键或类型非法时抛 ``BatchManifestError``。
     """
     import yaml
 
+    allowed = frozenset(GROUP_KEYS) | frozenset(str(key) for key in extra_keys)
     location = Path(path)
     if not location.is_file():
         raise BatchManifestError(f"批量清单不存在: {location}")
@@ -142,7 +148,7 @@ def load_batch_manifest(path: str | Path) -> BatchManifest:
     defaults_raw = raw.get("defaults") or {}
     if not isinstance(defaults_raw, Mapping):
         raise BatchManifestError("批量清单 defaults 必须是映射")
-    defaults = _normalize(defaults_raw, "defaults", allow_out=False)
+    defaults = _normalize(defaults_raw, "defaults", allow_out=False, allowed=allowed)
     groups_raw = raw.get("groups")
     if not isinstance(groups_raw, (list, tuple)) or not groups_raw:
         raise BatchManifestError("批量清单 groups 必须是非空列表")
@@ -161,7 +167,7 @@ def load_batch_manifest(path: str | Path) -> BatchManifest:
         payload = {key: value for key, value in item.items() if key != "name"}
         if "out" not in payload:
             raise BatchManifestError(f"{where} 缺少 out")
-        settings = _normalize(payload, f"{where}({name})", allow_out=True)
+        settings = _normalize(payload, f"{where}({name})", allow_out=True, allowed=allowed)
         if settings["out"] in outs:
             raise BatchManifestError(f"{where}.out 重复: {settings['out']}")
         names.add(name)

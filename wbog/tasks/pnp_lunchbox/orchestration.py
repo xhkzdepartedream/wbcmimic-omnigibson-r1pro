@@ -1,4 +1,8 @@
-"""PnP 台面增广编排：源回放、候选初态、D(k) 与 WBC 执行。"""
+"""PnP 台面增广编排：源回放、候选初态、D(k) 与 WBC 执行。
+
+执行策略统一由 ``ExecutionConfig`` 承载，QP 覆盖项统一由 ``QpRequest`` 承载；
+``comparison.json`` 的 ``control`` 段按旧字段名落盘，字段集合与取值口径不变。
+"""
 from __future__ import annotations
 
 import copy
@@ -15,7 +19,7 @@ from wbog.runtime.sim.environment import flush_render_pipeline
 from wbog.runtime.sim.scene_probe import extract_planar_obstacles, extract_spatial_obstacles
 from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
 from .settle_check import prepare_candidate
-from .controller import build_delta_profile, run_controller_trajectory
+from .controller import QpRequest, build_delta_profile, run_controller_trajectory
 from wbog.runtime.sim.trajectory_source import (
     DecodedSourcePath,
     record_source_path,
@@ -43,46 +47,36 @@ def run_pnp_augmentation(
     counter_name: str,
     source_pose: np.ndarray,
     source_orientation: np.ndarray,
+    *,
     settle_steps: int = 60,
     cameras: dict[str, Any] | None = None,
     run_baseline: bool = True,
-    wait_steps: int = 500,
-    cap_base_linear: float | None = None,
-    base_weight: float | None = None,
-    save_all_frames: bool = False,
-    approach_replay: bool = False,
-    track_left: bool = True,
-    track_right: bool = True,
-    lock_base: bool = False,
-    base_weight_cap: float | None = None,
-    waist_weight: float | None = None,
-    manipulability_weight: float | None = None,
-    qp_backend: str | None = None,
-    qp_preset: str | None = None,
-    qp_config_path: str | None = None,
-    frozen: Any = None,
-    active_arm: str = "right",
+    execution_config: ExecutionConfig | None = None,
+    qp_request: QpRequest | None = None,
     hdf5_states: Any = None,
     source_path_override: DecodedSourcePath | None = None,
     avoid_base_obstacles: bool = False,
-    base_radius_m: float = 0.40,
-    base_obstacle_margin_m: float = 0.03,
-    base_obstacle_influence_m: float = 0.25,
-    base_obstacle_gain: float = 3.0,
-    decouple_idle_arm: bool = False,
-    lift_clearance_z_m: float | None = None,
     avoid_arm_obstacles: bool = False,
-    arm_guard_spheres: list[dict[str, Any]] | None = None,
-    arm_obstacle_influence_m: float = 0.12,
-    arm_obstacle_gain: float = 1.0,
+    lift_clearance_z_m: float | None = None,
     arm_obstacle_radius_scale: float = 1.0,
-    gate_wait_steps: int = 0,
+    arm_guard_spheres: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """回放源动作、构造分段增量并在候选初态上执行 WBC 增广。
 
-    ``qp_preset`` 非空时由 ``controller.build_qp_config`` 先取预设（legacy/daqp/pink_t11），
-    再叠加显式传入的覆盖项；未传的覆盖项保持 None，不静默覆盖预设值。
+    ``execution_config`` 是唯一执行策略载体：``control_dt``/``wait_steps``/``save_all_frames``
+    /``approach_replay``/``active_arm``/``decouple_idle_arm``/底盘与手臂避障几何/``gate_wait_steps``
+    全部取自它的字段，baseline 与候选共用同一份再按 ``replace`` 派生，避免逐参转发漏项。
+    ``qp_request`` 承载 QP 覆盖项（预设/YAML/CLI 显式值），``execution_config.qp_bundle``
+    已装配时优先用它，两者都缺省时回落到历史 PnP QP 值（cap 0.35、y 0.01、可操作度 1.0、osqp）。
+    输入: env/runtime/baseline_dump/actions/candidates/out_dir 与产物命名参数。
+    输出: 已写盘的 ``comparison.json`` 摘要字典，``control`` 段字段名与旧实现逐字一致。
+    失败行为: 场景缺放置盒或缺 ``close_start`` 时抛 ``ValueError``。
     """
+    base = execution_config or ExecutionConfig()
+    qp = qp_request or QpRequest()
+    active_arm = str(base.active_arm)
+    control_dt = float(base.control_dt)
+    bundle = base.qp_bundle if base.qp_bundle is not None else qp.bundle(control_dt)
     import omnigibson as og
 
     os.makedirs(out_dir, exist_ok=True)
@@ -120,36 +114,24 @@ def run_pnp_augmentation(
                 source.object_pose[-1][:3, 3] - source.box_pose[-1][:3, 3])),
         },
         "baseline_wbc": None,
-        "control": {"wait_steps": int(wait_steps),
-                    "cap_base_linear": None if cap_base_linear is None else float(cap_base_linear),
-                    "base_weight": None if base_weight is None else float(base_weight),
-                    "approach_replay": bool(approach_replay),
-                    "track_left": bool(track_left),
-                    "track_right": bool(track_right),
-                    "lock_base": bool(lock_base),
-                    "base_weight_cap": (None if base_weight_cap is None
-                                        else float(base_weight_cap)),
-                    "waist_weight": None if waist_weight is None else float(waist_weight),
-                    "manipulability_weight": (None if manipulability_weight is None
-                                              else float(manipulability_weight)),
-                    "qp_backend": None if qp_backend is None else str(qp_backend),
-                    "qp_preset": qp_preset,
-                    "qp_config_path": qp_config_path,
-                    "active_arm": str(active_arm),
+        "control": {**qp.record(),
+                    "wait_steps": int(base.wait_steps),
+                    "approach_replay": bool(base.approach_replay),
+                    "active_arm": active_arm,
                     "source_mode": "hdf5_states" if hdf5_states is not None else "replay",
                     "avoid_base_obstacles": bool(avoid_base_obstacles),
-                    "base_radius_m": float(base_radius_m),
-                    "base_obstacle_margin_m": float(base_obstacle_margin_m),
-                    "base_obstacle_influence_m": float(base_obstacle_influence_m),
-                    "base_obstacle_gain": float(base_obstacle_gain),
-                    "decouple_idle_arm": bool(decouple_idle_arm),
+                    "base_radius_m": float(base.base_radius_m),
+                    "base_obstacle_margin_m": float(base.base_obstacle_margin_m),
+                    "base_obstacle_influence_m": float(base.base_obstacle_influence_m),
+                    "base_obstacle_gain": float(base.base_obstacle_gain),
+                    "decouple_idle_arm": bool(base.decouple_idle_arm),
                     "lift_clearance_z_m": (None if lift_clearance_z_m is None
                                            else float(lift_clearance_z_m)),
                     "avoid_arm_obstacles": bool(avoid_arm_obstacles),
-                    "arm_obstacle_influence_m": float(arm_obstacle_influence_m),
-                    "arm_obstacle_gain": float(arm_obstacle_gain),
+                    "arm_obstacle_influence_m": float(base.arm_obstacle_influence_m),
+                    "arm_obstacle_gain": float(base.arm_obstacle_gain),
                     "arm_obstacle_radius_scale": float(arm_obstacle_radius_scale),
-                    "gate_wait_steps": int(gate_wait_steps)},
+                    "gate_wait_steps": int(base.gate_wait_steps)},
         "base_obstacle_avoidance": None,
         "arm_obstacle_avoidance": None,
         "candidates": [],
@@ -162,10 +144,10 @@ def run_pnp_augmentation(
         base_obstacles = extraction["obstacles"]
         avoidance = {
             "enabled": True,
-            "base_radius_m": float(base_radius_m),
-            "margin_m": float(base_obstacle_margin_m),
-            "influence_distance_m": float(base_obstacle_influence_m),
-            "approach_gain": float(base_obstacle_gain),
+            "base_radius_m": float(base.base_radius_m),
+            "margin_m": float(base.base_obstacle_margin_m),
+            "influence_distance_m": float(base.base_obstacle_influence_m),
+            "approach_gain": float(base.base_obstacle_gain),
             "obstacle_names": [item.name for item in base_obstacles],
             "obstacles": [{"name": item.name, "min_xy": list(item.min_xy),
                            "max_xy": list(item.max_xy)} for item in base_obstacles],
@@ -214,8 +196,8 @@ def run_pnp_augmentation(
                         str(item.name), {"windows": full_window, "spheres": active_spheres})
         arm_avoidance = {
             "enabled": True,
-            "influence_distance_m": float(arm_obstacle_influence_m),
-            "gain": float(arm_obstacle_gain),
+            "influence_distance_m": float(base.arm_obstacle_influence_m),
+            "gain": float(base.arm_obstacle_gain),
             "radius_scale": float(arm_obstacle_radius_scale),
             "spheres": [{"name": str(item.get("name", item["link"])),
                          "link": str(item["link"]),
@@ -243,32 +225,35 @@ def run_pnp_augmentation(
     idle_reference = None
     # 执行开关只在两处差异：baseline 从第 0 帧逐帧跟源，候选从预抓取帧起并开伺服/避障/门控。
     # 共通部分先构一次，候选用 replace 派生，避免逐参转发时漏项或无意义地打开 baseline 的开关。
-    common_execution = ExecutionConfig(
-        control_dt=1.0 / 30.0,
-        wait_steps=wait_steps,
+    common_execution = replace(
+        base,
         start_index=0,
-        save_all_frames=save_all_frames,
-        active_arm=active_arm,
+        # baseline 逐帧跟源：伺服/闲置臂/手臂避障/门控一律关闭，候选再用 replace 打开。
+        approach_replay=False,
+        decouple_idle_arm=False,
+        idle_arm_reference=None,
+        arm_obstacles=None,
+        arm_guard_spheres=None,
+        arm_obstacle_exempt=None,
+        gate_steps=(),
+        gate_wait_steps=0,
         base_obstacles=base_obstacles,
-        base_radius_m=base_radius_m,
-        base_obstacle_margin_m=base_obstacle_margin_m,
-        base_obstacle_influence_m=base_obstacle_influence_m,
-        base_obstacle_gain=base_obstacle_gain,
+        qp_bundle=bundle,
     )
     baseline_execution = common_execution
     candidate_execution = replace(
         common_execution,
         start_index=source.close_start,
-        approach_replay=approach_replay,
-        decouple_idle_arm=decouple_idle_arm,
+        approach_replay=base.approach_replay,
+        decouple_idle_arm=base.decouple_idle_arm,
         idle_arm_reference=idle_reference,
         arm_obstacles=arm_obstacles,
         arm_guard_spheres=guard_spheres,
-        arm_obstacle_influence_m=arm_obstacle_influence_m,
-        arm_obstacle_gain=arm_obstacle_gain,
+        arm_obstacle_influence_m=base.arm_obstacle_influence_m,
+        arm_obstacle_gain=base.arm_obstacle_gain,
         arm_obstacle_exempt=arm_obstacle_exempt,
         gate_steps=candidate_gate_steps,
-        gate_wait_steps=gate_wait_steps,
+        gate_wait_steps=base.gate_wait_steps,
     )
 
     # shortcut: 首等待用 command_targets[close_start]，仍是初始物体位姿的全局 Δ；若预抓取仍不可达，再改成 close 帧的物体相对位姿。
@@ -285,14 +270,8 @@ def run_pnp_augmentation(
             baseline_flush = flush_render_pipeline(og)
         summary["baseline_wbc"] = run_controller_trajectory(
             env, runtime, source, source.targets, baseline_dir,
-            object_name, box_name, cameras,
-            cap_base_linear=cap_base_linear, base_weight=base_weight,
-            track_left=track_left, track_right=track_right, lock_base=lock_base,
-            base_weight_cap=base_weight_cap, waist_weight=waist_weight,
-            manipulability_weight=manipulability_weight, qp_backend=qp_backend,
-            qp_preset=qp_preset, qp_config_path=qp_config_path, frozen=frozen,
-            execution_config=baseline_execution)
-        summary["baseline_wbc"]["control_dt"] = 1.0 / 30.0
+            object_name, box_name, cameras, execution_config=baseline_execution)
+        summary["baseline_wbc"]["control_dt"] = control_dt
         if cameras:
             summary["baseline_wbc"]["render_flush_passes"] = baseline_flush
 
@@ -341,13 +320,7 @@ def run_pnp_augmentation(
         record["transformed_targets"] = True
         record["wbc"] = run_controller_trajectory(
             env, runtime, source, transformed_targets, candidate_dir,
-            object_name, box_name, cameras,
-            cap_base_linear=cap_base_linear, base_weight=base_weight,
-            track_left=track_left, track_right=track_right, lock_base=lock_base,
-            base_weight_cap=base_weight_cap, waist_weight=waist_weight,
-            manipulability_weight=manipulability_weight, qp_backend=qp_backend,
-            qp_preset=qp_preset, qp_config_path=qp_config_path, frozen=frozen,
-            execution_config=candidate_execution)
+            object_name, box_name, cameras, execution_config=candidate_execution)
         wbc = record["wbc"]
         if wbc.get("final_object_pos") is not None:
             record["final_error_vs_goal_m"] = float(np.linalg.norm(
