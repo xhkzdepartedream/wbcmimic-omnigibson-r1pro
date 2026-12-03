@@ -405,7 +405,9 @@ class R1ProRobotRuntime:
         """返回动作映射所需的控制器契约。
 
         输出: 返回含 ``action_idx``、``base_command_output_limits`` 与 ``base_command_input_limits`` 的字典，全部取自当前机器人的控制表。
-        失败行为: 缺少必要控制器组时抛 ``KeyError``。
+        失败行为:
+          · 缺少必要控制器组时抛 ``KeyError``。
+          · 机器人未声明 ``controller_action_idx`` 时抛 ``RuntimeError``：``dof_idx`` 是全局关节位置下标，不是动作下标。
         """
         # 动作向量分量的位置来自机器人自己的控制器动作索引；dof_idx 是全局关节位置，
         # 不能拿来当动作下标（夹爪落在 24/49，而动作空间只有 23 维）。
@@ -423,16 +425,17 @@ class R1ProRobotRuntime:
                     np.asarray(in_cfg, dtype=float),
                 )
         robot_index = getattr(self.robot, "controller_action_idx", None)
-        if robot_index:
-            action_idx = {
-                str(group): np.asarray(index, dtype=np.int64)
-                for group, index in robot_index.items()
-            }
-        else:
-            action_idx = {
-                group: np.asarray(controller["dof_idx"], dtype=np.int64)
-                for group, controller in self.ctrl.items()
-            }
+        if not robot_index:
+            # 不再回退到 controller["dof_idx"]：那是全局关节位置下标，当动作下标用会把
+            # 夹爪/躯干写到错误的动作分量上（实测夹爪落在 24/49，而动作空间只有 23 维）。
+            raise RuntimeError(
+                "机器人未声明 controller_action_idx，拒绝用 dof_idx 冒充动作下标："
+                "dof_idx 是全局关节位置下标，不是动作向量下标"
+            )
+        action_idx = {
+            str(group): np.asarray(index, dtype=np.int64)
+            for group, index in robot_index.items()
+        }
         if spec_limits is not None:
             output_limits, input_limits = spec_limits
             low, high = output_limits[0], output_limits[1]

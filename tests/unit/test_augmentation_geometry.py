@@ -100,5 +100,50 @@ class AugmentationGeometryTests(unittest.TestCase):
         self.assertFalse(np.allclose(target[:3, 3], around_world_origin[:3, 3]))
 
 
+class GeometryHelperReuseTests(unittest.TestCase):
+    """几何层的公开辅助函数必须与刚体变换模块保持同一份实现。"""
+
+    def test_pose_difference_matches_end_effector_error(self):
+        """`pose_difference` 与 `end_effector_error` 是同一份误差定义，数值不可分叉。"""
+        from wbog.core.geometry.rigid_transforms import end_effector_error
+
+        actual = pose((1., 2., .3), .4)
+        expected = pose((1.05, 1.98, .31), .45)
+        self.assertEqual(pose_difference(actual, expected), end_effector_error(actual, expected))
+
+    def test_oriented_box_validator_is_shared(self):
+        """`oriented_boxes` 直接复用 `rigid_transforms` 的校验函数，错误文案必须同源。"""
+        from wbog.core.geometry import oriented_boxes, rigid_transforms
+
+        self.assertIs(oriented_boxes._as_pose4, rigid_transforms.as_pose4)
+        self.assertIs(oriented_boxes._as_vec3, rigid_transforms.as_finite_vec3)
+        with self.assertRaises(ValueError) as shared:
+            rigid_transforms.as_pose4(np.eye(3))
+        with self.assertRaises(ValueError) as via_alias:
+            oriented_boxes._as_pose4(np.eye(3))
+        self.assertEqual(str(via_alias.exception), str(shared.exception))
+
+    def test_pose_error_matches_componentwise(self):
+        """`pose_error` 返回的平移量与旋转角与逐分量测算一致。"""
+        from wbog.core.geometry.rigid_transforms import pose_error, rotation_angle_between
+
+        actual = pose((1., 2., .3), .2)
+        expected = pose((1., 2., .3), .5)
+        position, rotation = pose_error(actual, expected)
+        self.assertEqual(position, 0.0)
+        self.assertAlmostEqual(rotation, rotation_angle_between(actual[:3, :3], expected[:3, :3]), places=12)
+
+    def test_entity_group_public_names_reexported(self):
+        """`rigid_delta`/`pose_difference` 等既有公开名仍可从原模块导入且语义不变。"""
+        from wbog.core.geometry import entity_group_transforms as egt
+        from wbog.core.geometry import rigid_transforms as rt
+
+        self.assertIs(egt.pose_inverse, rt.pose_inverse)
+        self.assertIs(egt.pose_error, rt.pose_error)
+        cabinet = pose((4., 6., 0.), .2)
+        member = pose((4.6, 6.3, .4), -.7)
+        np.testing.assert_allclose(egt.rigid_delta(cabinet, member), member @ rt.pose_inverse(cabinet))
+
+
 if __name__ == "__main__":
     unittest.main()

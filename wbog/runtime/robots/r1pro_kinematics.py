@@ -112,8 +112,7 @@ class R1ProKinematicModel:
         qd = self.q_dict(q21)
         out = {}
         for arm in ("left", "right"):
-            ch = KinematicChain(self.joints, "base_link", ARM_GRIPPER_LINK[arm])
-            out[arm] = T_world_base @ ch.fk(qd)
+            out[arm] = T_world_base @ self.link_chain(ARM_GRIPPER_LINK[arm]).fk(qd)
         return out
 
     def compute_end_effector_jacobians(self, T_world_base, q21):

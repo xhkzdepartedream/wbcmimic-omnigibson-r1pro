@@ -10,6 +10,7 @@ import unittest
 import numpy as np
 
 from wbog.evaluation.contact_semantics import (
+    classify_run_verdict,
     evaluate_two_stage_contact_semantics,
     step_contact_parts,
     summarize_contact_parts,
@@ -36,7 +37,8 @@ class ContactSemanticsTests(unittest.TestCase):
     def _evaluate(self, *, robot_box=(), robot_object=(), object_box=(), pairs=None,
                   active=("right_gripper",), count=20, release_step=15,
                   stage1_obj_disp=0.0, stage1_box_disp=0.0, stage2_box_disp=0.0,
-                  max_base_tilt_deg=None):
+                  max_base_tilt_deg=None, same_body=False, manipulated_body=None,
+                  support_body=None):
         """按给定接触步号调用裁判，阶段一为 [0,10)、阶段二为 [10,20)。"""
         return evaluate_two_stage_contact_semantics(
             robot_box_contact=_flags(count, robot_box),
@@ -52,6 +54,9 @@ class ContactSemanticsTests(unittest.TestCase):
             stage1_object_displacement_m=stage1_obj_disp,
             stage2_box_displacement_m=stage2_box_disp,
             max_base_tilt_deg=max_base_tilt_deg,
+            same_body=same_body,
+            manipulated_body=manipulated_body,
+            support_body=support_body,
         )
 
     def test_no_contact_passes(self):
@@ -154,6 +159,120 @@ class ContactSemanticsTests(unittest.TestCase):
         self.assertEqual(step_contact_parts(pairs, 7, "robot_object"), {"right_gripper"})
         self.assertEqual(step_contact_parts(pairs, 7, "robot_box"), set())
         self.assertEqual(step_contact_parts(pairs, 8, "robot_object"), set())
+
+
+class SameBodySemanticsTests(unittest.TestCase):
+    """同体模式：目标物与支撑盒是同一刚体时的阶段一/阶段二豁免口径。"""
+
+    def _evaluate(self, **kwargs):
+        """复用 ContactSemanticsTests 的参数化入口并默认开同体。"""
+        kwargs.setdefault("same_body", True)
+        return ContactSemanticsTests._evaluate(self, **kwargs)
+
+    def test_box_contact_by_active_gripper_is_allowed(self):
+        """同体时活动夹爪与盒子的接触等于贴合目标物，放行并记入贴合步。"""
+        result = self._evaluate(
+            robot_box=[0, 1], pairs={0: _pairs(robot_box=["right_gripper"]),
+                                     1: _pairs(robot_box=["right_gripper"])})
+        self.assertTrue(result["passed"])
+        self.assertTrue(result["stage1"]["box_clear"])
+        self.assertEqual(result["stage1"]["active_gripper_touch_steps"], [0, 1])
+        self.assertTrue(result["same_body"])
+
+    def test_inactive_part_hitting_box_still_fails(self):
+        """同体不豁免部位语义：前臂撞上目标体仍判撞。"""
+        result = self._evaluate(
+            robot_box=[3], pairs={3: _pairs(robot_box=["other_robot"])})
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["first_collision"]["reason"], "inactive_part_hits_object")
+        self.assertTrue(result["first_collision"]["same_body"])
+
+    def test_mixed_parts_are_merged_and_fail_closed(self):
+        """两类接触对合并后含非活动部位即判撞；缺明细同样 fail-closed。"""
+        mixed = self._evaluate(
+            robot_box=[2], robot_object=[2],
+            pairs={2: {"pairs": {"robot_box": [{"part": "right_gripper"}],
+                                 "robot_object": [{"part": "other_robot"}]}}})
+        self.assertFalse(mixed["passed"])
+        self.assertEqual(mixed["first_collision"]["contact_parts"], ["other_robot", "right_gripper"])
+
+        missing = self._evaluate(robot_box=[4])
+        self.assertFalse(missing["passed"])
+        self.assertEqual(missing["first_collision"]["reason"], "inactive_part_hits_object")
+
+    def test_box_displacements_are_skipped_in_both_stages(self):
+        """同体时阶段一/阶段二的盒子位移容差都不参与判定。"""
+        result = self._evaluate(stage1_box_disp=0.5, stage2_box_disp=0.5)
+        self.assertTrue(result["passed"])
+        self.assertTrue(result["stage1"]["box_clear"])
+        self.assertTrue(result["stage2"]["box_clear"])
+
+    def test_stage2_box_contact_is_ignored_when_same_body(self):
+        """同体搬运中夹爪与盒子接触不再是撞撞；但仍保留可审计的忽略步号。"""
+        result = self._evaluate(robot_box=[17], object_box=[12, 13, 16])
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["stage2"]["box_contact_steps_ignored"], [17])
+        self.assertEqual(result["stage2"]["pre_release_object_box_steps"], [12, 13])
+
+    def test_same_body_via_matching_role_names(self):
+        """角色名相同即视为同体；不同名仍走旧三体假设。"""
+        same = self._evaluate(
+            same_body=False, manipulated_body="target_0", support_body="target_0",
+            robot_box=[0], pairs={0: _pairs(robot_box=["right_gripper"])})
+        self.assertTrue(same["passed"])
+        self.assertTrue(same["same_body"])
+        self.assertEqual(same["body_roles"], {"manipulated_body": "target_0",
+                                              "support_body": "target_0"})
+
+        different = self._evaluate(
+            same_body=False, manipulated_body="target_0", support_body="bin_0",
+            robot_box=[0], pairs={0: _pairs(robot_box=["right_gripper"])})
+        self.assertFalse(different["passed"])
+        self.assertFalse(different["same_body"])
+        self.assertEqual(different["body_roles"]["support_body"], "bin_0")
+
+    def test_default_path_unchanged_and_object_displacement_still_checked(self):
+        """默认三体路径与旧行为一致；同体下物体位移硬容差仍生效。"""
+        off = self._evaluate(same_body=False,
+                             robot_box=[0], pairs={0: _pairs(robot_box=["right_gripper"])})
+        self.assertFalse(off["passed"])
+        self.assertFalse(off["same_body"])
+        self.assertEqual(off["body_roles"], {"manipulated_body": None, "support_body": None})
+        self.assertEqual(off["stage2"]["box_contact_steps_ignored"], [])
+
+        drifted = self._evaluate(stage1_obj_disp=0.05)
+        self.assertFalse(drifted["passed"])
+        self.assertEqual(drifted["first_collision"]["reason"],
+                         "stage1_object_displacement_exceeded")
+
+
+class ClassifyRunVerdictTests(unittest.TestCase):
+    """统一裁决入口：碰撞评估缺失时与旧口径逐条一致，失败时压过普通成败。"""
+
+    def test_collision_absent_keeps_legacy_verdicts(self):
+        """无 collision_passed 时按旧门槛得出三层结论。"""
+        base = {"status": "EXECUTED", "executed_actions": 10, "grasp_step": 3,
+                "base_tilt_max_deg": 2.0, "final_error_vs_goal_m": 0.01}
+        self.assertEqual(classify_run_verdict(dict(base)), "passed")
+        self.assertEqual(classify_run_verdict(dict(base, final_error_vs_goal_m=0.06)),
+                         "boundary")
+        self.assertEqual(classify_run_verdict(dict(base, base_tilt_max_deg=15.0)), "failed")
+
+    def test_collision_failure_forces_failed(self):
+        """碰撞裁判 failed 时即使精度与倾角都达标也判 failed。"""
+        row = {"status": "EXECUTED", "executed_actions": 10, "grasp_step": 3,
+               "base_tilt_max_deg": 2.0, "final_error_vs_goal_m": 0.01,
+               "collision_passed": False}
+        self.assertEqual(classify_run_verdict(row), "failed")
+        self.assertEqual(classify_run_verdict(dict(row, collision_passed=None)), "passed")
+        self.assertEqual(classify_run_verdict(dict(row, collision_passed=True)), "passed")
+
+    def test_hard_failures_take_precedence(self):
+        """初态非法、执行中止、零步执行仍是硬失败。"""
+        self.assertEqual(classify_run_verdict({"initial_state_legal": False}), "failed")
+        self.assertEqual(classify_run_verdict({"failure": "boom"}), "failed")
+        self.assertEqual(classify_run_verdict({"status": "EXECUTED", "executed_actions": 0}),
+                         "failed")
 
 
 if __name__ == "__main__":

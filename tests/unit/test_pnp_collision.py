@@ -353,8 +353,14 @@ def _write_run(run_dir, n=10, close=4, grasp=5, release=8,
                box_contact=None, object_contact=None, object_box_contact=None,
                available=True, box_disp=0.0, obj_disp=0.0, measured=None,
                source_index=None, nested_record=False, contacts_events=None,
-               box_disp_from=0):
-    """生成离线裁判用的最小 run 目录。"""
+               box_disp_from=0, identical_poses=False, zero_poses=False,
+               record_extra=None):
+    """生成离线裁判用的最小 run 目录。
+
+    ``identical_poses=True`` 把目标物与盒子的位姿写成逐元素相等，模拟同体任务
+    （ep120020 这类“目标物就是盒子”的录制）；``zero_poses=True`` 写成全零，
+    验证同体兜底不会把缺位姿的旧目录误判；``record_extra`` 追加 record.json 键。
+    """
     box_contact = np.zeros(n, bool) if box_contact is None else np.asarray(box_contact, bool)
     object_contact = np.zeros(n, bool) if object_contact is None else np.asarray(object_contact, bool)
     object_box_contact = (np.zeros(n, bool) if object_box_contact is None
@@ -365,6 +371,11 @@ def _write_run(run_dir, n=10, close=4, grasp=5, release=8,
         np.arange(n) >= box_disp_from)[:, None]
     object_pose = np.repeat(_pose([4.2, 0.2, 0.97])[None], n, axis=0)
     object_pose[:, 1, 3] += obj_disp
+    if identical_poses:
+        object_pose = box_pose.copy()
+    if zero_poses:
+        box_pose = np.zeros_like(box_pose)
+        object_pose = np.zeros_like(object_pose)
     arrays = {
         "source_index": si,
         "box_pose": box_pose,
@@ -384,6 +395,8 @@ def _write_run(run_dir, n=10, close=4, grasp=5, release=8,
                               "candidate_release_step": release}}
     else:
         record = {"close_start": close, "grasp_step": grasp, "release_step": release}
+    if record_extra:
+        record.update(record_extra)
     with open(os.path.join(run_dir, "record.json"), "w", encoding="utf-8") as handle:
         json.dump(record, handle)
     if contacts_events is not None:
@@ -598,6 +611,106 @@ class ScreenNoObjectPoseTest(unittest.TestCase):
         # 反而离开所有盒壁，不会有 stage2:object_hits。
         self.assertIsNotNone(hit)
         self.assertIn("stage2:object_hits", hit)
+
+
+class SameBodyAssessTest(unittest.TestCase):
+    """同体任务（目标物与支撑盒是同一刚体）的判定与三档同体识别。"""
+
+    def test_identical_poses_auto_detect_and_box_contact_allowed(self):
+        """目标物与盒子位姿逐元素重合时零参数自动识别同体，盒接触不再判撞。"""
+        with tempfile.TemporaryDirectory() as d:
+            _write_run(d, identical_poses=True,
+                       box_contact=[False, True] + [False] * 8,
+                       contacts_events=[{"step": 1, "pairs": {
+                           "robot_box": [{"part": "right_gripper"}]}}])
+            result = assess_run_collisions(d)
+        self.assertTrue(result["body_roles"]["same_body"])
+        self.assertEqual(result["body_roles"]["same_body_source"], "identical_poses")
+        self.assertTrue(result["passed"])
+        self.assertTrue(result["stage1"]["box_clear"])
+        self.assertEqual(result["stage1"]["active_gripper_touch_steps"], [1])
+
+    def test_distinct_poses_keep_three_body_judgement(self):
+        """异体（位姿不同、无名字）保持旧口径：盒接触仍判撞。"""
+        with tempfile.TemporaryDirectory() as d:
+            _write_run(d, box_contact=[False, True] + [False] * 8)
+            result = assess_run_collisions(d)
+        self.assertFalse(result["body_roles"]["same_body"])
+        self.assertEqual(result["body_roles"]["same_body_source"], "default")
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["first_collision"]["reason"], "robot_box_contact")
+
+    def test_zero_poses_are_not_treated_as_same_body(self):
+        """两个位姿全零时不得判同体（缺位姿的旧目录不能因此放行）。"""
+        with tempfile.TemporaryDirectory() as d:
+            _write_run(d, zero_poses=True, box_contact=[True] + [False] * 9)
+            result = assess_run_collisions(d)
+        self.assertFalse(result["body_roles"]["same_body"])
+        self.assertFalse(result["passed"])
+
+    def test_explicit_same_body_and_names_from_record_metadata(self):
+        """显式开关优先；record.json 里两个名字相等时同样识别为同体。"""
+        events = [{"step": 0, "pairs": {"robot_box": [{"part": "right_gripper"}]}}]
+        with tempfile.TemporaryDirectory() as d:
+            _write_run(d, box_contact=[True] + [False] * 9, contacts_events=events)
+            explicit = assess_run_collisions(d, same_body=True)
+        self.assertTrue(explicit["body_roles"]["same_body"])
+        self.assertEqual(explicit["body_roles"]["same_body_source"], "explicit")
+        self.assertTrue(explicit["passed"])
+
+        with tempfile.TemporaryDirectory() as d:
+            _write_run(d, box_contact=[True] + [False] * 9, contacts_events=events,
+                       record_extra={"object": "target_0", "box": "target_0"})
+            named = assess_run_collisions(d)
+        self.assertTrue(named["body_roles"]["same_body"])
+        self.assertEqual(named["body_roles"]["same_body_source"], "names")
+        self.assertEqual(named["body_roles"]["manipulated_body"], "target_0")
+
+    def test_explicit_same_body_false_overrides_identical_poses(self):
+        """显式 same_body=False 时即使位姿重合也按异体判定。"""
+        with tempfile.TemporaryDirectory() as d:
+            _write_run(d, identical_poses=True, box_contact=[True] + [False] * 9)
+            result = assess_run_collisions(d, same_body=False)
+        self.assertFalse(result["body_roles"]["same_body"])
+        self.assertFalse(result["passed"])
+
+    def test_same_body_displacement_backfill_skips_box(self):
+        """同体时 first_collision 补齐不得报盒子位移超限，只报物体位移。"""
+        with tempfile.TemporaryDirectory() as d:
+            _write_run(d, identical_poses=True, box_disp=0.5, box_disp_from=1)
+            result = assess_run_collisions(d)
+        self.assertTrue(result["body_roles"]["same_body"])
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["first_collision"]["reason"],
+                         "stage1_object_displacement_exceeded")
+
+    def test_cli_arguments_are_forwarded(self):
+        """--object-name/--box-name/--same-body 能透传到判定结果。"""
+        from wbog.tasks.pnp_lunchbox.assessment.collision import assess_with_overrides
+        with tempfile.TemporaryDirectory() as d:
+            _write_run(d, box_contact=[True] + [False] * 9,
+                       contacts_events=[{"step": 0, "pairs": {
+                           "robot_box": [{"part": "right_gripper"}]}}])
+            outcome = assess_with_overrides(
+                d, ["--object-name", "target_0", "--box-name", "target_0"])
+        self.assertTrue(outcome.payload["body_roles"]["same_body"])
+        self.assertEqual(outcome.payload["body_roles"]["same_body_source"], "names")
+        self.assertTrue(outcome.passed)
+
+    def test_geometry_fallback_honours_same_body(self):
+        """无 PhysX 接触时几何回退也跳过盒子侧壁与盒子位移判定。"""
+        geometry = {
+            "club_sandwich_209": {"aabb_min": [-0.05, -0.05, -0.05],
+                                  "aabb_max": [0.05, 0.05, 0.05]},
+            "packing_box_210": {"aabb_min": [-0.2, -0.2, 0.0],
+                                "aabb_max": [0.2, 0.2, 0.3]},
+        }
+        with tempfile.TemporaryDirectory() as d:
+            _write_run(d, identical_poses=True, available=False, measured=np.zeros((10, 2, 4, 4)))
+            result = assess_run_collisions(d, geometry=geometry)
+        self.assertEqual(result["mode"], "offline_geometry_fallback")
+        self.assertTrue(result["same_body"])
+        self.assertTrue(result["passed"])
 
 
 if __name__ == "__main__":

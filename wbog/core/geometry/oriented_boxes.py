@@ -1,14 +1,22 @@
 """通用有向包围盒（OBB）几何：15 轴 SAT、扫掠相交、开口盒与批量 AABB 预筛。
 
-本模块只依赖标准库与 NumPy，属于纯数学通用层，不感知任何任务对象或仿真状态。
-函数按语义分段：构造 → 判定 → 扫掠 → 批量预筛，调用方负责传入世界系位姿与半尺寸。
+本模块只依赖标准库与 NumPy（位姿与向量校验来自同级 rigid_transforms），属于纯数学通用层，
+不感知任何任务对象或仿真状态。函数按语义分段：构造 → 判定 → 扫掠 → 批量预筛，
+调用方负责传入世界系位姿与半尺寸。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from typing import Mapping, Sequence
 
 import numpy as np
+
+from .rigid_transforms import (
+    as_finite_vec3 as _as_vec3,
+    as_pose4 as _as_pose4,
+    rotation_angle_between,
+)
+
 
 @dataclass(frozen=True)
 class Obb:
@@ -17,22 +25,6 @@ class Obb:
     center: np.ndarray
     axes: np.ndarray
     half_extents: np.ndarray
-
-
-def _as_vec3(value: Sequence[float], name: str) -> np.ndarray:
-    """把输入转成形状 (3,) 的有限 float64 向量。"""
-    arr = np.asarray(value, dtype=np.float64)
-    if arr.shape != (3,) or not np.isfinite(arr).all():
-        raise ValueError(f"{name} 必须是有限三维向量")
-    return arr
-
-
-def _as_pose4(pose: Any, name: str = "pose") -> np.ndarray:
-    """把输入转成有限 4x4 刚体变换矩阵。"""
-    arr = np.asarray(pose, dtype=np.float64)
-    if arr.shape != (4, 4) or not np.isfinite(arr).all():
-        raise ValueError(f"{name} 必须是有限 4x4 矩阵")
-    return arr
 
 
 def obb_from_aabb(aabb_min: Sequence[float], aabb_max: Sequence[float],
@@ -103,8 +95,7 @@ def _interpolate_pose(pose_start: np.ndarray, pose_end: np.ndarray,
     result = start.copy()
     result[:3, 3] = (1.0 - alpha) * start[:3, 3] + alpha * end[:3, 3]
     relative = start[:3, :3].T @ end[:3, :3]
-    cos_theta = float(np.clip((np.trace(relative) - 1.0) / 2.0, -1.0, 1.0))
-    theta = float(np.arccos(cos_theta))
+    theta = rotation_angle_between(start[:3, :3], end[:3, :3])
     if theta < 1e-9:
         rotation = start[:3, :3]
     else:
@@ -128,8 +119,7 @@ def obb_sweep_intersects(pose_start: np.ndarray, pose_end: np.ndarray,
     end = _as_pose4(pose_end, "pose_end")
     step = max(1e-6, float(step_m))
     translation = float(np.linalg.norm(end[:3, 3] - start[:3, 3]))
-    cos_theta = float(np.clip((np.trace(start[:3, :3].T @ end[:3, :3]) - 1.0) / 2.0, -1.0, 1.0))
-    rotation_delta = float(np.arccos(cos_theta))
+    rotation_delta = rotation_angle_between(start[:3, :3], end[:3, :3])
     count = max(1, int(np.ceil(translation / step)), int(np.ceil(rotation_delta / 0.1)))
     for index in range(count + 1):
         moving = obb_from_pose(

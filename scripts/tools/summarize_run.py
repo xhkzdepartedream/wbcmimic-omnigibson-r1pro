@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from scripts.tools.export_video import ExportVideoError, export_video, resolve_frame_source
+from wbog.evaluation.contact_semantics import classify_run_verdict
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -80,23 +81,33 @@ def _discover_run_entries(run_root: Path) -> list[tuple[str, Path, dict[str, Any
 
 
 def _classify_row(row: Mapping[str, Any], *, error_threshold_m: float, tilt_threshold_deg: float) -> str:
-    """按统一门槛将单条运行归类为 `passed` / `boundary` / `failed`。"""
-    if row.get("initial_state_legal") is False:
-        return "failed"
-    if row.get("failure") is not None:
-        return "failed"
-    executed = row.get("executed_actions")
-    if executed is not None and int(executed) <= 0:
-        return "failed"
-    if row.get("status") != "BASELINE" and row.get("grasp_step") is None and row.get("grasp_triggered") is False:
-        return "failed"
-    tilt = row.get("base_tilt_max_deg")
-    if tilt is not None and float(tilt) >= float(tilt_threshold_deg):
-        return "failed"
-    err = row.get("final_error_vs_goal_m")
-    if err is not None and float(err) > float(error_threshold_m):
-        return "boundary"
-    return "passed"
+    """按统一门槛将单条运行归类为 `passed` / `boundary` / `failed`。
+
+    裁决规则统一放在 ``wbog.evaluation.contact_semantics.classify_run_verdict``，
+    本函数只做转发，保证汇总与离线碰撞裁判不再各判各的。
+    """
+    return classify_run_verdict(
+        row, error_threshold_m=error_threshold_m, tilt_threshold_deg=tilt_threshold_deg)
+
+
+def _read_collision_verdict(run_dir: Path) -> tuple[bool | None, str | None]:
+    """读取同目录可选的碰撞评估 JSON，返回（是否通过, 首次判撞原因）。
+
+    输入: run_dir: 运行子目录。
+    输出: (``collision_passed``, ``collision_first_reason``)；文件缺失或字段不全时对应值为 None。
+    失败行为: 文件不可解析时按缺失处理，不中断汇总。
+    """
+    try:
+        payload = _read_json(run_dir / "collision_assessment.json")
+    except (OSError, ValueError):
+        return None, None
+    if not isinstance(payload, Mapping):
+        return None, None
+    passed = payload.get("passed")
+    passed = passed if isinstance(passed, bool) else None
+    first = payload.get("first_collision")
+    reason = first.get("reason") if isinstance(first, Mapping) else None
+    return passed, (None if reason is None else str(reason))
 
 
 def summarize_single_run(
@@ -116,6 +127,7 @@ def summarize_single_run(
     base_stats = posture.get("base") if isinstance(posture, Mapping) else None
     waist_joints = ((posture.get("groups") or {}).get("waist") or {}).get("joints") if isinstance(posture, Mapping) else None
     t2_stats = waist_joints.get("torso_joint2") if isinstance(waist_joints, Mapping) else None
+    collision_passed, collision_first_reason = _read_collision_verdict(run_dir)
 
     row: dict[str, Any] = {
         "tag": tag,
@@ -141,6 +153,8 @@ def summarize_single_run(
         "p2p_waist": _group_p2p_sum(posture, "waist"),
         "p2p_arm_left": _group_p2p_sum(posture, "arm_left"),
         "p2p_arm_right": _group_p2p_sum(posture, "arm_right"),
+        "collision_passed": collision_passed,
+        "collision_first_reason": collision_first_reason,
     }
     row["verdict"] = _classify_row(
         row, error_threshold_m=error_threshold_m, tilt_threshold_deg=tilt_threshold_deg)

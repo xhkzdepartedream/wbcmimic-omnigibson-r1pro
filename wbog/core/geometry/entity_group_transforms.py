@@ -1,6 +1,6 @@
 """一组实体共用同一刚体变换时的位姿计算。
 
-本模块只做纯 NumPy 运算：由实体原位姿与新位姿求出刚体变换 ``D``，再把同一 ``D`` 施加到
+本模块只做纯 NumPy 运算（转角误差用 scipy 的轴角分解）：由实体原位姿与新位姿求出刚体变换 ``D``，再把同一 ``D`` 施加到
 随行成员，使成员相对该实体的位姿保持不变；同时提供相对位姿与误差分解，供任务初始化器比较
 搬移前后几何。它不识别柜子、抽屉或任务角色，也不知道哪些实体应该随行。
 """
@@ -10,22 +10,7 @@ from typing import Mapping
 
 import numpy as np
 
-
-def as_rigid_pose(pose, name: str = "pose") -> np.ndarray:
-    """把输入转成有限 4×4 刚体变换并复制。
-
-    输入:
-      · pose: 形状为 (4, 4) 的数组。
-      · name: 出错信息里使用的名字。
-    输出: 返回 float64 数组，不共享输入内存。
-    失败行为: 形状不是 (4, 4) 或含非有限值时抛 ``ValueError``。
-    """
-    matrix = np.asarray(pose, dtype=np.float64)
-    if matrix.shape != (4, 4):
-        raise ValueError(f"{name} must be a 4x4 matrix, got {matrix.shape}")
-    if not np.isfinite(matrix).all():
-        raise ValueError(f"{name} contains non-finite values")
-    return matrix.copy()
+from .rigid_transforms import as_rigid_pose, pose_error, pose_inverse
 
 
 def rigid_delta(source_pose_world, target_pose_world) -> np.ndarray:
@@ -42,7 +27,7 @@ def rigid_delta(source_pose_world, target_pose_world) -> np.ndarray:
     """
     source = as_rigid_pose(source_pose_world, "source_pose_world")
     target = as_rigid_pose(target_pose_world, "target_pose_world")
-    return target @ np.linalg.inv(source)
+    return target @ pose_inverse(source)
 
 
 def transform_group_poses(poses: Mapping[object, np.ndarray], delta) -> dict:
@@ -69,7 +54,7 @@ def relative_pose_world(parent_pose_world, child_pose_world) -> np.ndarray:
     """
     parent = as_rigid_pose(parent_pose_world, "parent_pose_world")
     child = as_rigid_pose(child_pose_world, "child_pose_world")
-    return np.linalg.inv(parent) @ child
+    return pose_inverse(parent) @ child
 
 
 def pose_difference(actual_pose_world, expected_pose_world) -> tuple[float, float]:
@@ -85,14 +70,9 @@ def pose_difference(actual_pose_world, expected_pose_world) -> tuple[float, floa
     失败行为:
       · 任一位姿非法时抛 ``ValueError``；相对旋转无法分解时由 ``scipy`` 抛 ``ValueError``。
     """
-    from scipy.spatial.transform import Rotation
-
     actual = as_rigid_pose(actual_pose_world, "actual_pose_world")
     expected = as_rigid_pose(expected_pose_world, "expected_pose_world")
-    position = float(np.linalg.norm(expected[:3, 3] - actual[:3, 3]))
-    relative = actual[:3, :3].T @ expected[:3, :3]
-    rotation = float(Rotation.from_matrix(relative).magnitude())
-    return position, rotation
+    return pose_error(actual, expected)
 
 
 def planar_pose(source_pose_world, translation_xy, yaw_rad) -> np.ndarray:

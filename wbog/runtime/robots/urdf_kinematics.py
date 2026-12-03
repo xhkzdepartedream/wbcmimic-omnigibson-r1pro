@@ -11,6 +11,15 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 MOVABLE = ("revolute", "continuous", "prismatic")
+LIMITED = ("revolute", "prismatic")
+
+
+class UrdfFormatError(ValueError):
+    """URDF 结构不满足运动学前提时抛出的显式错误。
+
+    继承 ValueError，让既有按 ValueError 捕获的调用方行为不变；名字单独给出，
+    便于区分“文件格式缺项”与“数值越界”两类失败。
+    """
 
 
 def _rpy_to_mat(rpy):
@@ -94,11 +103,56 @@ class UrdfJoint:
         }
 
 
+def _limit_value(joint_name, lim, attr):
+    """读取并校验 <limit> 上的一个数值属性。
+    输入: joint_name: 出错信息中的关节名；lim: limit 元素（可为 None）；attr: lower/upper/velocity。
+    输出: 返回有限 float；velocity 额外要求非负。
+    失败行为: limit 缺失、属性缺失、值不可转 float、非有限或 velocity 为负时抛 UrdfFormatError。
+    """
+    raw = None if lim is None else lim.get(attr)
+    if raw is None:
+        raise UrdfFormatError(f"joint {joint_name!r} 的 <limit> 缺少 {attr}")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise UrdfFormatError(f"joint {joint_name!r} 的 {attr}={raw!r} 不是数值") from None
+    if not np.isfinite(value):
+        raise UrdfFormatError(f"joint {joint_name!r} 的 {attr}={raw!r} 不是有限值")
+    if attr == "velocity" and value < 0.0:
+        raise UrdfFormatError(f"joint {joint_name!r} 的 velocity={raw!r} 不能为负")
+    return value
+
+
+def _parse_joint_limits(joint_name, jtype, lim):
+    """按关节类型解析位置与速度限位，缺项按类型决定是报错还是取零。
+    输入: joint_name: 关节名；jtype: URDF joint type；lim: limit 元素（可为 None）。
+    输出: 返回 (lower, upper, velocity) 三元组，单位分别为 rad 或 m、rad/s 或 m/s。
+    失败行为:
+      · revolute/prismatic 缺 <limit> 或缺 lower/upper/velocity 时抛 UrdfFormatError。
+      · continuous 允许无 <limit>（真实 R1Pro 的轮电机即如此）；带 <limit> 时只校验 velocity。
+      · fixed 与其他类型无 <limit> 时按零限位补齐，保持旧行为。
+    """
+    if jtype in LIMITED:
+        lower = _limit_value(joint_name, lim, "lower")
+        upper = _limit_value(joint_name, lim, "upper")
+        velocity = _limit_value(joint_name, lim, "velocity")
+        if upper < lower:
+            raise UrdfFormatError(f"joint {joint_name!r} 的 upper < lower")
+        return lower, upper, velocity
+    if jtype == "continuous":
+        velocity = _limit_value(joint_name, lim, "velocity") if lim is not None else 0.0
+        return 0.0, 0.0, velocity
+    velocity = _limit_value(joint_name, lim, "velocity") if lim is not None else 0.0
+    return 0.0, 0.0, velocity
+
+
 def parse_urdf_joints(path):
     """从 URDF 文件解析出关节名到 UrdfJoint 的映射。
     输入: path: URDF 文件路径。
-    输出: 返回 dict[str, UrdfJoint]；缺失 axis/origin/limit 时分别用 [1,0,0]、零位姿、零限位补齐。
-    失败行为: 文件不存在、XML 非法或 joint 缺 parent/child 元素时抛解析异常或 AttributeError。
+    输出: 返回 dict[str, UrdfJoint]；缺失 axis/origin 时分别用 [1,0,0] 与零位姿补齐，限位按类型解析。
+    失败行为:
+      · 文件不存在、XML 非法或 joint 缺 parent/child 元素时抛解析异常或 AttributeError。
+      · revolute/prismatic 缺 <limit> 或缺 lower/upper/velocity 时抛 UrdfFormatError。
     """
     root = ET.parse(path).getroot()
     joints = {}
@@ -116,9 +170,7 @@ def parse_urdf_joints(path):
         origin[:3, :3] = _rpy_to_mat(rpy)
         origin[:3, 3] = xyz
         lim = jel.find("limit")
-        lower = float(lim.get("lower")) if lim is not None and lim.get("lower") is not None else 0.0
-        upper = float(lim.get("upper")) if lim is not None and lim.get("upper") is not None else 0.0
-        vel = float(lim.get("velocity")) if lim is not None and lim.get("velocity") is not None else 0.0
+        lower, upper, vel = _parse_joint_limits(name, jtype, lim)
         joints[name] = UrdfJoint(name, jtype, parent, child, axis, origin, lower, upper, vel)
     return joints
 
@@ -147,6 +199,9 @@ class KinematicChain:
         self.post = np.eye(4) if post is None else np.asarray(post, dtype=np.float64)
         self.root_link = root_link
         self.target_link = target_link
+        # 单条链在同一次控制步内常被连续调 fk() 与 jacobian()；只缓存最近一次的
+        # (q 键, T, frames)，q 一变自然失效，不引入跨步陈旧值。
+        self._fk_cache = None
 
     @property
     def dof_names(self):
@@ -156,39 +211,61 @@ class KinematicChain:
         """
         return [j.name for j in self.movable_joints]
 
+    def _q_key(self, q_by_name):
+        """把链上可动关节的取值转成缓存键。
+        输入: q_by_name: 关节名到角度/位移的映射。
+        输出: 返回按 dof_names 顺序的 float 元组。
+        失败行为: 值不可转 float 时抛 TypeError/ValueError（与 fk 直接取值一致）。
+        """
+        return tuple(float(q_by_name.get(j.name, 0.0)) for j in self.movable_joints)
+
     def fk(self, q_by_name, want_joint_frames=False):
         """计算串联链末端相对 root_link 的正向运动学。
         输入:
           · q_by_name: 关节名到角度/位移的映射，缺失关节按 0 处理。
           · want_joint_frames: 为真时同时返回每个可动关节的轴与锚点。
         输出: 默认返回 4x4 末端变换；want_joint_frames 为真时返回 (变换, 关节坐标系列表)。
+        两个返回值都是副本，调用方可以原地修改而不污染缓存。
         失败行为:
           · 关节类型非 prismatic 时按 revolute 处理；不校验角度范围。
         """
-        T = np.eye(4)
-        frames = []
-        for j in self.joints:
-            T = T @ j.origin
-            if j.movable:
-                theta = float(q_by_name.get(j.name, 0.0))
-                M = np.eye(4)
-                if j.type == "prismatic":
-                    M[:3, 3] = j.axis * theta
-                else:
-                    M[:3, :3] = _axis_angle_mat(j.axis, theta)
-                frames.append(
-                    {
-                        "name": j.name,
-                        "type": j.type,
-                        "axis_root": T[:3, :3] @ j.axis,
-                        "origin_root": T[:3, 3].copy(),
-                    }
-                )
-                T = T @ M
-        T = T @ self.post
+        key = self._q_key(q_by_name)
+        cached = self._fk_cache
+        if cached is not None and cached[0] == key:
+            T, frames = cached[1], cached[2]
+        else:
+            T = np.eye(4)
+            frames = []
+            for j in self.joints:
+                T = T @ j.origin
+                if j.movable:
+                    theta = float(q_by_name.get(j.name, 0.0))
+                    M = np.eye(4)
+                    if j.type == "prismatic":
+                        M[:3, 3] = j.axis * theta
+                    else:
+                        M[:3, :3] = _axis_angle_mat(j.axis, theta)
+                    frames.append(
+                        {
+                            "name": j.name,
+                            "type": j.type,
+                            "axis_root": T[:3, :3] @ j.axis,
+                            "origin_root": T[:3, 3].copy(),
+                        }
+                    )
+                    T = T @ M
+            T = T @ self.post
+            self._fk_cache = (key, T, frames)
         if want_joint_frames:
-            return T, frames
-        return T
+            return T.copy(), [
+                dict(
+                    f,
+                    axis_root=f["axis_root"].copy(),
+                    origin_root=f["origin_root"].copy(),
+                )
+                for f in frames
+            ]
+        return T.copy()
 
     def jacobian(self, q_by_name):
         """计算链末端坐标系原点的几何雅可比，以 ROOT 坐标系表达。

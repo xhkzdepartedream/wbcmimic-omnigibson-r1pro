@@ -8,24 +8,16 @@ from __future__ import annotations
 
 import numpy as np
 
+from .rigid_transforms import as_pose_series, pose_inverse
+
 
 def _poses(value, name):
     """校验输入含有限 4x4 刚体变换，并返回 float64 数组。
     输入: value: 形状以 (4, 4) 结尾的位姿数组；name: 报错时使用的字段名。
-    输出: 返回 float64 位姿数组，形状不变。
+    输出: 返回 float64 位姿数组，形状不变（校验实现见 rigid_transforms.as_pose_series）。
     失败行为: 非有限、末两维非 (4,4)、底行非 (0,0,0,1)、旋转非正交或行列式非 +1 时抛 ValueError。
     """
-    poses = np.asarray(value, dtype=np.float64)
-    if poses.shape[-2:] != (4, 4) or not np.isfinite(poses).all():
-        raise ValueError(f"{name} must contain finite 4x4 poses")
-    if not np.allclose(poses[..., 3, :], (0., 0., 0., 1.), atol=1e-7):
-        raise ValueError(f"{name} must use homogeneous rigid transforms")
-    rotations = poses[..., :3, :3]
-    gram = np.swapaxes(rotations, -1, -2) @ rotations
-    det = np.linalg.det(rotations)
-    if not np.allclose(gram, np.eye(3), atol=1e-5) or not np.allclose(det, 1., atol=1e-5):
-        raise ValueError(f"{name} rotation must be orthonormal with determinant +1")
-    return poses
+    return as_pose_series(value, name)
 
 
 def compute_object_pose_transform(source_object_world, target_object_world):
@@ -38,7 +30,7 @@ def compute_object_pose_transform(source_object_world, target_object_world):
     target = _poses(target_object_world, "target_object_world")
     if source.shape != (4, 4) or target.shape != (4, 4):
         raise ValueError("object poses must each have shape (4, 4)")
-    return target @ np.linalg.inv(source)
+    return target @ pose_inverse(source)
 
 
 def transform_end_effector_targets(source_eef_world, source_object_world, target_object_world):
@@ -80,7 +72,7 @@ def base_local_hold_reference(T_world_base, T_world_idle):
     """
     base = _poses(T_world_base, "T_world_base")
     idle = _poses(T_world_idle, "T_world_idle")
-    return np.linalg.inv(base) @ idle
+    return pose_inverse(base) @ idle
 
 
 def project_base_local(reference, T_world_base):

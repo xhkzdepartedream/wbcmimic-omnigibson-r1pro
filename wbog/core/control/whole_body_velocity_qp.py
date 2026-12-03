@@ -455,7 +455,8 @@ def solve_whole_body_velocity(model: VelocityKinematicModel, cfg: WholeBodyQpCon
 
     输入: 与 `build_whole_body_velocity_problem`、`solve_velocity_qp` 相同；`backend=None` 时按 `cfg.solver.backend` 分发。
           `base_face_target_world` 为可选世界系朝向点，`None` 时与旧逻辑逐位一致。
-    输出: 求解结果字典；组装阶段抛异常时不向上抛出，返回 `status='INPUT_ERROR'`、`u=None`、`solver_calls=0`。
+    输出: 求解结果字典；组装阶段只有显式输入校验失败（``ValueError``）会降级为 `status='INPUT_ERROR'`，
+        编程类错误（TypeError/AttributeError/KeyError/IndexError 等）原样上抛以保留调用栈。
     """
     try:
         problem = build_whole_body_velocity_problem(
@@ -463,7 +464,7 @@ def solve_whole_body_velocity(model: VelocityKinematicModel, cfg: WholeBodyQpCon
             base_weight_cap, extra_inequalities, posture_reference,
             base_face_target_world=base_face_target_world,
         )
-    except Exception as exc:
+    except ValueError as exc:
         return dict(status='INPUT_ERROR', u=None, solver_calls=0, message=repr(exc))
     return solve_velocity_qp(problem, cfg, backend)
 

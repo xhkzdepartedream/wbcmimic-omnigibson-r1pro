@@ -9,6 +9,77 @@
 from __future__ import annotations
 
 import numpy as np
+from scipy.spatial.transform import Rotation
+
+
+def as_finite_vec3(value, name):
+    """把输入转成形状 (3,) 的有限 float64 向量。
+    输入: value: 任意可转数组的序列；name: 报错时使用的字段名。
+    输出: 返回 float64 数组，不复制有效输入以外的内容。
+    失败行为: 形状不是 (3,) 或含非有限值时抛 ValueError。
+    """
+    arr = np.asarray(value, dtype=np.float64)
+    if arr.shape != (3,) or not np.isfinite(arr).all():
+        raise ValueError(f"{name} 必须是有限三维向量")
+    return arr
+
+
+def as_pose4(pose, name="pose"):
+    """把输入转成有限 4x4 刚体变换（不复制）。
+    输入: pose: 任意可转数组的位姿；name: 报错时使用的字段名。
+    输出: 返回 float64 的 (4, 4) 数组，与输入可能共享内存。
+    失败行为: 形状不是 (4, 4) 或含非有限值时抛 ValueError。
+    """
+    arr = np.asarray(pose, dtype=np.float64)
+    if arr.shape != (4, 4) or not np.isfinite(arr).all():
+        raise ValueError(f"{name} 必须是有限 4x4 矩阵")
+    return arr
+
+
+def as_rigid_pose(pose, name="pose"):
+    """校验 4x4 刚体位姿并返回独立副本。
+    输入: pose: 任意可转数组的位姿；name: 报错时使用的字段名。
+    输出: 返回 float64 的 (4, 4) 数组，不共享输入内存。
+    失败行为: 形状不是 (4, 4) 或含非有限值时抛 ValueError。
+    """
+    matrix = np.asarray(pose, dtype=np.float64)
+    if matrix.shape != (4, 4):
+        raise ValueError(f"{name} must be a 4x4 matrix, got {matrix.shape}")
+    if not np.isfinite(matrix).all():
+        raise ValueError(f"{name} contains non-finite values")
+    return matrix.copy()
+
+
+def as_pose_series(value, name):
+    """校验位姿序列：末两维为 (4, 4)、有限、齐次底行、旋转正交且行列式 +1。
+    输入: value: 形状以 (..., 4, 4) 结尾的位姿数组；name: 报错时使用的字段名。
+    输出: 返回 float64 数组，形状不变。
+    失败行为: 任一校验失败时抛 ValueError，错误信息区分缺失项。
+    """
+    poses = np.asarray(value, dtype=np.float64)
+    if poses.shape[-2:] != (4, 4) or not np.isfinite(poses).all():
+        raise ValueError(f"{name} must contain finite 4x4 poses")
+    if not np.allclose(poses[..., 3, :], (0., 0., 0., 1.), atol=1e-7):
+        raise ValueError(f"{name} must use homogeneous rigid transforms")
+    rotations = poses[..., :3, :3]
+    gram = np.swapaxes(rotations, -1, -2) @ rotations
+    det = np.linalg.det(rotations)
+    if not np.allclose(gram, np.eye(3), atol=1e-5) or not np.allclose(det, 1., atol=1e-5):
+        raise ValueError(f"{name} rotation must be orthonormal with determinant +1")
+    return poses
+
+
+def pose_error(actual, target):
+    """计算实测位姿到目标位姿的位置误差与转角误差。
+    输入: actual/target: 各为形状 (4, 4) 的位姿。
+    输出: 返回 (位置误差 m, 转角误差 rad)，转角取相对旋转矩阵的轴角模长。
+    失败行为: 形状不符时由 NumPy 抛 ValueError；旋转含 NaN 时由 scipy 抛 ValueError。
+    """
+    actual = np.asarray(actual, dtype=np.float64)
+    target = np.asarray(target, dtype=np.float64)
+    position = float(np.linalg.norm(target[:3, 3] - actual[:3, 3]))
+    rotation = float(Rotation.from_matrix(actual[:3, :3].T @ target[:3, :3]).magnitude())
+    return position, rotation
 
 
 def quaternion_wxyz_to_matrix(q):
@@ -178,6 +249,7 @@ def pose_to_matrix_xyzw(position, quaternion_xyzw):
     """
     return pose_to_matrix(position, quaternion_xyzw_to_wxyz(quaternion_xyzw))
 
+
 def end_effector_error(actual: np.ndarray, target: np.ndarray) -> tuple[float, float]:
     """计算末端到目标的位置误差与转角误差。
 
@@ -187,10 +259,4 @@ def end_effector_error(actual: np.ndarray, target: np.ndarray) -> tuple[float, f
     输出: 返回 ``(位置误差 m, 转角误差 rad)``；转角用旋转矩阵相对旋转的轴角模长，不是 Frobenius 范数。
     失败行为: 形状不符时由 NumPy 抛 ``ValueError``。
     """
-    from scipy.spatial.transform import Rotation
-
-    position = float(np.linalg.norm(np.asarray(target)[:3, 3] - np.asarray(actual)[:3, 3]))
-    rotation = float(Rotation.from_matrix(
-        np.asarray(actual)[:3, :3].T @ np.asarray(target)[:3, :3]
-    ).magnitude())
-    return position, rotation
+    return pose_error(actual, target)

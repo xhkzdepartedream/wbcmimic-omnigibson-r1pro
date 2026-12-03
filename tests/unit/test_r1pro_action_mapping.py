@@ -201,6 +201,29 @@ class NoneLimitPassThroughTests(unittest.TestCase):
         with self.assertRaises(NotImplementedError):
             runtime.limits_for("base")
 
+    def test_missing_controller_action_idx_raises_instead_of_dof_fallback(self):
+        """机器人未声明 controller_action_idx 时不再拿 dof_idx 冒充动作下标。
+        输出: 断言抛 RuntimeError，且错误信息点名 dof_idx 是关节位置下标。
+        失败行为: 静默回退到 dof_idx 时断言失败。
+        """
+        from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
+
+        runtime = R1ProRobotRuntime.__new__(R1ProRobotRuntime)
+        runtime.robot_spec = None
+
+        class FakeRobotWithoutIndex:
+            """只提供 ctrl 表、不声明动作下标的假机器人。"""
+
+        runtime.robot = FakeRobotWithoutIndex()
+        runtime.ctrl = {
+            "base": {"in_limits": None, "out_limits": (None, None), "dof_idx": [0, 1, 2]},
+            "gripper_right": {"dof_idx": [24]},
+        }
+        with self.assertRaises(RuntimeError) as ctx:
+            _ = runtime.controller_contract
+        self.assertIn("controller_action_idx", str(ctx.exception))
+        self.assertIn("dof_idx", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

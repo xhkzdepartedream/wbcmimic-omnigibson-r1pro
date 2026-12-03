@@ -12,8 +12,13 @@ from scripts.tools import summarize_run as sr
 
 def _write_mock_run(run_dir: Path, *, tag: str, legal: bool = True, failure: str | None = None,
                     grasp: int | None = 328, release: int | None = 662,
-                    err: float = 0.015, tilt: float = 0.8, pitch_min: float = -2.1) -> None:
-    """构造最小标准运行子目录（record.json + posture.json + 帧目录）。"""
+                    err: float = 0.015, tilt: float = 0.8, pitch_min: float = -2.1,
+                    collision: dict | None = None) -> None:
+    """构造最小标准运行子目录（record.json + posture.json + 帧目录）。
+
+    ``collision`` 非 None 时额外落盘 ``collision_assessment.json``，用于验证
+    汇总与碰撞裁判的口径联动。
+    """
     run_dir.mkdir(parents=True, exist_ok=True)
     record = {
         "tag": tag,
@@ -49,6 +54,9 @@ def _write_mock_run(run_dir: Path, *, tag: str, legal: bool = True, failure: str
     cam_dir.mkdir(parents=True, exist_ok=True)
     for idx in (0, 328, 662):
         (cam_dir / f"{idx:05d}.png").write_bytes(b"PNG_STUB")
+    if collision is not None:
+        (run_dir / "collision_assessment.json").write_text(
+            json.dumps(collision), encoding="utf-8")
 
 
 class SummarizeRunTests(unittest.TestCase):
@@ -102,6 +110,56 @@ class SummarizeRunTests(unittest.TestCase):
             table = sr.format_markdown_table(payload["rows"])
             self.assertIn("c4_fail", table)
             self.assertIn("boundary", table)
+
+
+class CollisionVerdictLinkageTest(unittest.TestCase):
+    """汇总口径必须与碰撞裁判联动：有评估 JSON 时以它为准判 failed。"""
+
+    def _summarize(self, run_dir: Path) -> dict:
+        """对单个运行子目录做扁平汇总。"""
+        return sr.summarize_single_run("c0", run_dir)
+
+    def test_collision_failure_overrides_clean_metrics(self):
+        """精度与倾角都达标但碰撞判定 failed 时，verdict 必须为 failed。"""
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "c0"
+            _write_mock_run(run_dir, tag="c0", collision={
+                "passed": False,
+                "first_collision": {"stage": "stage2", "reason": "robot_box_contact",
+                                    "step": 640},
+            })
+            row = self._summarize(run_dir)
+        self.assertIs(row["collision_passed"], False)
+        self.assertEqual(row["collision_first_reason"], "robot_box_contact")
+        self.assertEqual(row["verdict"], "failed")
+
+    def test_collision_pass_and_absent_file_keep_legacy_verdict(self):
+        """passed=true 或缺文件时 verdict 与旧口径一致。"""
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "c0"
+            _write_mock_run(run_dir, tag="c0", collision={"passed": True})
+            passing = self._summarize(run_dir)
+        self.assertIs(passing["collision_passed"], True)
+        self.assertIsNone(passing["collision_first_reason"])
+        self.assertEqual(passing["verdict"], "passed")
+
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "c1"
+            _write_mock_run(run_dir, tag="c1")
+            legacy = self._summarize(run_dir)
+        self.assertIsNone(legacy["collision_passed"])
+        self.assertIsNone(legacy["collision_first_reason"])
+        self.assertEqual(legacy["verdict"], "passed")
+
+    def test_malformed_collision_file_is_ignored(self):
+        """评估 JSON 损坏时按缺失处理，不中断汇总。"""
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "c0"
+            _write_mock_run(run_dir, tag="c0")
+            (run_dir / "collision_assessment.json").write_text("{not json", encoding="utf-8")
+            row = self._summarize(run_dir)
+        self.assertIsNone(row["collision_passed"])
+        self.assertEqual(row["verdict"], "passed")
 
 
 if __name__ == "__main__":

@@ -54,6 +54,8 @@ PRE_GRASP_EXEMPT_FRAMES = 80
 注意：PhysX 接触分支已不再用帧数豁免，改由 ``wbog/evaluation/contact_semantics``
 按接触部位语义判定（帧阈值是场景相关经验值，换任务或换抓取时机即失效）。
 """
+SAME_BODY_POSE_ATOL = 1e-6
+"""同体兜底判定的位姿重合容差（米）：同一刚体的 object_pose 与 box_pose 逐元相等。"""
 
 
 def _gripper_part(prim_path: str) -> str:
@@ -268,8 +270,13 @@ def _phase_report(record: Mapping[str, Any], count: int,
 
 
 def _geometry_assess(data: Mapping[str, np.ndarray], geometry: Mapping[str, Any],
-                     record: Mapping[str, Any], thresholds: Mapping[str, float]) -> dict[str, Any]:
-    """无 PhysX 接触时用 OBB 与 5 面薄壁逐帧回退检测历史 run。"""
+                     record: Mapping[str, Any], thresholds: Mapping[str, float],
+                     *, same_body: bool = False) -> dict[str, Any]:
+    """无 PhysX 接触时用 OBB 与 5 面薄壁逐帧回退检测历史 run。
+
+    ``same_body=True`` 时目标物与支撑盒是同一刚体，跳过所有盒子侧壁与盒子位移判定，
+    只保留夹爪撞目标物的判定（否则同体 run 在回退分支也必误报）。
+    """
     measured = np.asarray(data.get("measured_eef", np.zeros((0, 2, 4, 4))))
     object_poses = np.asarray(data.get("object_pose", np.zeros((0, 4, 4))))
     box_poses = np.asarray(data.get("box_pose", np.zeros((0, 4, 4))))
@@ -305,22 +312,25 @@ def _geometry_assess(data: Mapping[str, np.ndarray], geometry: Mapping[str, Any]
         for i in stage1_idx:
             gripper = obb_from_pose(
                 measured[i, arm_idx], GRIPPER_HALF_EXTENTS_M, GRIPPER_LOCAL_OFFSET_M)
-            if obb_intersects(gripper, solid_box):
+            if not same_body and obb_intersects(gripper, solid_box):
                 hit("stage1", i, f"{arm_name}_gripper_hits_box")
             if obb_intersects(gripper, obb_from_pose(object_poses[i], sand_half)) \
                     and int(source_index[i]) < sand_cut:
                 hit("stage1", i, f"{arm_name}_gripper_hits_object")
+        if same_body:
+            continue
         for i in stage2_idx:
             gripper = obb_from_pose(
                 measured[i, arm_idx], GRIPPER_HALF_EXTENTS_M, GRIPPER_LOCAL_OFFSET_M)
             for name, wall in walls.items():
                 if obb_intersects(gripper, wall):
                     hit("stage2", i, f"{arm_name}_gripper_hits_box.{name}")
-    for i in stage2_idx:
-        carried = obb_from_pose(object_poses[i], sand_half)
-        for name, wall in walls.items():
-            if obb_intersects(carried, wall):
-                hit("stage2", i, f"object_hits_box.{name}")
+    if not same_body:
+        for i in stage2_idx:
+            carried = obb_from_pose(object_poses[i], sand_half)
+            for name, wall in walls.items():
+                if obb_intersects(carried, wall):
+                    hit("stage2", i, f"object_hits_box.{name}")
     box_ref = box_poses[0][:3, 3]
     obj_ref = object_poses[0][:3, 3]
     box_disp1 = _max_displacement(box_poses, box_ref, stage1_idx)
@@ -329,9 +339,11 @@ def _geometry_assess(data: Mapping[str, np.ndarray], geometry: Mapping[str, Any]
     box_clear1 = not any("hits_box" in h["reason"] for h in stage1_hits)
     object_clear1 = not any("hits_object" in h["reason"] for h in stage1_hits)
     box_clear2 = not any("hits_box" in h["reason"] for h in stage2_hits)
-    box_ok1 = bool(box_clear1 and box_disp1 <= thresholds["stage1_box_disp_tol_m"])
+    box_ok1 = True if same_body else bool(
+        box_clear1 and box_disp1 <= thresholds["stage1_box_disp_tol_m"])
     object_ok1 = bool(object_clear1 and obj_disp1 <= thresholds["stage1_obj_disp_tol_m"])
-    box_ok2 = bool(box_clear2 and box_disp2 <= thresholds["stage2_box_disp_tol_m"])
+    box_ok2 = True if same_body else bool(
+        box_clear2 and box_disp2 <= thresholds["stage2_box_disp_tol_m"])
     tilt_deg = _base_tilt_series_deg(data, count)
     max_tilt_deg = float(np.max(tilt_deg)) if tilt_deg is not None and tilt_deg.size else None
     base_ok = max_tilt_deg is None or max_tilt_deg <= thresholds["base_tilt_tol_deg"]
@@ -370,6 +382,7 @@ def _geometry_assess(data: Mapping[str, np.ndarray], geometry: Mapping[str, Any]
     return {
         "passed": bool(box_ok1 and object_ok1 and box_ok2 and base_ok),
         "mode": "offline_geometry_fallback",
+        "same_body": bool(same_body),
         "thresholds": {key: float(value) for key, value in thresholds.items()},
         "warnings": warnings,
         "base": {"tilt_clear": bool(base_ok), "max_tilt_deg": max_tilt_deg},
@@ -396,6 +409,47 @@ def _geometry_assess(data: Mapping[str, np.ndarray], geometry: Mapping[str, Any]
     }
 
 
+def _resolve_same_body(data: Mapping[str, np.ndarray], record: Mapping[str, Any], *,
+                       object_name: str | None,
+                       box_name: str | None,
+                       same_body: bool | None) -> tuple[bool, str, dict[str, str | None]]:
+    """判定本次运行的目标物与支撑盒是否同一个刚体。
+
+    算法与依据:
+      先看显式入参（调用方最清楚），再看名字（入参或 record.json 里落盘的对象名），
+      最后用轨迹位姿兜底：同体运行时 ``object_pose`` 与 ``box_pose`` 是同一物体的位姿，
+      必然逐元素重合，而异体时两者至少相差一个抓取高度。这条兜底让已有同体 run
+      目录不带任何参数就能被正确识别。
+    输入:
+      · data: ``trajectory.npz`` 数组字典（可选 ``object_pose`` / ``box_pose``）。
+      · record: 已合并的 record.json 字典，可能带 ``object``/``box`` 或
+        ``object_name``/``box_name`` 元数据。
+      · object_name / box_name: 调用方传入的物体与盒子名，缺省时读元数据。
+      · same_body: 显式同体开关；None 表示未指定。
+    输出: (是否同体, 来源标记, 角色名字典)；来源标记为 ``explicit`` / ``names`` /
+      ``identical_poses`` / ``default``。
+    失败行为: 缺位姿字段或长度为 0 时跳过兜底，不抛异常。
+    """
+    resolved_object = object_name or record.get("object_name") or record.get("object")
+    resolved_box = box_name or record.get("box_name") or record.get("box")
+    roles: dict[str, str | None] = {
+        "manipulated_body": None if resolved_object is None else str(resolved_object),
+        "support_body": None if resolved_box is None else str(resolved_box),
+    }
+    if same_body is not None:
+        return bool(same_body), "explicit", roles
+    if roles["manipulated_body"] and roles["manipulated_body"] == roles["support_body"]:
+        return True, "names", roles
+    object_poses = np.asarray(data.get("object_pose", np.zeros((0,))))
+    box_poses = np.asarray(data.get("box_pose", np.zeros((0,))))
+    if (object_poses.ndim == 3 and box_poses.shape == object_poses.shape
+            and object_poses.shape[0] and np.any(object_poses != 0.0)
+            and np.any(box_poses != 0.0)
+            and np.allclose(object_poses, box_poses, atol=SAME_BODY_POSE_ATOL)):
+        return True, "identical_poses", roles
+    return False, "default", roles
+
+
 def assess_run_collisions(
     run_dir: str,
     *,
@@ -409,6 +463,9 @@ def assess_run_collisions(
     stage2_box_disp_tol_m: float = STAGE2_BOX_DISP_TOL_M,
     base_tilt_tol_deg: float = BASE_TILT_TOL_DEG,
     active_gripper_parts: Iterable[str] = ("right_gripper",),
+    object_name: str | None = None,
+    box_name: str | None = None,
+    same_body: bool | None = None,
 ) -> dict[str, Any]:
     """对一次 PnP 运行做两阶段碰撞判定，优先使用 PhysX 只读接触记录。
 
@@ -420,8 +477,11 @@ def assess_run_collisions(
         ``wbog.evaluation.contact_semantics`` 的位移与倾角容差常量。
       · active_gripper_parts: 本次执行负责抓取的夹爪部位名，仅 PhysX 接触分支使用；
         该部位与物体的接触允许（记为活动夹爪贴合），其余部位撞物判撞。
+      · object_name / box_name: 目标物与支撑盒名；与 record.json 元数据共同参与
+        同体判定（同名即同一刚体）。
+      · same_body: 显式同体开关；None 时按名字或轨迹位姿重合自动识别。
     输出: 判定字典，含 ``passed`` / ``mode`` / ``thresholds`` / ``warnings`` / ``base`` /
-      ``phases`` / ``stage1`` / ``stage2`` / ``first_collision``。
+      ``phases`` / ``stage1`` / ``stage2`` / ``body_roles`` / ``first_collision``。
     失败行为: 无接触记录且未给 geometry 时抛 ValueError。
     """
     thresholds = {
@@ -434,6 +494,11 @@ def assess_run_collisions(
     data = _read_npz(os.path.join(run_dir, "trajectory.npz"))
     record = _load_record(run_dir, {
         "close_start": close_start, "grasp_step": grasp_step, "release_step": release_step})
+    same_body_flag, same_body_source, body_roles = _resolve_same_body(
+        data, record, object_name=object_name, box_name=box_name, same_body=same_body)
+    roles_payload = {"same_body": bool(same_body_flag),
+                     "same_body_source": same_body_source,
+                     **body_roles}
     count = int(data.get("source_index", np.zeros(0)).shape[0])
     contacts: dict[str, Any] = {}
     contacts_path = os.path.join(run_dir, "contacts.json")
@@ -451,7 +516,10 @@ def assess_run_collisions(
     if not probe_available:
         if geometry is None:
             raise ValueError("无 PhysX 接触记录时必须提供 geometry 以回退几何检测")
-        return _geometry_assess(data, geometry, record, thresholds)
+        fallback = _geometry_assess(
+            data, geometry, record, thresholds, same_body=same_body_flag)
+        fallback["body_roles"] = roles_payload
+        return fallback
 
     def flag(key: str) -> np.ndarray:
         arr = np.asarray(data.get(key, np.zeros(0)), dtype=bool)
@@ -493,6 +561,9 @@ def assess_run_collisions(
         stage2_box_displacement_m=box_disp2,
         max_base_tilt_deg=max_tilt_deg,
         base_tilt_tol_deg=thresholds["base_tilt_tol_deg"],
+        same_body=same_body_flag,
+        manipulated_body=body_roles["manipulated_body"],
+        support_body=body_roles["support_body"],
     )
     first: dict[str, Any] | None = semantics["first_collision"]
     # 综合比较接触违例、位移超限与底盘倾角超限步号，使 first_collision 始终报告时间上最早的违例；
@@ -511,6 +582,9 @@ def assess_run_collisions(
             ("stage2", "stage2_box_displacement_exceeded",
              stage2_idx, box_poses, box_ref, thresholds["stage2_box_disp_tol_m"]),
         ):
+            if same_body_flag and "box_displacement" in reason:
+                # 同体模式下物体就是盒子，“盒子被推走”没有意义（搬运中必然发生）。
+                continue
             step = _first_displacement_step(pose_arr, reference, indices, tolerance)
             if step is not None:
                 candidates.append({
@@ -547,6 +621,7 @@ def assess_run_collisions(
         },
         "stage1": semantics["stage1"],
         "stage2": semantics["stage2"],
+        "body_roles": roles_payload,
         "first_collision": first,
     }
 
@@ -563,13 +638,17 @@ def _add_assess_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--grasp-step", type=int, default=None, help="覆盖抓起步 grasp_step")
     parser.add_argument("--release-step", type=int, default=None, help="覆盖释放步 release_step")
     parser.add_argument("--out", default=None, help="输出 JSON 路径，默认 <run_dir>/collision_assessment.json")
+    parser.add_argument("--object-name", default=None, help="目标物名，与 --box-name 同名即视为同一刚体")
+    parser.add_argument("--box-name", default=None, help="支撑盒名，与 --object-name 同名即视为同一刚体")
+    parser.add_argument("--same-body", dest="same_body", action="store_true", default=None,
+                        help="显式声明目标物与支撑盒是同一刚体；缺省时按名字或轨迹位姿自动识别")
 
 
 def _assess_from_args(run_dir: str, args: argparse.Namespace) -> AssessmentOutcome:
     """按已解析参数执行一次两阶段碰撞判定并落盘。
 
     输入: run_dir: 运行目录；args: 含 ``geom`` / ``close_start`` / ``grasp_step`` /
-      ``release_step`` / ``out`` 的解析结果。
+      ``release_step`` / ``object_name`` / ``box_name`` / ``same_body`` / ``out`` 的解析结果。
     输出: 返回含判定字典、落盘路径与是否通过的 ``AssessmentOutcome``。
     失败行为: 几何文件不可读、缺几何且无接触记录、轨迹字段缺失时抛 ``OSError`` / ``ValueError``。
     """
@@ -580,7 +659,10 @@ def _assess_from_args(run_dir: str, args: argparse.Namespace) -> AssessmentOutco
     result = assess_run_collisions(
         run_dir, geometry=geometry,
         close_start=args.close_start, grasp_step=args.grasp_step,
-        release_step=args.release_step)
+        release_step=args.release_step,
+        object_name=getattr(args, "object_name", None),
+        box_name=getattr(args, "box_name", None),
+        same_body=getattr(args, "same_body", None))
     out_path = args.out or f"{run_dir.rstrip('/')}/collision_assessment.json"
     write_json(out_path, result)
     return AssessmentOutcome(payload=result, out_path=out_path, passed=bool(result["passed"]))

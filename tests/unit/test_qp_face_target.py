@@ -158,5 +158,55 @@ class FaceTargetValidationTests(unittest.TestCase):
         self.assertEqual(result["solver_calls"], 0)
 
 
+@unittest.skipUnless(OSQP_AVAILABLE, "缺少 osqp，无法导入速度 QP 组装层")
+class SolveErrorLayeringTests(unittest.TestCase):
+    """组装期异常分层：显式输入校验折成 INPUT_ERROR，编程 bug 原样上抛。"""
+
+    def setUp(self):
+        self.cfg = qp.WholeBodyQpConfig()
+        self.goals = {"right": np.eye(4)}
+
+    class _RaisingModel(_StubModel):
+        """在末端位姿阶段抬出指定异常的替身模型。"""
+
+        def __init__(self, exc):
+            super().__init__()
+            self._exc = exc
+
+        def compute_end_effector_poses_world(self, base, q):
+            raise self._exc
+
+    def test_value_error_still_becomes_input_error(self):
+        """模型以 ValueError 报告输入非法时仍返回 INPUT_ERROR，并带上原因。"""
+        result = qp.solve_whole_body_velocity(
+            self._RaisingModel(ValueError("bad state")), self.cfg, np.eye(4),
+            np.zeros(21), self.goals)
+        self.assertEqual(result["status"], "INPUT_ERROR")
+        self.assertIn("bad state", result["message"])
+
+    def test_runtime_error_propagates(self):
+        """RuntimeError 属实现故障，必须上抛而不能被吞成 INPUT_ERROR。"""
+        with self.assertRaises(RuntimeError):
+            qp.solve_whole_body_velocity(
+                self._RaisingModel(RuntimeError("solver exploded")), self.cfg,
+                np.eye(4), np.zeros(21), self.goals)
+
+    def test_type_error_propagates(self):
+        """TypeError（如传错类型）是编程 bug，原样上抛。"""
+        with self.assertRaises(TypeError):
+            qp.solve_whole_body_velocity(
+                self._RaisingModel(TypeError("bad type")), self.cfg,
+                np.eye(4), np.zeros(21), self.goals)
+
+    def test_attribute_error_propagates(self):
+        """模型缺少契约方法时暴露 AttributeError，不静默降级。"""
+        class _BrokenModel:
+            """什方法都不提供的空模型。"""
+
+        with self.assertRaises(AttributeError):
+            qp.solve_whole_body_velocity(
+                _BrokenModel(), self.cfg, np.eye(4), np.zeros(21), self.goals)
+
+
 if __name__ == "__main__":
     unittest.main()

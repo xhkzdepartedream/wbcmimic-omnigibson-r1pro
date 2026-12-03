@@ -10,6 +10,11 @@
   目标物位移分两档：超过软告警容差（默认 10 mm）但未超硬失败容差（默认 30 mm）时
   记入 ``warnings`` 而不判失败；超过硬失败容差即判撞。
 · 阶段二（搬运与入盒）：机器人任意部位撞盒子仍判撞；物体与盒子在释放前的接触只登记。
+· 同体模式（可选 ``same_body=True``）：目标物与支撑盒是同一个刚体时，阶段一把
+  ``robot_box`` 与 ``robot_object`` 两类接触合并后统一按活动夹爪白名单判定、只查物体位移；
+  阶段二跳过盒子接触与盒子位移判定（搬运中的就是同一体），避免同体任务必误报。
+· 统一裁决入口：``classify_run_verdict`` 把执行元数据与可选碰撞判定合成
+  ``passed`` / ``boundary`` / ``failed``，供 ``scripts/tools/summarize_run.py`` 复用。
 · 底盘姿态（可选）：传入最大底盘倾角时，超过倾角红线（默认 15°）直接判失败。
 
 为什么不按帧数豁免：早期 PnP 实现用 ``PRE_GRASP_EXEMPT_FRAMES`` 把抓取前的固定帧数
@@ -33,6 +38,50 @@ STAGE2_BOX_DISP_TOL_M = 0.020
 """阶段二盒子位移容差（米）。"""
 BASE_TILT_TOL_DEG = 15.0
 """底盘最大倾角红线（度）：超过该值视为失稳或倾翻。"""
+
+
+def classify_run_verdict(
+    row: Mapping[str, Any],
+    *,
+    error_threshold_m: float = 0.05,
+    tilt_threshold_deg: float = 15.0,
+) -> str:
+    """把执行元数据与可选碰撞判定合并成统一的 ``passed`` / ``boundary`` / ``failed``。
+
+    背景与依据:
+      · 历史上汇总与碰撞离线裁判各判各的：``summarize_run`` 只看执行记录，
+        ``assess_run_collisions`` 只看接触与位移，同一 run 会出现「汇总 passed、裁判 failed」。
+        本函数是唯一裁决入口：先判硬失败（初态非法、执行中止、碰撞判定失败），
+        再看精度容差与倾角红线，最后才算 passed。
+      · ``collision_passed`` 为 None（目录里没有碰撞评估 JSON）时与旧逻辑逐条一致，
+        缺文件不改变任何既有结论。
+    输入:
+      · row: 汇总行，读取 ``initial_state_legal`` / ``failure`` / ``collision_passed`` /
+        ``executed_actions`` / ``status`` / ``grasp_step`` / ``grasp_triggered`` /
+        ``base_tilt_max_deg`` / ``final_error_vs_goal_m``。
+      · error_threshold_m: 末位误差边界线（米），超过即 boundary。
+      · tilt_threshold_deg: 底盘倾角红线（度），达到即 failed。
+    输出: ``"passed"`` / ``"boundary"`` / ``"failed"`` 三值字符串；字段缺失视为不违规。
+    """
+    if row.get("initial_state_legal") is False:
+        return "failed"
+    if row.get("failure") is not None:
+        return "failed"
+    if row.get("collision_passed") is False:
+        return "failed"
+    executed = row.get("executed_actions")
+    if executed is not None and int(executed) <= 0:
+        return "failed"
+    if (row.get("status") != "BASELINE" and row.get("grasp_step") is None
+            and row.get("grasp_triggered") is False):
+        return "failed"
+    tilt = row.get("base_tilt_max_deg")
+    if tilt is not None and float(tilt) >= float(tilt_threshold_deg):
+        return "failed"
+    err = row.get("final_error_vs_goal_m")
+    if err is not None and float(err) > float(error_threshold_m):
+        return "boundary"
+    return "passed"
 
 
 def summarize_contact_parts(pairs: Iterable[Mapping[str, Any]]) -> set[str]:
@@ -90,6 +139,9 @@ def evaluate_two_stage_contact_semantics(
     stage2_box_displacement_m: float = 0.0,
     max_base_tilt_deg: float | None = None,
     base_tilt_tol_deg: float = BASE_TILT_TOL_DEG,
+    same_body: bool = False,
+    manipulated_body: str | None = None,
+    support_body: str | None = None,
 ) -> dict[str, Any]:
     """按接触部位语义与位移/倾角容差判定一次执行是否发生碰撞或失稳。
 
@@ -102,6 +154,10 @@ def evaluate_two_stage_contact_semantics(
         区间时，视为抓前轻触微动，记入 ``warnings`` 而不判失败。
       · 底盘倾角：传入 ``max_base_tilt_deg`` 且超过 ``base_tilt_tol_deg`` 时直接判失败。
       · 阶段二：``robot_box`` 命中判撞；``object_box`` 在释放前只登记步号。
+      · 同体模式：``same_body=True``（或 ``manipulated_body`` 与 ``support_body`` 同名）时
+        物体与盒子是同一刚体，阶段一把两类接触对合并后统一走活动夹爪白名单（缺明细或
+        含非活动部位仍 fail-closed），且只查物体位移；阶段二跳过盒子接触与盒子位移判定。
+        合同名时手上拿的就是“盒子”本身，再按三体假设判撞必出误报。
     输入:
       · robot_box_contact/robot_object_contact/object_box_contact: 形状 (T,) 的布尔接触标志。
       · stage1_indices/stage2_indices: 两阶段执行步号；source_index: 形状 (T,) 的源帧索引。
@@ -109,11 +165,16 @@ def evaluate_two_stage_contact_semantics(
       · active_gripper_parts: 本次执行负责抓取的夹爪部位名，默认右手夹爪。
       · 各 ``*_disp_tol_m`` / ``*_warn_m``: 位移硬容差与软告警线；各 ``*_displacement_m``: 实测最大位移。
       · max_base_tilt_deg / base_tilt_tol_deg: 可选，底盘最大倾角及红线（度）。
-    输出: 含 ``passed`` / ``warnings`` / ``base`` / ``stage1`` / ``stage2`` / ``first_collision`` 的字典；
+      · same_body / manipulated_body / support_body: 同体模式开关与两个角色名；
+        角色名同名视为同体，两者均缺省时按旧的三体假设判定。
+    输出: 含 ``passed`` / ``warnings`` / ``base`` / ``stage1`` / ``stage2`` / ``same_body`` /
+      ``body_roles`` / ``first_collision`` 的字典；
       ``first_collision`` 为首次判撞或失稳的执行步、源帧、原因与接触对，未违例时为 None。
     """
     pairs_by_step = dict(contact_pairs_by_step or {})
     active_parts = {str(part) for part in active_gripper_parts}
+    same_body_effective = bool(same_body) or (
+        manipulated_body is not None and manipulated_body == support_body)
     source = np.asarray(source_index)
     first: dict[str, Any] | None = None
 
@@ -135,24 +196,44 @@ def evaluate_two_stage_contact_semantics(
 
     allowed_touch_steps: list[int] = []
     blocked_object_steps: list[int] = []
-    robot_box_stage1 = [int(i) for i in stage1_indices if 0 <= i < len(robot_box_contact) and robot_box_contact[i]]
-    for step in stage1_indices:
-        if not (0 <= step < len(robot_box_contact)) or not robot_box_contact[step]:
-            continue
-        record_hit("stage1", step, "robot_box_contact")
-    for step in stage1_indices:
-        if not (0 <= step < len(robot_object_contact)) or not robot_object_contact[step]:
-            continue
-        parts = step_contact_parts(pairs_by_step, step, "robot_object")
-        if parts and parts <= active_parts:
-            allowed_touch_steps.append(int(step))
-            continue
-        blocked_object_steps.append(int(step))
-        record_hit("stage1", step, "inactive_part_hits_object", {"contact_parts": sorted(parts)})
+    robot_box_stage1 = [int(i) for i in stage1_indices
+                        if 0 <= i < len(robot_box_contact) and robot_box_contact[i]]
+    if same_body_effective:
+        # 同体模式：目标物与支撑盒是同一刚体，两类接触信号合并后统一按部位白名单判定。
+        for step in stage1_indices:
+            box_hit = 0 <= step < len(robot_box_contact) and bool(robot_box_contact[step])
+            object_hit = (0 <= step < len(robot_object_contact)
+                          and bool(robot_object_contact[step]))
+            if not (box_hit or object_hit):
+                continue
+            parts = (step_contact_parts(pairs_by_step, step, "robot_box")
+                     | step_contact_parts(pairs_by_step, step, "robot_object"))
+            if parts and parts <= active_parts:
+                allowed_touch_steps.append(int(step))
+                continue
+            blocked_object_steps.append(int(step))
+            record_hit("stage1", step, "inactive_part_hits_object",
+                       {"contact_parts": sorted(parts), "same_body": True})
+    else:
+        for step in stage1_indices:
+            if not (0 <= step < len(robot_box_contact)) or not robot_box_contact[step]:
+                continue
+            record_hit("stage1", step, "robot_box_contact")
+        for step in stage1_indices:
+            if not (0 <= step < len(robot_object_contact)) or not robot_object_contact[step]:
+                continue
+            parts = step_contact_parts(pairs_by_step, step, "robot_object")
+            if parts and parts <= active_parts:
+                allowed_touch_steps.append(int(step))
+                continue
+            blocked_object_steps.append(int(step))
+            record_hit("stage1", step, "inactive_part_hits_object", {"contact_parts": sorted(parts)})
 
-    robot_box_stage2 = [int(i) for i in stage2_indices if 0 <= i < len(robot_box_contact) and robot_box_contact[i]]
-    for step in robot_box_stage2:
-        record_hit("stage2", step, "robot_box_contact")
+    robot_box_stage2 = [int(i) for i in stage2_indices
+                        if 0 <= i < len(robot_box_contact) and robot_box_contact[i]]
+    if not same_body_effective:
+        for step in robot_box_stage2:
+            record_hit("stage2", step, "robot_box_contact")
     pre_release_object_box_steps: list[int] = []
     for step in stage2_indices:
         if not (0 <= step < len(object_box_contact)) or not object_box_contact[step]:
@@ -160,11 +241,13 @@ def evaluate_two_stage_contact_semantics(
         if release_step is None or step < release_step:
             pre_release_object_box_steps.append(int(step))
 
-    stage1_box_clear = not robot_box_stage1 and stage1_box_displacement_m <= stage1_box_disp_tol_m
+    stage1_box_clear = same_body_effective or (
+        not robot_box_stage1 and stage1_box_displacement_m <= stage1_box_disp_tol_m)
     stage1_object_clear = (
         not blocked_object_steps and stage1_object_displacement_m <= stage1_obj_disp_tol_m
     )
-    stage2_box_clear = not robot_box_stage2 and stage2_box_displacement_m <= stage2_box_disp_tol_m
+    stage2_box_clear = same_body_effective or (
+        not robot_box_stage2 and stage2_box_displacement_m <= stage2_box_disp_tol_m)
     tilt_value = None if max_base_tilt_deg is None else float(max_base_tilt_deg)
     base_tilt_clear = tilt_value is None or tilt_value <= float(base_tilt_tol_deg)
 
@@ -205,6 +288,11 @@ def evaluate_two_stage_contact_semantics(
     return {
         "passed": passed,
         "mode": "physx_contact_semantics",
+        "same_body": bool(same_body_effective),
+        "body_roles": {
+            "manipulated_body": None if manipulated_body is None else str(manipulated_body),
+            "support_body": None if support_body is None else str(support_body),
+        },
         "thresholds": {
             "stage1_box_disp_tol_m": float(stage1_box_disp_tol_m),
             "stage1_obj_disp_warn_m": float(stage1_obj_disp_warn_m),
@@ -231,6 +319,8 @@ def evaluate_two_stage_contact_semantics(
             "box_clear": bool(stage2_box_clear),
             "box_displacement_m": float(stage2_box_displacement_m),
             "contact_steps": int(len(robot_box_stage2)),
+            "box_contact_steps_ignored": ([int(step) for step in robot_box_stage2]
+                                          if same_body_effective else []),
             "pre_release_object_box_steps": pre_release_object_box_steps,
         },
         "first_collision": first,
