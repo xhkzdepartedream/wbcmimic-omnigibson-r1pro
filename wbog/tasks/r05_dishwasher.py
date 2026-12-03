@@ -526,7 +526,16 @@ def run_suite(
         if not rack_check["passed"]:
             raise RuntimeError(f"搁架校验失败: dz={rack_check['dz_m']:.5f} m")
         session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
-        reference_xy = measure_landing_xy(session, recording, recording_scene.frames)
+        landing_xy = measure_landing_xy(session, recording, recording_scene.frames)
+        counter_box = aabb_min_max(_object(env, COUNTER_NAME).aabb)
+        if counter_box is None:
+            raise ValueError(f"{COUNTER_NAME} 包围盒不可读")
+        counter_low, counter_high = counter_box
+        # 末帧落点若不在目标台面内（例如示范落在别的台面），夹到台面内并留 5 cm，保证增量有意义。
+        clamped = np.clip(landing_xy, counter_low[:2] + 0.05, counter_high[:2] - 0.05)
+        reference_xy = clamped.astype(np.float64)
+        summary["landing_object_xy"] = [float(v) for v in landing_xy]
+        summary["reference_clamped"] = bool(np.any(np.abs(clamped - landing_xy) > 1e-6))
         summary["reference_object_xy"] = [float(v) for v in reference_xy]
         # 量完落点要回到干净快照：上面那次 load_state 只用于读数。
         session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
@@ -544,10 +553,6 @@ def run_suite(
                 write_json(os.path.join(track_dir, "record.json"), record)
                 summary["tracks"].append(record)
                 continue
-            box = aabb_min_max(_object(env, COUNTER_NAME).aabb)
-            if box is None:
-                raise ValueError(f"{COUNTER_NAME} 包围盒不可读")
-            counter_low, counter_high = box
             applied_delta, scale = fit_place_delta(
                 item.place_delta_m, reference_xy, counter_low, counter_high)
             record["place_delta_requested_m"] = [float(v) for v in item.place_delta_m]
