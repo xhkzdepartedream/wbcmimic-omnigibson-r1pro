@@ -260,7 +260,8 @@ def install_rack(og: Any, env: Any, plate: Any) -> dict[str, Any]:
         fixed_base=True,
         visual_only=False,
     )
-    og.sim.add_object(rack)
+    # OmniGibson 1.x 没有 og.sim.add_object：物体统一由场景装载与登记。
+    env.scene.add_object(rack)
     rack.set_position_orientation(
         position=np.array([center[0], center[1], top_z - half]),
         orientation=np.array([0.0, 0.0, 0.0, 1.0]),
