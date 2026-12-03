@@ -560,6 +560,7 @@ def build_l3_environment_config(
     camera_specs: Sequence[Mapping[str, Any]] | None = None,
     object_names: Sequence[str] | None = None,
     substitute_missing_classes: bool = False,
+    robot_obs_modalities: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """把录制声明改写成可直接交给 ``og.Environment`` 的配置字典。
 
@@ -577,6 +578,11 @@ def build_l3_environment_config(
         （同时清空 ``env.external_sensors``）。
       · object_names: 可选，只保留这些物体名（用于轻量探针），``None`` 表示全部保留。
       · substitute_missing_classes: 是否把本机缺失的物体类换成 ``DatasetObject``（默认关）。
+      · robot_obs_modalities: 要开启的机器人观测模态（如 ``["rgb", "seg_instance"]``）。
+        ``None`` 表示不动原声明（零改旧行为）；非空时同步写进内嵌 scene 机器人条目的
+        ``init_info[name]["args"]`` 与 ``config["robots"]``——两处都要写，因为机器人由
+        scene_file 创建时 ``config["robots"]`` 不参与，而 ``obs_modalities`` 为空会让
+        ``_load_sensors`` 一个相机都不建。
     输出: 新的环境配置字典（原 ``recording.config`` 不被修改），含 ``scene.scene_file`` 序列化字典。
     失败行为: 内嵌 scene 缺 ``metadata``/``init_info``/``objects_info``/``state`` 之一、
       物体筛选名不存在时抛 ``ValueError``。
@@ -611,6 +617,15 @@ def build_l3_environment_config(
     config["objects"] = []
     if not keep_scene_robots:
         config["robots"] = [dict(item) for item in config.get("robots") or []]
+    if robot_obs_modalities:
+        modalities = [str(item) for item in robot_obs_modalities]
+        robot_args = [info.setdefault("args", {})
+                      for info in merged.get("objects_info", {}).get("init_info", {}).values()
+                      if str((info or {}).get("class_name")) == "Robot"]
+        for args in robot_args:
+            args["obs_modalities"] = list(modalities)
+        for entry in config.get("robots") or []:
+            entry["obs_modalities"] = list(modalities)
     if camera_specs is not None:
         env_cfg = dict(config.get("env") or {})
         # 与 HDF5 装配分支同口径：项目 YAML 的相机写进 env.external_sensors，

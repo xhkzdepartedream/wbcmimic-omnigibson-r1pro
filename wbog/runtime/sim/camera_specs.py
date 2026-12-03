@@ -314,3 +314,96 @@ def usd_look_at_quat_wxyz(
     x = x / np.linalg.norm(x)
     y = np.cross(z, x)
     return matrix_to_quaternion_wxyz(np.stack([x, y, z], axis=1))
+
+
+def export_robot_sensors_metadata(robot) -> dict:
+    """从运行期机器人导出真实相机元数据（``sensors.json`` 结构）。
+
+    输入:
+      · robot: 已建好传感器列表的 OmniGibson 机器人；未建传感器时返回空表。
+    输出: ``{"format": "wbog.sensors.v1", "sensors": {name: {...}}}``，每项含
+      ``type``/``prim_path``/``parent_link``/``width``/``height``/``intrinsics_matrix``/
+      ``t_link_cam``/``modalities``/``world_pos``/``world_quat_xyzw``。
+    失败行为: 单个传感器读取失败时该条记 ``error`` 字段，不影响其他传感器。
+    说明:
+      · 内参与位姿全部取自渲染期真值，不做硬编码；调用方负责在渲染后再导出。
+    """
+    from wbog.evaluation.visibility import SENSORS_FORMAT
+    sensors = getattr(robot, "sensors", None) or getattr(robot, "_sensors", None) or {}
+    links = getattr(robot, "links", None) or {}
+    payload: dict = {"format": SENSORS_FORMAT, "sensors": {}}
+    for name, sensor in sensors.items():
+        entry: dict = {"type": type(sensor).__name__}
+        try:
+            prim_path = str(getattr(sensor, "prim_path", "") or "")
+            entry["prim_path"] = prim_path
+            entry["parent_link"] = prim_path.rstrip("/").split("/")[-2] if "/" in prim_path else None
+            entry["width"] = int(getattr(sensor, "image_width", 0) or 0)
+            entry["height"] = int(getattr(sensor, "image_height", 0) or 0)
+            intrinsic = getattr(sensor, "intrinsic_matrix", None)
+            entry["intrinsics_matrix"] = (np.asarray(intrinsic, dtype=float).round(6).tolist()
+                                          if intrinsic is not None else None)
+            entry["modalities"] = [str(item) for item in (getattr(sensor, "modalities", None) or [])]
+            pos, orn = sensor.get_position_orientation()
+            entry["world_pos"] = np.asarray(pos, dtype=float).tolist()
+            entry["world_quat_xyzw"] = np.asarray(orn, dtype=float).tolist()
+            parent = entry["parent_link"]
+            link = links.get(parent) if parent else None
+            if link is not None and intrinsic is not None:
+                link_pos, link_orn = link.get_position_orientation()
+                t_world_link = _pose_matrix_m(link_pos, link_orn)
+                t_world_cam = _pose_matrix_m(pos, orn)
+                entry["t_link_cam"] = np.round(np.linalg.inv(t_world_link) @ t_world_cam, 6).tolist()
+        except Exception as exc:  # 单个传感器失败不影响整体导出
+            entry["error"] = repr(exc)[:200]
+        payload["sensors"][str(name)] = entry
+    return payload
+
+
+def _pose_matrix_m(position, orientation_xyzw) -> np.ndarray:
+    """把 (位置, xyzw 四元数) 转成 4x4 齐次位姿矩阵。
+
+    输入: position 长度 3；orientation_xyzw 长度 4（非单位四元数会被归一化）。
+    输出: ``(4, 4)`` float64 数组。
+    失败行为: 维度不符或四元数零长度时抛 ValueError。
+    """
+    from wbog.core.geometry.rigid_transforms import quaternion_wxyz_to_matrix
+
+    pos = np.asarray(position, dtype=float).reshape(3)
+    quat = np.asarray(orientation_xyzw, dtype=float).reshape(4)
+    quat = quat / max(float(np.linalg.norm(quat)), 1e-12)
+    wxyz = np.array([quat[3], quat[0], quat[1], quat[2]], dtype=float)
+    matrix = np.eye(4)
+    matrix[:3, :3] = quaternion_wxyz_to_matrix(wxyz)
+    matrix[:3, 3] = pos
+    return matrix
+
+
+def compute_r1pro_triview_poses_offline(kinematics, base_poses, q21_series) -> dict:
+    """纯 CPU 批量算三视角相机外参，无需启动仿真。
+
+    算法与依据:
+      · 三视角真源（父连杆与 ``T_link_cam``）来自 ``wbog.evaluation.visibility``，
+        与 D0 实测一致；本函数只做 ``T_world_base @ T_base_link @ T_link_cam`` 的乘法。
+    输入:
+      · kinematics: ``R1ProKinematicModel`` 实例（URDF 需含三个相机连杆）。
+      · base_poses: ``(T, 4, 4)`` 底盘世界位姿序列。
+      · q21_series: ``(T, 21)`` 受控状态序列。
+    输出: 视角名到 ``(T, 4, 4)`` 数组的字典，顺序为 ``head``/``left_wrist``/``right_wrist``。
+    失败行为: 形状不符抛 ValueError；URDF 缺相机连杆时由运动学模型抛 KeyError。
+    """
+    from wbog.evaluation.visibility import R1PRO_TRIVIEW_SPECS
+
+    bases = np.asarray(base_poses, dtype=float)
+    q21 = np.asarray(q21_series, dtype=float)
+    if bases.ndim != 3 or bases.shape[1:] != (4, 4):
+        raise ValueError(f"base_poses 必须是 (T, 4, 4)，实际 {bases.shape}")
+    if q21.ndim != 2 or q21.shape[0] != bases.shape[0]:
+        raise ValueError(f"q21_series 必须是 (T, 21) 且与 base_poses 等长，实际 {q21.shape}")
+    links = [spec["parent_link"] for spec in R1PRO_TRIVIEW_SPECS.values()]
+    out: dict = {view: np.zeros((bases.shape[0], 4, 4), dtype=float) for view in R1PRO_TRIVIEW_SPECS}
+    for index in range(bases.shape[0]):
+        poses = kinematics.compute_link_poses_world(bases[index], q21[index], links)
+        for view, spec in R1PRO_TRIVIEW_SPECS.items():
+            out[view][index] = poses[spec["parent_link"]] @ np.asarray(spec["t_link_cam"], dtype=float)
+    return out
