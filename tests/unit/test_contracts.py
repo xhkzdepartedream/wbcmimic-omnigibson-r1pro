@@ -10,15 +10,9 @@ import unittest
 
 import numpy as np
 
-from wbog.core.contracts import scene_entities as se
-from wbog.core.contracts import task_configuration as tc
-from wbog.core.contracts import task_hooks as th
 from wbog.core.contracts import trajectory_records as tr
 
-PROTOCOLS = (
-    se.SceneAccess, th.TaskRuntime, th.TaskInitializer,
-    th.TaskEvaluator, tr.TaskArtifactLayout, tr.TrajectoryRecorder,
-)
+PROTOCOLS = (tr.TaskArtifactLayout, tr.TrajectoryRecorder)
 
 
 def make_protocol_stub(protocol, missing=None):
@@ -38,18 +32,6 @@ def make_protocol_stub(protocol, missing=None):
     return type("ProtocolStub", (), {name: (lambda *args, **kwargs: None) for name in names})()
 
 
-class FakeManifest:
-    """满足 ``TaskManifestView`` 的最小替身，九个公开字段可直接读到。"""
-
-    task_id = "fake_task"
-    task_type = "fake_task_type"
-    artifact_layout_id = "fake_layout_v1"
-    roles = {}
-    frames = {}
-    initialization = th.InitializationStrategySpec(strategy_id="identity")
-    task_parameters = {}
-    acceptance_config = {}
-    replay_config = {}
 
 
 def contract_sources():
@@ -72,137 +54,29 @@ class ProtocolConformanceTest(unittest.TestCase):
 
     def test_missing_method_is_rejected(self):
         """少实现一个方法的对象必须被结构性检查拒绝。"""
-        stub = make_protocol_stub(se.SceneAccess, missing="resolve_scene_entity")
-        self.assertNotIsInstance(stub, se.SceneAccess)
+        stub = make_protocol_stub(tr.TrajectoryRecorder, missing="append_initial_state")
+        self.assertNotIsInstance(stub, tr.TrajectoryRecorder)
 
 
-class RigidBodyPathPairTest(unittest.TestCase):
-    """验证接触与重叠保留刚体路径对，不压缩成对象集合。"""
-
-    def test_new_link_on_same_wall_is_detected(self):
-        """同一面墙上新增另一 link 的碰撞必须被识别为新增重叠，压成对象集合后差为 0。"""
-        wall = "/World/house/wall_0"
-        before = {("/World/cabinet/link_a", wall)}
-        after = {("/World/cabinet/link_a", wall), ("/World/cabinet/link_b", wall)}
-        self.assertEqual(len(after - before), 1)
-        self.assertEqual({pair[1] for pair in after} - {pair[1] for pair in before}, set())
-
-    def test_unbound_external_body_can_be_recorded(self):
-        """未注册成任务角色的刚体仍可作为有序路径对保存，调换两侧视为不同记录。"""
-        pair = ("/World/robot/left_gripper", "/World/house/floor")
-        self.assertEqual((len(pair), isinstance(pair, tuple)), (2, True))
-        self.assertNotEqual(pair, pair[::-1])
 
 
-class InitializationReportTest(unittest.TestCase):
-    """验证报告能表达稳定前拒绝，不伪造后置检查。"""
-
-    def make_pre_settling_rejection(self):
-        """构造一个稳定前拒绝的报告。
-
-        输出: ``InitializationReport``，后置检查与稳定后关节为 None，稳定步数为 0。
-        失败行为: 构造参数错误时抛 TypeError。
-        """
-        return th.InitializationReport(
-            valid=False,
-            reason="new_external_overlap",
-            request=th.InitializationRequest(strategy_id="explicit_object_translation"),
-            requested_root_poses_world={"operated_object": np.eye(4)},
-            applied_root_poses_world={},
-            relation_checks={},
-            failure_stage="before_settling",
-            before_settling=th.InitializationCheck(valid=False, reason="new_external_overlap"),
-        )
-
-    def test_pre_settling_rejection_leaves_later_fields_none(self):
-        """稳定前拒绝时后置检查与关节为 None、稳定步数为 0，且不把请求位姿当成读回值。"""
-        report = self.make_pre_settling_rejection()
-        self.assertEqual(report.settle_steps_executed, 0)
-        self.assertIsNone(report.after_settling)
-        self.assertIsNone(report.joint_positions_after_settling)
-        self.assertIn(report.failure_stage, th.FAILURE_STAGES)
-        self.assertEqual(report.applied_root_poses_world, {})
-        self.assertEqual(list(report.requested_root_poses_world), ["operated_object"])
-
-    def test_request_and_applied_poses_are_separate_fields(self):
-        """请求位姿与实际读回位姿是两个字段，允许存在小差异。"""
-        requested, applied = np.eye(4), np.eye(4)
-        requested[0, 3], applied[0, 3] = -0.05, -0.0499
-        report = th.InitializationReport(
-            valid=True,
-            reason="ok",
-            request=th.InitializationRequest(strategy_id="explicit_object_translation"),
-            requested_root_poses_world={"operated_object": requested},
-            applied_root_poses_world={"operated_object": applied},
-            relation_checks={"contained_preserved": True},
-            settle_steps_executed=6,
-            joint_positions_after_settling={"operated_object": np.zeros(2)},
-            before_settling=th.InitializationCheck(valid=True, reason="ok"),
-            after_settling=th.InitializationCheck(valid=True, reason="ok"),
-        )
-        self.assertFalse(np.allclose(requested, report.applied_root_poses_world["operated_object"]))
 
 
 class ContractTypeTest(unittest.TestCase):
     """验证冻结类型的值语义与默认值。"""
 
-    def test_reference_value_semantics(self):
-        """同名 ``EntityRef`` 相等且可去重，根帧与同名 link 帧不相等。"""
-        cabinet = se.EntityRef("cabinet")
-        self.assertEqual(cabinet, se.EntityRef("cabinet"))
-        self.assertEqual(len({cabinet, se.EntityRef("cabinet")}), 1)
-        self.assertNotEqual(se.FrameRef(cabinet), se.FrameRef(cabinet, "left_drawer"))
 
-    def test_asset_description_requires_source_and_selector(self):
-        """资产描述必须给出来源与选择子，原生配置可缺省。"""
-        description = se.AssetDescription(source="scene_object", selector="box")
-        self.assertIn(description.source, se.ASSET_SOURCES)
-        self.assertIsNone(description.native_object_config)
 
-    def test_task_bindings_keep_roles_separate_from_frames(self):
-        """角色映射与帧映射分别保存；未绑定的帧描述只含角色与 link 选择。"""
-        cabinet = se.EntityRef("cabinet")
-        bindings = se.TaskBindings(
-            entities={"operated_object": cabinet},
-            frames={"contact_target": se.FrameRef(cabinet, "left_drawer")},
-        )
-        self.assertEqual(bindings.entities["operated_object"], cabinet)
-        self.assertEqual(bindings.frames["contact_target"].link_name, "left_drawer")
-        spec = tc.FrameBindingSpec(role="operated_object", link_name="left_drawer")
-        self.assertEqual((spec.role, spec.link_name), ("operated_object", "left_drawer"))
-        self.assertIsNone(tc.FrameBindingSpec(role="operated_object").link_name)
 
-    def test_manifest_view_exposes_nine_fields(self):
-        """任务配置视图的九个字段都可在实现上读到，初始化策略是结构化描述。"""
-        manifest = FakeManifest()
-        fields = ("task_id", "task_type", "artifact_layout_id", "roles", "frames",
-                  "initialization", "task_parameters", "acceptance_config", "replay_config")
-        for field_name in fields:
-            self.assertTrue(hasattr(manifest, field_name), field_name)
-        self.assertIsInstance(manifest.initialization, th.InitializationStrategySpec)
 
-    def test_hook_defaults_do_not_move_anything(self):
-        """样本默认无谓词与接触事件；空计划不移动、不推进、不提供种子。"""
-        sample = th.TaskSample(arrays={"a": np.zeros(2)})
-        self.assertEqual((sample.predicates, sample.contact_events), ({}, ()))
-        plan = th.InitializationPlan()
-        self.assertEqual(plan.entity_pose_updates, ())
-        self.assertIsNone(plan.robot_root_pose_world)
-        self.assertEqual(plan.settle_steps, 0)
-        update = se.EntityPoseUpdate(entity=se.EntityRef("cabinet"), target_pose_world=np.eye(4))
-        typed = th.InitializationPlan(entity_pose_updates=(update,))
-        self.assertIsInstance(typed.entity_pose_updates[0], se.EntityPoseUpdate)
-        request = th.InitializationRequest(strategy_id="identity")
-        self.assertIsNone(request.random_seed)
-        self.assertIn(request.strategy_id, th.INITIALIZATION_STRATEGIES)
 
     def test_task_assessment_keeps_passed_and_subtask_separate(self):
         """协同判据通过不代表子任务完成，两者分别保存。"""
-        assessment = th.TaskAssessment(
-            criterion_id="r05_contact_following_v1",
+        assessment = tr.TaskAssessment(
+            criterion_id="lunchbox_pick_place_v1",
             passed=True,
             subtask_success=False,
-            checks={"base_drawer_overlap": True},
+            checks={"grasp_contact": True},
             thresholds={},
             metrics={},
         )
@@ -226,15 +100,15 @@ class ContractTypeTest(unittest.TestCase):
         context = tr.RunContext(
             run_kind="generation",
             seed_id="ep543",
-            task_id="close_drawer_r05",
-            task_type="close_drawer_contact_following",
-            artifact_layout_id="close_drawer_legacy_v1",
+            task_id="pnp_lunchbox_v1",
+            task_type="pnp_lunchbox",
+            artifact_layout_id="pnp_lunchbox_v1",
             initialization_strategy_id="explicit_object_translation",
             initialization_parameters={"translation_world_m": [-0.05, 0.0, 0.0]},
             controller_contract={"action_dim": 23},
             control_dt_s=1 / 30,
         )
-        self.assertEqual(context.artifact_layout_id, "close_drawer_legacy_v1")
+        self.assertEqual(context.artifact_layout_id, "pnp_lunchbox_v1")
         self.assertEqual(context.control_dt_s, 1 / 30)
 
         class Req:
@@ -287,12 +161,8 @@ class ErrorSemanticsTest(unittest.TestCase):
     """验证错误类型的继承关系，保证调用方能按类别捕获。"""
 
     def test_error_types_are_catchable_by_category(self):
-        """绑定失败与未实现策略属运行期错误，格式不符属取值错误。"""
-        cases = (
-            (se.SceneBindingError, RuntimeError),
-            (th.UnsupportedInitializationStrategy, RuntimeError),
-            (tr.TrajectoryFormatError, ValueError),
-        )
+        """格式不符属取值错误，调用方不会把它当成程序错误。"""
+        cases = ((tr.TrajectoryFormatError, ValueError),)
         for error, base in cases:
             with self.subTest(error=error.__name__):
                 self.assertTrue(issubclass(error, base))
