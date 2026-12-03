@@ -29,6 +29,7 @@ from wbog.runtime.robots.r1pro_kinematics import default_guard_spheres, resolve_
 from wbog.runtime.sim.environment import (
     build_l3_environment_config,
     create_omnigibson_session,
+    missing_object_classes,
     read_l3_recording_scene,
     safe_simulation_shutdown,
 )
@@ -436,8 +437,14 @@ def run_suite(
     import omnigibson as og
 
     recording_scene = read_l3_recording_scene(recording)
-    config = build_l3_environment_config(recording_scene, keep_scene_robots=True, camera_specs=[])
-    summary: dict[str, Any] = {"recording": recording, "source_npz": source_npz, "tracks": []}
+    # 录制里的洗碗机类是采集端自定义类（mmb_sim.*），本机不存在：按缺失清单做替身替换。
+    missing = missing_object_classes(recording_scene.scene)
+    config = build_l3_environment_config(
+        recording_scene, keep_scene_robots=True, camera_specs=[],
+        substitute_missing_classes=bool(missing))
+    summary: dict[str, Any] = {
+        "recording": recording, "source_npz": source_npz,
+        "missing_object_classes": dict(missing), "tracks": []}
     with safe_simulation_shutdown(og):
         session = create_omnigibson_session(config)
         env = session.env
