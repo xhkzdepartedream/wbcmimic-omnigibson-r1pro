@@ -43,6 +43,23 @@ class BatchManifestError(ValueError):
     """清单缺字段、键名未知或取值类型非法时抛出。"""
 
 
+def normalize_tags(value: Any) -> str | None:
+    """把清单里的 ``tags`` 折叠成任务侧可用的逗号串。
+
+    背景: 清单是持久的机器可读格式，``tags`` 写成列表最自然；而任务命令行只接受逗号串，
+    ``_load_candidates`` 原先直接 ``tags.split(",")``，遇到列表就在规划阶段崩掉。
+    输入: value: ``None``、字符串、或字符串序列。
+    输出: 逗号串；``None``/空序列/全空项时返回 ``None``。
+    失败行为: 非字符串元素按 ``str()`` 处理，不抛异常。
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    items = [str(item).strip() for item in value if str(item).strip()]
+    return ",".join(items) or None
+
+
 @dataclass(frozen=True)
 class BatchGroup:
     """一条批量运行条目：名称、产物目录与显式给出的覆盖项。"""

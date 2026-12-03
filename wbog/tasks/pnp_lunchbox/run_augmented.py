@@ -30,7 +30,10 @@ from wbog.runtime.sim.environment import (  # noqa: E402
     safe_simulation_shutdown,
 )
 from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw  # noqa: E402
-from wbog.data.config.batch_manifest import load_batch_manifest  # noqa: E402
+from wbog.data.config.batch_manifest import (  # noqa: E402
+    load_batch_manifest,
+    normalize_tags,
+)
 from wbog.data.storage.behavior_hdf5_demonstrations import (  # noqa: E402
     load_hdf5_episode_arrays,
     load_hdf5_episode_states,
@@ -350,7 +353,9 @@ def _group_args(args: argparse.Namespace,
     effective.out = settings["out"]
     for key in ("candidates_json", "tags"):
         if settings.get(key) is not None:
-            setattr(effective, key, settings[key])
+            # 清单把 tags 存成列表，任务侧只接受逗号串：在此统一折叠，避免下游 split 崩。
+            value = normalize_tags(settings[key]) if key == "tags" else settings[key]
+            setattr(effective, key, value)
     if "all" in settings:
         effective.all = bool(settings["all"])
     if "save_all_frames" in settings:

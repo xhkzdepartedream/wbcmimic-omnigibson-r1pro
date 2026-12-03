@@ -247,3 +247,18 @@ register_task_cli(
     run=_pnp_lunchbox_run_entry,
     assess=_pnp_lunchbox_assess_entry,
 )
+
+
+def _r05_dishwasher_run_entry(argv: Sequence[str]) -> int:
+    """延迟导入并执行 R05 洗碗机取盘增广入口。
+
+    输入: argv: 通用参数与透传参数拼接出的命令行参数。
+    输出: 执行完成返回 0。
+    失败行为: 任务入口自身抛出的参数错误或仿真错误原样上抛。
+    """
+    from wbog.tasks.r05_dishwasher import main as run_main
+
+    return int(run_main(argv) or 0)
+
+
+register_task_cli("r05_dishwasher", run=_r05_dishwasher_run_entry)

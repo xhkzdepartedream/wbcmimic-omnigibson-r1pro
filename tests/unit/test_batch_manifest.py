@@ -2,12 +2,17 @@
 
 覆盖：默认值继承、分组覆盖、重复目录拒绝、未知键拒绝、all 与 tags 互斥、缺失 out 拒绝。
 """
+import argparse
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from wbog.data.config.batch_manifest import BatchManifestError, load_batch_manifest
+from wbog.data.config.batch_manifest import (
+    BatchManifestError,
+    load_batch_manifest,
+    normalize_tags,
+)
 
 
 def _write(directory: str, payload: dict) -> str:
@@ -195,10 +200,6 @@ class SharedExecutionSwitchTest(unittest.TestCase):
         self.assertIn("--base-radius", argv)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ArmGuardKeysTest(unittest.TestCase):
     """手臂避障开关可通过清单分组下发。"""
 
@@ -219,61 +220,38 @@ class ArmGuardKeysTest(unittest.TestCase):
         self.assertTrue(settings["avoid_arm_obstacles"])
         self.assertEqual(settings["arm_obstacle_radius_scale"], 1.8)
 
-class SharedExecutionSwitchTest(unittest.TestCase):
-    """共享执行开关只有一张表：通用入口、任务 runner 与批清单三处必须对齐。"""
+class ManifestTagListTests(unittest.TestCase):
+    """清单里的 ``tags`` 列表必须能真正走到任务侧（D2-A 实测发现的崩点）。"""
 
-    def _declared_dests(self, path: str) -> set[str]:
-        """用 AST 从源码里取出 ``add_argument`` 声明过的 dest / 选项名（不 import 模块）。"""
-        import ast
-        from pathlib import Path
+    def test_normalize_accepts_list_and_string(self):
+        """纯函数：列表折叠成逗号串，字符串直通，None 与空序列返回 None。"""
+        self.assertEqual(normalize_tags(["a", "b"]), "a,b")
+        self.assertEqual(normalize_tags((" a ", "b")), "a,b")
+        self.assertEqual(normalize_tags("a,b"), "a,b")
+        self.assertIsNone(normalize_tags(None))
+        self.assertIsNone(normalize_tags([]))
+        self.assertIsNone(normalize_tags(["  "]))
 
-        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
-        dests: set[str] = set()
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            if not (isinstance(func, ast.Attribute) and func.attr == "add_argument"):
-                continue
-            keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
-            if node.args and isinstance(node.args[0], ast.Constant):
-                dests.add(str(node.args[0].value).lstrip("-").replace("-", "_"))
-            if "dest" in keywords and isinstance(keywords["dest"], ast.Constant):
-                dests.add(str(keywords["dest"].value))
-        return dests
+    def test_group_args_turns_list_into_comma_string(self):
+        """真路径：load → resolved → _group_args，得到可直接 split 的字符串 tags。"""
+        try:
+            import torch  # noqa: F401
+        except ImportError:  # 本机离线环境缺 torch，本用例在远端全量跑
+            self.skipTest("缺少 torch，run_augmented 不可导入")
+        from wbog.tasks.pnp_lunchbox.run_augmented import _group_args
 
-    def test_task_runner_declares_every_shared_switch(self):
-        """任务 runner 必须声明表里每个开关，否则通用入口的转发会落空。"""
-        from wbog.tasks.task_registry import SHARED_EXECUTION_OPTIONS
-
-        declared = self._declared_dests("wbog/tasks/pnp_lunchbox/run_augmented.py")
-        missing = [o.flag for o in SHARED_EXECUTION_OPTIONS
-                   if o.flag.lstrip("-").replace("-", "_") not in declared]
-        self.assertEqual(missing, [])
-
-    def test_generic_entry_declares_every_shared_switch(self):
-        """通用入口也必须声明表里每个开关（由 add_shared_execution_arguments 统一注册）。"""
-        from scripts.pipeline import run_task
-        from wbog.tasks.task_registry import SHARED_EXECUTION_OPTIONS
-
-        args = run_task.build_parser().parse_args([])
-        for option in SHARED_EXECUTION_OPTIONS:
-            self.assertTrue(hasattr(args, option.dest), option.dest)
-
-    def test_batch_keys_match_override_keys(self):
-        """表的批开关集合必须与 batch_manifest 的执行覆盖键逐项相等（qp_config 非开关）。"""
-        from wbog.data.config.batch_manifest import EXECUTION_OVERRIDE_KEYS
-        from wbog.tasks.task_registry import BATCH_EXECUTION_KEYS
-
-        self.assertEqual(sorted(BATCH_EXECUTION_KEYS),
-                         sorted(k for k in EXECUTION_OVERRIDE_KEYS if k != "qp_config"))
-
-    def test_base_radius_is_always_forwarded(self):
-        """``--base-radius`` 有默认几何语义，通用入口必须总是转发它。"""
-        from scripts.pipeline import run_task
-
-        argv = run_task.build_task_arguments(run_task.build_parser().parse_args([]))
-        self.assertIn("--base-radius", argv)
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest_path = _write(tmp, {
+                "groups": [{"name": "g1", "out": "outputs/runs/g1",
+                            "candidates_json": "cands.json",
+                            "tags": ["rand_rev_00", "rand_rev_01"]}],
+            })
+            manifest = load_batch_manifest(manifest_path)
+            settings = manifest.resolved(manifest.groups[0])
+            args = argparse.Namespace(out=None, tags=None, candidates_json=None, all=False)
+            effective = _group_args(args, settings)
+        self.assertEqual(effective.tags, "rand_rev_00,rand_rev_01")
+        self.assertEqual(effective.tags.split(","), ["rand_rev_00", "rand_rev_01"])
 
 
 if __name__ == "__main__":

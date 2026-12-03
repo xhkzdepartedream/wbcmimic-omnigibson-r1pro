@@ -1,0 +1,176 @@
+"""R05 洗碗机增广的离线单测：扰动套件、位姿扰动、目标与 CLI 契约。
+
+全部用例只跑纯逻辑，不建仿真、不加载 omnigibson / osqp；涉及增量剖面的分支用零偏移短路。
+"""
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+
+import numpy as np
+
+from wbog.tasks import r05_dishwasher as r05
+from wbog.tasks.task_registry import registered_run_tasks, task_run_entry
+
+
+class PerturbationSuiteTest(unittest.TestCase):
+    """扰动套件的形状、分组与幅值校验。"""
+
+    def test_suite_has_three_groups_of_four(self) -> None:
+        suite = r05.build_r05_perturbation_suite(seed=0)
+        groups = [item.group for item in suite]
+        self.assertEqual(len(suite), 12)
+        self.assertEqual(groups.count("place_only"), 4)
+        self.assertEqual(groups.count("base_only"), 4)
+        self.assertEqual(groups.count("combo"), 4)
+        self.assertEqual(len({item.tag for item in suite}), 12)
+
+    def test_suite_is_deterministic_per_seed(self) -> None:
+        first = [item.summary() for item in r05.build_r05_perturbation_suite(seed=7)]
+        second = [item.summary() for item in r05.build_r05_perturbation_suite(seed=7)]
+        self.assertEqual(first, second)
+
+    def test_seed_changes_pairing_order(self) -> None:
+        zero = r05.build_r05_perturbation_suite(seed=0)
+        other = r05.build_r05_perturbation_suite(seed=3)
+        self.assertNotEqual([item.tag for item in zero], [item.tag for item in other])
+        self.assertEqual(
+            sorted((item.group, item.place_delta_m) for item in zero),
+            sorted((item.group, item.place_delta_m) for item in other),
+        )
+
+    def test_zero_place_only_keeps_base_untouched(self) -> None:
+        for item in r05.build_r05_perturbation_suite(seed=1):
+            if item.group == "place_only":
+                self.assertEqual(item.base_delta_xy_yaw, (0.0, 0.0, 0.0))
+                self.assertGreater(float(np.linalg.norm(item.place_delta_m)), 0.0)
+
+    def test_validate_rejects_wrong_count(self) -> None:
+        suite = r05.build_r05_perturbation_suite(seed=0)
+        with self.assertRaises(ValueError):
+            r05.validate_perturbation_suite(suite[:-1])
+
+    def test_validate_rejects_duplicate_tags(self) -> None:
+        suite = list(r05.build_r05_perturbation_suite(seed=0))
+        suite[1] = r05.Perturbation(suite[0].tag, suite[1].group,
+                                    suite[1].place_delta_m, suite[1].base_delta_xy_yaw)
+        with self.assertRaises(ValueError):
+            r05.validate_perturbation_suite(suite)
+
+    def test_validate_rejects_oversized_shift(self) -> None:
+        suite = list(r05.build_r05_perturbation_suite(seed=0))
+        suite[0] = r05.Perturbation(suite[0].tag, "place_only", (0.9, 0.0, 0.0),
+                                    (0.0, 0.0, 0.0))
+        with self.assertRaises(ValueError):
+            r05.validate_perturbation_suite(suite)
+
+    def test_validate_rejects_oversized_yaw(self) -> None:
+        suite = list(r05.build_r05_perturbation_suite(seed=0))
+        suite[4] = r05.Perturbation(suite[4].tag, "base_only", (0.0, 0.0, 0.0),
+                                    (0.0, 0.0, 30.0))
+        with self.assertRaises(ValueError):
+            r05.validate_perturbation_suite(suite)
+
+    def test_validate_rejects_group_leak(self) -> None:
+        suite = list(r05.build_r05_perturbation_suite(seed=0))
+        suite[0] = r05.Perturbation(suite[0].tag, "place_only", (0.0, -0.1, 0.0),
+                                    (0.02, 0.0, 0.0))
+        with self.assertRaises(ValueError):
+            r05.validate_perturbation_suite(suite)
+
+
+class BasePoseTest(unittest.TestCase):
+    """底盘初态扰动的刚体数学。"""
+
+    def test_translation_only(self) -> None:
+        pose = np.eye(4)
+        out = r05.perturbed_base_pose(pose, (0.05, -0.02, 0.0))
+        np.testing.assert_allclose(out[:3, 3], [0.05, -0.02, 0.0])
+        np.testing.assert_allclose(out[:3, :3], np.eye(3))
+
+    def test_yaw_rotates_heading(self) -> None:
+        pose = np.eye(4)
+        out = r05.perturbed_base_pose(pose, (0.0, 0.0, 90.0))
+        np.testing.assert_allclose(out[:3, :3], r05.rotation_z(90.0), atol=1e-12)
+        np.testing.assert_allclose(out[:3, :3] @ np.array([1.0, 0.0, 0.0]), [0.0, 1.0, 0.0],
+                                   atol=1e-12)
+
+    def test_zero_delta_is_identity(self) -> None:
+        pose = np.eye(4)
+        pose[:3, 3] = [1.0, 2.0, 0.0]
+        np.testing.assert_allclose(r05.perturbed_base_pose(pose, (0.0, 0.0, 0.0)), pose)
+
+    def test_rejects_bad_shape(self) -> None:
+        with self.assertRaises(ValueError):
+            r05.perturbed_base_pose(np.eye(3), (0.0, 0.0, 0.0))
+
+
+class TargetAndGateTest(unittest.TestCase):
+    """目标构造的零偏移短路与门控帧推导。"""
+
+    def _source(self) -> SimpleNamespace:
+        targets = np.repeat(np.eye(4)[None, None], 6, axis=0)
+        targets = np.repeat(targets, 2, axis=1)
+        return SimpleNamespace(
+            targets=targets, actions=np.zeros((6, 3)), grasp_step=1, release_step=4,
+            close_start=2, object_pose=np.repeat(np.eye(4)[None], 6, axis=0))
+
+    def test_zero_delta_returns_copy(self) -> None:
+        source = self._source()
+        out = r05.candidate_targets(source, (0.0, 0.0, 0.0))
+        np.testing.assert_allclose(out, source.targets)
+        self.assertIsNot(out, source.targets)
+        out[0, 0, 0, 3] = 99.0
+        self.assertNotEqual(float(source.targets[0, 0, 0, 3]), 99.0)
+
+    def test_zero_delta_needs_no_solver_import(self) -> None:
+        r05.candidate_targets(self._source(), (0.0, 0.0, 0.0))
+
+    def test_missing_grasp_step_raises(self) -> None:
+        source = self._source()
+        source.grasp_step = None
+        with self.assertRaises(ValueError):
+            r05.candidate_targets(source, (0.0, 0.0, 0.0))
+
+    def test_gate_steps_use_stage_boundaries(self) -> None:
+        self.assertEqual(r05.gate_steps_for(self._source()), (1, 3))
+
+    def test_gate_steps_skip_missing_stages(self) -> None:
+        source = self._source()
+        source.close_start = None
+        source.release_step = None
+        self.assertEqual(r05.gate_steps_for(source), ())
+
+
+class CliAndRegistryTest(unittest.TestCase):
+    """命令行契约与任务注册。"""
+
+    def test_parser_declares_required_flags(self) -> None:
+        parser = r05.build_parser()
+        options = {action.dest for action in parser._actions}
+        for dest in ("out", "tags", "all", "camera", "qp_config", "source_npz", "dry_run"):
+            self.assertIn(dest, options)
+        # 通用入口透传的共享开关也必须被任务解析器声明，否则会被 argparse 拒绝。
+        for dest in ("approach_replay", "safe_stack", "save_all_frames", "base_radius"):
+            self.assertIn(dest, options)
+
+    def test_dry_run_returns_zero(self) -> None:
+        self.assertEqual(r05.main(["--dry-run", "--all", "--out", "/tmp/r05_test_dry"]), 0)
+
+    def test_tag_filter_selects_subset(self) -> None:
+        suite = r05.build_r05_perturbation_suite(seed=0)
+        result = r05.run_suite([suite[0]], out_dir="/tmp/r05_test_dry", dry_run=True)
+        self.assertTrue(result["dry_run"])
+        self.assertEqual(len(result["tracks"]), 1)
+
+    def test_unknown_tag_exits(self) -> None:
+        with self.assertRaises(SystemExit):
+            r05.main(["--tags", "no_such_tag", "--dry-run", "--out", "/tmp/r05_test_dry"])
+
+    def test_registered_in_task_registry(self) -> None:
+        self.assertIn("r05_dishwasher", registered_run_tasks())
+        self.assertTrue(callable(task_run_entry("r05_dishwasher")))
+
+
+if __name__ == "__main__":
+    unittest.main()
