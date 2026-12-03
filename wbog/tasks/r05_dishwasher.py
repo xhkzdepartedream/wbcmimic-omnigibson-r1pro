@@ -444,12 +444,12 @@ def run_suite(
         substitute_missing_classes=bool(missing))
     summary: dict[str, Any] = {
         "recording": recording, "source_npz": source_npz,
-        "missing_object_classes": dict(missing), "tracks": []}
+        "missing_object_classes": dict(missing), "state_load": load_info, "tracks": []}
     with safe_simulation_shutdown(og):
         session = create_omnigibson_session(config)
         env = session.env
         runtime = R1ProRobotRuntime(session.og, env, session.robot, session.torch)
-        load_recording_frame(session, recording, CLEAN_STATE_INDEX)
+        load_info = load_recording_frame(session, recording, CLEAN_STATE_INDEX)
         clean_state = session.og.sim.dump_state(serialized=False)
         plate = _object(env, PLATE_NAME)
         rack = install_rack(session.og, env, plate)
@@ -495,19 +495,38 @@ def run_suite(
     return summary
 
 
-def load_recording_frame(session: Any, recording: str, index: int) -> None:
-    """把录制文件第 ``index`` 帧状态灌进仿真（与 probe_l3_recording 同一口径）。
+def load_recording_frame(session: Any, recording: str, index: int) -> dict[str, Any]:
+    """把录制文件第 ``index`` 帧状态灌进仿真（按当前场景的序列化长度对齐）。
+
+    录制是在**原场景**下采的（含采集端自定义的洗碗机类），本机把缺失类替身化后，场景的
+    序列化长度会比录制短（实测 1949 → 1930），直接整帧灌入会被 OmniGibson 的长度断言拒掉。
+    这里按当前场景实测长度截断/补齐，并把三个长度记进汇总，便于事后核验对齐假设。
 
     输入: session: 已建会话；recording: 录制 hdf5；index: 原录制帧号。
-    输出: 无返回值，直接改写仿真状态。
+    输出: 含录制长度、场景长度与对齐方式的字典。
     失败行为: 帧号越界抛 ``IndexError``，文件缺失抛 ``OSError``。
     """
     import h5py
 
     with h5py.File(recording, "r") as handle:
-        row = np.asarray(handle["data/demo_0/state"][int(index)], dtype=np.float32)
+        group = handle["data/demo_0"]
+        row = np.asarray(group["state"][int(index)], dtype=np.float32)
+        state_size = int(np.asarray(group["state_size"][int(index)]).reshape(-1)[0])
+    recorded = int(row.size)
+    # 场景实测的序列化总长度（与录制帧的扁平长度同量纲）。
+    target = int(np.asarray(
+        session.og.sim.dump_state(serialized=True).tolist()).reshape(-1).size)
+    how = "exact"
+    if recorded > target:
+        row = row[:target]
+        how = "truncated"
+    elif recorded < target:
+        row = np.pad(row, (0, target - recorded))
+        how = "padded"
     tensor = session.torch.tensor(row, dtype=session.torch.float32)
     session.og.sim.load_state(tensor, serialized=True)
+    return {"frame": int(index), "recorded_len": recorded, "state_size": state_size,
+            "scene_len": target, "alignment": how}
 
 
 def build_parser() -> argparse.ArgumentParser:
