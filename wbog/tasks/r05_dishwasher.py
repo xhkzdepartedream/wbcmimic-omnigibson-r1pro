@@ -51,6 +51,12 @@ PLATE_NAME = "task_plate"
 RACK_NAME = "r05_rack_support"
 DISHWASHER_NAME = "dishwasher_xlmier_0"
 COUNTER_NAME = "countertop_tpuwys_5"
+# R05 源示范里盘子的真实落点（台面内 xy）。
+# 出处: C2-4 基线 run outputs/runs/arch_deepening_verify_20261203_r05 的 final_object_pos
+# [5.2873, 10.5351] 减去它施加的 place_delta [0.08, -0.30] —— 即未扰动的源落点。
+# 之所以用常量: 复用的 C2 源路径 npz 里 object_pose 全为零，录制末帧状态与替身化场景的长度
+# 不一致（1948 vs 1930）无法稳定装载，故不在此处从数据反推。
+SOURCE_LANDING_XY = (5.2073, 10.8351)
 CLEAN_STATE_INDEX = 3800
 RACK_THICKNESS_M = 0.01
 RACK_XY_M = (0.22, 0.22)
@@ -241,25 +247,6 @@ def _object(env: Any, name: str) -> Any:
 def _object_z(obj: Any) -> float:
     """返回物体世界坐标的 z 分量。"""
     return float(np.asarray(obj.get_position(), dtype=np.float64).reshape(-1)[2])
-
-
-def measure_landing_xy(session: Any, recording: str, frames: int, plate_name: str = PLATE_NAME) -> np.ndarray:
-    """读取录制最后一帧里盘子的世界 xy，作为源示范的真实落点。
-
-    录制里的 ``object_pose`` 在被复用的 C2 源路径 npz 上是全零，所以“源落点”只能实测：把最后一帧
-    状态灌进仿真读一次盘子位姿即可（不推进物理，毫秒级）。调用方负责在之后恢复干净快照。
-
-    输入: session: 已建会话；recording: 录制 hdf5；frames: 录制帧数；plate_name: 盘子物体名。
-    输出: 形状 (2,) 的落点 xy。
-    失败行为: 帧数为 0 或物体缺失时抛 ``ValueError``。
-    """
-    if int(frames) < 1:
-        raise ValueError("录制帧数必须为正")
-    load_recording_frame(session, recording, int(frames) - 1)
-    raw = _object(session.env, plate_name).get_position()
-    if hasattr(raw, "detach"):
-        raw = raw.detach().cpu().numpy()
-    return np.asarray(raw, dtype=np.float64).reshape(-1)[:2]
 
 
 def install_rack(og: Any, env: Any, plate: Any) -> dict[str, Any]:
@@ -526,19 +513,19 @@ def run_suite(
         if not rack_check["passed"]:
             raise RuntimeError(f"搁架校验失败: dz={rack_check['dz_m']:.5f} m")
         session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
-        landing_xy = measure_landing_xy(session, recording, recording_scene.frames)
         counter_box = aabb_min_max(_object(env, COUNTER_NAME).aabb)
         if counter_box is None:
             raise ValueError(f"{COUNTER_NAME} 包围盒不可读")
         counter_low, counter_high = counter_box
-        # 末帧落点若不在目标台面内（例如示范落在别的台面），夹到台面内并留 5 cm，保证增量有意义。
-        clamped = np.clip(landing_xy, counter_low[:2] + 0.05, counter_high[:2] - 0.05)
-        reference_xy = clamped.astype(np.float64)
-        summary["landing_object_xy"] = [float(v) for v in landing_xy]
-        summary["reference_clamped"] = bool(np.any(np.abs(clamped - landing_xy) > 1e-6))
+        reference_xy = np.asarray(SOURCE_LANDING_XY, dtype=np.float64)
+        if not (counter_low[0] < reference_xy[0] < counter_high[0]
+                and counter_low[1] < reference_xy[1] < counter_high[1]):
+            raise RuntimeError(
+                f"源落点 {reference_xy.tolist()} 不在 {COUNTER_NAME} 台面内，"
+                "该资产换了录制或台面，需要重新实测 SOURCE_LANDING_XY")
         summary["reference_object_xy"] = [float(v) for v in reference_xy]
-        # 量完落点要回到干净快照：上面那次 load_state 只用于读数。
-        session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
+        summary["counter_box_xy"] = [[float(counter_low[0]), float(counter_low[1])],
+                                     [float(counter_high[0]), float(counter_high[1])]]
         execution, obstacles = build_execution_config(
             env, runtime, source, qp_config=qp_config, active_arm=active_arm)
         summary["obstacles"] = obstacles
