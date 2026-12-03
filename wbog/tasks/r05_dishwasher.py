@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Sequence
 
 import numpy as np
 
+from wbog.core.geometry.rigid_transforms import quaternion_wxyz_to_matrix, rotation_angle_between
 from wbog.data.storage.json_files import write_json
 from wbog.runtime.robots.r1pro_kinematics import default_guard_spheres, resolve_guard_spheres
 from wbog.runtime.sim.environment import (
@@ -393,8 +394,9 @@ def apply_base_perturbation(runtime: Any, source: DecodedSourcePath, delta: Sequ
     position, quat = runtime.robot.get_position_orientation()
     achieved = np.asarray(position, dtype=np.float64).reshape(-1)[:3]
     deviation_m = float(np.linalg.norm(achieved - target[:3, 3]))
-    cos_angle = float(np.clip((np.trace(target[:3, :3].T @ np.eye(3)) - 1.0) / 2.0, -1.0, 1.0))
-    deviation_deg = float(abs(np.rad2deg(np.arccos(cos_angle))))
+    # 偏差是“目标姿态与实测姿态之间”的夹角，不是目标姿态相对世界原点的绝对角。
+    achieved_rotation = quaternion_wxyz_to_matrix(np.asarray(quat, dtype=np.float64).reshape(-1)[:4])
+    deviation_deg = float(np.rad2deg(rotation_angle_between(target[:3, :3], achieved_rotation)))
     return {
         "applied": True,
         "target_pos": target[:3, 3].tolist(),

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from wbog.core.geometry.rigid_transforms import matrix_to_quaternion_wxyz
 from wbog.tasks import r05_dishwasher as r05
 from wbog.tasks.task_registry import registered_run_tasks, task_run_entry
 
@@ -170,6 +171,43 @@ class PlaceDeltaFitTest(unittest.TestCase):
     def test_rejects_bad_shape(self):
         with self.assertRaises(ValueError):
             r05.fit_place_delta((0.1, 0.0), (6.0, 12.0), (5.0, 10.0), (7.0, 14.0))
+
+
+class ApplyBasePerturbationTest(unittest.TestCase):
+    """校验“实测偏差”是目标与实测之间的夹角，而不是目标姿态相对世界的绝对角。"""
+
+    class _Runtime:
+        def __init__(self, pose):
+            self._pose = pose
+            self.applied = None
+            self.robot = self
+
+        def set_base_pose_world(self, pose):
+            self.applied = np.asarray(pose, dtype=np.float64)
+
+        def get_position_orientation(self):
+            return self._pose
+
+    def _source(self):
+        base_pose = np.eye(4)
+        base_pose[0, 3], base_pose[1, 3], base_pose[2, 3] = 5.2, -0.9, 0.05
+        return SimpleNamespace(base_pose=np.asarray([base_pose]))
+
+    def test_yawed_target_with_matching_measurement_passes(self):
+        source = self._source()
+        delta = [0.05, -0.04, np.deg2rad(6.0)]
+        target = r05.perturbed_base_pose(source.base_pose[0], delta)
+        quat = matrix_to_quaternion_wxyz(target[:3, :3])
+        runtime = self._Runtime((target[:3, 3].tolist(), quat))
+        result = r05.apply_base_perturbation(runtime, source, delta)
+        self.assertTrue(result["passed"])
+        self.assertLess(result["deviation_deg"], 1e-6)
+
+    def test_zero_delta_skips_setting_pose(self):
+        runtime = self._Runtime(([0, 0, 0], [1, 0, 0, 0]))
+        result = r05.apply_base_perturbation(runtime, self._source(), [0.0, 0.0, 0.0])
+        self.assertFalse(result["applied"])
+        self.assertIsNone(runtime.applied)
 
 
 class CliAndRegistryTest(unittest.TestCase):
