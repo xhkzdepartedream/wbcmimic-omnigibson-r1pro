@@ -1,0 +1,725 @@
+"""OmniGibson 环境装配与会话生命周期的唯一入口。
+
+本模块把「按配置建环境、推进物理步、取与回填快照、刷新渲染、安全关停」与两条活数据源
+（BEHAVIOR 示范 HDF5 装配、L3 遥操作录制内嵌场景装配）收口在一处，供任务执行层直接调用；
+相机规格与视角数学在同级 ``camera_specs.py``。
+
+设计口径:
+  · 导入不碰仿真：``omnigibson`` 与 BEHAVIOR-1K 官方 learning 脚本一律在函数内惰性导入，
+    离线单测可直接导入本模块。
+  · 不含单任务实体名、不读任务 YAML、不写死平台安装路径；平台根由调用方传入，
+    或经 ``BEHAVIOR_1K_ROOT`` 环境变量给出。
+  · 关闭仿真一律走 ``safe_simulation_shutdown``，避免 OmniGibson 关停的零退出码掩盖异常。
+"""
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import os
+import sys
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any, Iterator, Mapping, Sequence
+
+import h5py
+
+from wbog.core.observability.phase_profile import phase
+from wbog.runtime.sim.camera_specs import _resolve_mount_prim_path
+
+BEHAVIOR_LEARNING_RELATIVE = os.path.join("OmniGibson", "scripts", "learning")
+"""BEHAVIOR-1K 官方 learning 脚本相对 ``behavior_root`` 的路径；``replay_obs`` 在其中的目录。"""
+
+
+def behavior_learning_root() -> str | None:
+    """返回 BEHAVIOR-1K 官方 learning 脚本目录。
+
+    输入: 无，读取环境变量 ``BEHAVIOR_1K_ROOT``（BEHAVIOR-1K 安装根）。
+    输出: 目录存在时返回其路径；未设置或不存在时返回 None。
+    失败行为: 不抛异常，由调用方决定如何降级。
+    """
+    root = os.environ.get("BEHAVIOR_1K_ROOT")
+    if not root:
+        return None
+    candidate = os.path.join(os.path.abspath(root), BEHAVIOR_LEARNING_RELATIVE)
+    return candidate if os.path.isdir(candidate) else None
+
+
+def _load_replay_obs():
+    """导入 BEHAVIOR-1K 官方 ``replay_obs``（示范 HDF5 到场景装配的辅助函数集合）。
+
+    输出: 返回已导入的模块对象。
+    失败行为: 已安装但导入失败时原样抛出；缺失时先尝试把 ``behavior_learning_root()``
+        并入 ``sys.path`` 再导入一次，仍缺失则抛 ``RuntimeError`` 并给出可操作提示。
+    """
+    try:
+        import replay_obs  # noqa: PLC0415 - 官方脚本不在包搜索路径内，按需解析
+        return replay_obs
+    except ModuleNotFoundError:
+        root = behavior_learning_root()
+        if root and root not in sys.path:
+            sys.path.insert(0, root)
+            try:
+                import replay_obs  # noqa: PLC0415 - 重试一次
+                return replay_obs
+            except ModuleNotFoundError:
+                pass
+        raise RuntimeError(
+            "找不到 BEHAVIOR-1K 官方 ``replay_obs`` 模块：请安装 BEHAVIOR-1K/OmniGibson，"
+            "或设置环境变量 BEHAVIOR_1K_ROOT 指向 BEHAVIOR-1K 安装根（其下应有 "
+            f"{BEHAVIOR_LEARNING_RELATIVE}/replay_obs.py）"
+        ) from None
+
+@dataclass
+class SimulationSession:
+    """一次 OmniGibson 会话持有的重量级句柄。
+
+    ``og`` 是 omnigibson 模块，``env`` 是 ``og.Environment`` 实例，``robot`` 是环境中第一
+    个机器人，``torch`` 是惰性导入的 torch 模块，``config`` 是创建环境时传入的配置。
+    本类只是句柄容器，不在构造时创建任何资源，资源由 ``create_omnigibson_session`` 建立。
+    """
+
+    og: Any
+    env: Any
+    robot: Any
+    torch: Any
+    config: dict
+
+
+def create_omnigibson_session(config: dict) -> SimulationSession:
+    """按给定配置创建一个只含已声明机器人与环境的 OmniGibson 会话。
+
+    输入: config: 直接传给 ``og.Environment`` 的完整环境配置字典。
+    输出: 返回持有 og/env/robot/torch 的 ``SimulationSession``。
+    失败行为: OmniGibson 导入失败或 ``Environment`` 构造失败时异常原样抛出，不吞掉错误。
+    """
+    import omnigibson as og
+    from omnigibson.macros import gm
+
+    gm.USE_GPU_DYNAMICS = False
+    torch = __import__("torch")
+    env = og.Environment(configs=config)
+    robot = env.scene.robots[0]
+    return SimulationSession(og=og, env=env, robot=robot, torch=torch, config=config)
+
+
+def step_environment_action(session: SimulationSession, action: Any, n_steps: int = 1) -> tuple[bool, bool]:
+    """把一个动作送入环境并推进若干个控制周期。
+
+    输入:
+      · session: 已创建的会话。
+      · action: 形如机器人 action_dim 的一维数组或张量，按 float32 送入环境。
+      · n_steps: 重复步数，必须为正整数。
+    输出: 返回 ``(terminated, truncated)`` 两个布尔值；任一步为真即提前结束。
+    失败行为: n_steps 小于 1、动作维度不符或环境.step 抛错时异常原样抛出。
+    """
+    if n_steps < 1:
+        raise ValueError("n_steps must be positive")
+    tensor = session.torch.tensor(
+        __import__("numpy").asarray(action, dtype="float32") if not hasattr(action, "dtype") else action,
+        dtype=session.torch.float32,
+    )
+    terminated = truncated = False
+    for _ in range(n_steps):
+        result = session.env.step(tensor)
+        if len(result) >= 5:
+            terminated = bool(__import__("numpy").asarray(result[2]).any())
+            truncated = bool(__import__("numpy").asarray(result[3]).any())
+        elif len(result) >= 4:
+            terminated = bool(__import__("numpy").asarray(result[2]).any())
+    return terminated, truncated
+
+
+def capture_simulation_snapshot(session: SimulationSession, serialized: bool = True) -> Any:
+    """导出当前仿真的完整快照，供之后精确恢复。
+
+    输入:
+      · session: 已创建的会话。
+      · serialized: 是否导出为可存档的一维序列化数组，与旧 ``dump_state(serialized=True)`` 一致。
+    输出: 返回 OG 后端的状态对象（serialized 时为一维张量）。
+    失败行为: 后端不支持快照导出时异常原样抛出，不返回空状态冒充成功。
+    """
+    return session.og.sim.dump_state(serialized=serialized)
+
+
+def restore_simulation_snapshot(session: SimulationSession, state: Any, serialized: bool = True) -> None:
+    """把一个快照状态写回当前仿真。
+
+    输入:
+      · session: 已创建的会话。
+      · state: ``capture_simulation_snapshot`` 得到的状态或等价的一维数组。
+      · serialized: 与导出时一致，必须为 True 才按序列化数组加载。
+    失败行为: state 维度与后端不匹配或加载失败时异常原样抛出。
+    """
+    tensor = state
+    if not hasattr(state, "dtype") or not hasattr(state, "to"):
+        tensor = session.torch.tensor(
+            __import__("numpy").asarray(state, dtype="float32"), dtype=session.torch.float32
+        )
+    session.og.sim.load_state(tensor, serialized=serialized)
+
+
+def flush_render_pipeline(og: Any, *, passes: int = 2) -> int:
+    """恢复仿真状态后冲刷一次渲染管线，让摄像头不再拿到上一条轨迹的残帧。
+
+    输入:
+      · og: 已启动的 OmniGibson 模块（``og.sim`` 提供 ``render``）。
+      · passes: 冲刷次数，0 或负数时不做任何事。
+    输出: 实际调用 ``render`` 的次数；后端没有渲染接口时返回 0。
+    失败行为: ``render`` 自身抛错时异常原样抛出，不静默跳过。
+    """
+    count = max(0, int(passes))
+    if count == 0:
+        return 0
+    render = getattr(getattr(og, "sim", None), "render", None)
+    if not callable(render):
+        return 0
+    for _ in range(count):
+        render()
+    return count
+
+
+def _call_shutdown_without_zero_exit(og: Any) -> None:
+    """异常退出时关闭仿真，并阻止 shutdown 把失败吞成零退出。
+
+    算法与依据:
+      · 远端 OmniGibson 无 Isaac app 时直接 ``exit(0)``；另有后端可能用
+        ``os._exit(0)``。前者用 ``SystemExit`` 捕获，后者在调用期间临时替换
+        ``os._exit``，把零码改写成 ``SystemExit(1)`` 后仍正常恢复原函数。
+      · 仅用于异常分支；正常退出必须直接调用 ``og.shutdown()``，保留既有
+        ``exit(0)`` 的零退出语义。
+    输入: og: 提供 ``shutdown()`` 的对象。
+    输出: shutdown 未触发零退出时返回。
+    失败行为: shutdown 抛错时异常原样抛出；静默零退出改为 ``SystemExit(1)``。
+    """
+    original_os_exit = os._exit
+
+    def guarded_os_exit(code: int) -> None:
+        """拦截关闭期间的零码硬退出，非零码仍按原语义退出。"""
+        if code in (None, 0):
+            raise SystemExit(1)
+        original_os_exit(code)
+
+    os._exit = guarded_os_exit
+    try:
+        og.shutdown()
+    except SystemExit as exc:
+        if exc.code in (None, 0):
+            raise SystemExit(1) from exc
+        raise
+    finally:
+        os._exit = original_os_exit
+
+
+@contextmanager
+def safe_simulation_shutdown(og: Any) -> Iterator[None]:
+    """把 ``og.shutdown()`` 包成异常安全的通用关闭上下文。
+
+    算法与依据:
+      · 远端 OmniGibson 的 ``shutdown()`` 在无 Isaac app 时会直接 ``exit(0)``，
+        在 ``finally`` 中裸调会把 ``try`` 块的 traceback 与真实退出码一起吞掉；
+        因此先记录 ``sys.exc_info()``，若当前上下文正在传播异常，就把完整
+        traceback 刷到 stderr，并在关闭返回后以非零码强制退出。
+      · 正常退出直接调用 ``og.shutdown()``，允许后端原有的 ``exit(0)`` 正常结束；
+        只有上下文内正在传播异常时才拦截零退出，避免把 traceback 吞成成功。
+      · 异常分支下 ``os._exit(0)`` 在调用期间被改写为 ``SystemExit(1)``，避免绕过 finally。
+    输入: og: omnigibson 模块或提供 ``shutdown()`` 的等价对象。
+    输出: 上下文管理器；退出时按正常/异常路径分别处理。
+    失败行为: 正常路径下 shutdown 的零退出按原语义结束；异常路径下无论 shutdown
+      自身是否抛错，都保证 traceback 已刷出且进程以非零码退出。
+    """
+    import sys
+    import traceback
+
+    try:
+        yield
+    except BaseException:
+        traceback.print_exception(*sys.exc_info(), file=sys.stderr)
+        sys.stderr.flush()
+        try:
+            _call_shutdown_without_zero_exit(og)
+        except BaseException as shutdown_exc:  # noqa: BLE001 - 关闭失败也必须留下记录
+            print(f"safe_simulation_shutdown: shutdown failed: {shutdown_exc!r}",
+                  file=sys.stderr)
+            sys.stderr.flush()
+        os._exit(1)
+    else:
+        og.shutdown()
+
+
+def close_simulation_session(session: SimulationSession) -> None:
+    """关闭会话持有的 OmniGibson 仿真并释放后端资源。
+
+    输入: session: 已创建的会话。
+    失败行为: ``og.shutdown`` 抛错时异常原样抛出，不吞掉错误；
+      正常 ``exit(0)`` 保留后端原有零退出语义。
+    """
+    session.og.shutdown()
+
+
+SCENE_ATTR = "scene_file"
+CONFIG_ATTR = "config"
+
+# 整理内嵌 scene 前必须存在的顶层键。
+_REQUIRED_SCENE_KEYS: tuple[str, ...] = ("metadata", "init_info", "objects_info", "state")
+
+
+@dataclass(frozen=True)
+class L3RecordingScene:
+    """一段 L3 录制自带的环境声明与形状信息（只读快照）。
+
+    属性:
+      · recording_path: 录制 HDF5 绝对路径。
+      · demo: 读取的演示组名（通常 ``demo_0``）。
+      · frames / action_dim / state_dim: 动作与状态的逐帧形状。
+      · state_size_values: 录制里出现过的全部 ``state_size`` 取值（升序去重）。
+      · scene_model: 内嵌 scene 声明的场景模型名。
+      · legacy_scene_file: 配置里记录的旧场景 JSON 绝对路径（仅诊断用，可能已不存在）。
+      · robot_models: 配置声明的机器人 model 名元组。
+      · scene_object_names / config_objects: 内嵌 scene 的物体名与配置自带物体名。
+      · scene / config: 内嵌 scene 序列化字典与录制配置的深拷贝。
+    """
+
+    recording_path: str
+    demo: str
+    frames: int
+    action_dim: int
+    state_dim: int
+    state_size_values: tuple[int, ...]
+    scene_model: str
+    legacy_scene_file: str | None
+    robot_models: tuple[str, ...]
+    scene_object_names: tuple[str, ...]
+    config_objects: tuple[str, ...]
+    scene: Mapping[str, Any]
+    config: Mapping[str, Any]
+
+    def summary(self) -> dict[str, Any]:
+        """返回可 JSON 序列化的概要（不含 scene/config 全文）。
+
+        输出: 含路径、形状、state_size 取值、场景模型与物体计数的字典。
+        """
+        return {
+            "recording_path": self.recording_path,
+            "demo": self.demo,
+            "frames": self.frames,
+            "action_dim": self.action_dim,
+            "state_dim": self.state_dim,
+            "state_size_values": list(self.state_size_values),
+            "scene_model": self.scene_model,
+            "legacy_scene_file": self.legacy_scene_file,
+            "robot_models": list(self.robot_models),
+            "scene_objects": len(self.scene_object_names),
+            "config_objects": list(self.config_objects),
+        }
+
+
+def read_l3_recording_scene(recording_path: str, demo: str = "demo_0") -> L3RecordingScene:
+    """从录制 HDF5 读出内嵌 scene 声明、录制配置与逐帧形状。
+
+    算法与依据:
+      · ``attrs["scene_file"]`` 是 InteractiveTraversableScene 的序列化字典，含 ``init_info``/``objects_info``/``state``；
+      · ``attrs["config"]`` 是录制时的 env 配置，其中 ``scene.scene_file`` 往往指向录制机的旧绝对路径，不可直接复用。
+    输入: recording_path: 录制 HDF5 路径；demo: 演示组名。
+    输出: ``L3RecordingScene``，其中 ``scene``/``config`` 为深拷贝，后续改写不会污染原对象。
+    失败行为: 文件或属性缺失、scene 属性不是映射、动作/状态不是二维数组时抛 ``ValueError``。
+    """
+    import h5py
+
+    with h5py.File(recording_path, "r") as handle:
+        # 录制结构为根组 ``data``：属性在 ``data.attrs``，演示组为 ``data/<demo>``。
+        data_group = handle["data"] if "data" in handle else handle
+        if demo not in data_group:
+            raise ValueError(f"录制中缺少演示组 {demo!r}：{recording_path}")
+        group = data_group[demo]
+        for name in ("action", "state"):
+            if name not in group:
+                raise ValueError(f"演示组 {demo!r} 缺少数据集 {name!r}")
+        action = group["action"]
+        state = group["state"]
+        if action.ndim != 2 or state.ndim != 2:
+            raise ValueError(f"action/state 需为二维数组，收到 {action.shape} / {state.shape}")
+        if SCENE_ATTR not in data_group.attrs:
+            raise ValueError(f"录制缺少 attrs[{SCENE_ATTR!r}]，无法重建场景")
+        if CONFIG_ATTR not in data_group.attrs:
+            raise ValueError(f"录制缺少 attrs[{CONFIG_ATTR!r}]")
+        scene = data_group.attrs[SCENE_ATTR]
+        config = data_group.attrs[CONFIG_ATTR]
+        state_size = (list(group["state_size"][:]) if "state_size" in group
+                      else [int(state.shape[1])] * int(state.shape[0]))
+        frames, action_dim, state_dim = int(action.shape[0]), int(action.shape[1]), int(state.shape[1])
+
+    if isinstance(scene, (str, bytes)):
+        scene = json.loads(scene)
+    if isinstance(config, (str, bytes)):
+        config = json.loads(config)
+    if not isinstance(scene, Mapping) or not isinstance(config, Mapping):
+        raise ValueError("内嵌 scene 与 config 必须是映射（序列化字典或其 JSON 文本）")
+    init_info = scene.get("init_info", {})
+    args = init_info.get("args", {}) if isinstance(init_info, Mapping) else {}
+    objects_info = scene.get("objects_info", {})
+    object_inits = objects_info.get("init_info", {}) if isinstance(objects_info, Mapping) else {}
+    scene_cfg = config.get("scene", {}) if isinstance(config.get("scene"), Mapping) else {}
+    robots = config.get("robots") or []
+    robot_models = tuple(str(item.get("model") or item.get("type") or "")
+                         for item in robots if isinstance(item, Mapping))
+    raw_objects = config.get("objects") or {}
+    if isinstance(raw_objects, Mapping):  # 真实录制里是 {物体名: 参数} 映射
+        config_objects = tuple(sorted(str(name) for name in raw_objects))
+    else:  # 某些导出写成 [{name, type, ...}, ...]
+        config_objects = tuple(str(item.get("name", "")) for item in raw_objects
+                               if isinstance(item, Mapping))
+        config_objects = tuple(name for name in config_objects if name)
+    legacy = scene_cfg.get("scene_file")
+    return L3RecordingScene(
+        recording_path=recording_path,
+        demo=demo,
+        frames=frames,
+        action_dim=action_dim,
+        state_dim=state_dim,
+        state_size_values=tuple(sorted({int(value) for value in state_size})),
+        scene_model=str(args.get("scene_model") or scene_cfg.get("scene_model") or ""),
+        legacy_scene_file=(str(legacy) if isinstance(legacy, str) else None),
+        robot_models=tuple(name for name in robot_models if name),
+        scene_object_names=tuple(sorted(object_inits)) if isinstance(object_inits, Mapping) else (),
+        config_objects=config_objects,
+        scene=copy.deepcopy(scene),
+        config=copy.deepcopy(config),
+    )
+
+
+_ROBOT_CLASS_MODULE_PREFIX = "omnigibson.robots"
+_ROBOT_CLASS_NAME = "Robot"
+DATASET_OBJECT_CLASS_MODULE = "omnigibson.objects.dataset_object"
+DATASET_OBJECT_CLASS_NAME = "DatasetObject"
+
+
+def _module_importable(module: str) -> bool:
+    """判断模块是否能在当前解释器里被导入（不真的执行导入）。
+
+    输入: module: 形如 ``mmb_sim.scenes.dishwasher`` 的点分模块名。
+    输出: 可导入为 True；父包缺失或名字非法为 False。
+    失败行为: 不抛异常，导入探测本身的异常一律视为不可导入。
+    """
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, AttributeError, ValueError):
+        return False
+
+
+def missing_object_classes(scene: Mapping[str, Any]) -> dict[str, str]:
+    """列出内嵌 scene 里 class_module 在本机无法导入的物体。
+
+    输入: 内嵌 scene 序列化字典。
+    输出: ``{物体名: class_module}``，按物体名校验；全部可导入时为空字典。
+    失败行为: 不抛异常；缺 ``objects_info`` 时返回空字典。
+    """
+    entries = (scene.get("objects_info") or {}).get("init_info") or {}
+    missing: dict[str, str] = {}
+    for name, entry in entries.items():
+        module = str(entry.get("class_module") or "")
+        if module and not _module_importable(module):
+            missing[name] = module
+    return missing
+
+
+def _is_robot_entry(entry: Mapping[str, Any]) -> bool:
+    """判断序列化 scene 里的物体条目是不是机器人。
+
+    输入: ``objects_info.init_info`` 的单条物体声明。
+    输出: 是否属于机器人（``class_module`` 落在 ``omnigibson.robots`` 下，或 ``class_name`` 为 ``Robot``）。
+    失败行为: 不抛异常；缺键按非机器人处理。
+    """
+    class_module = str(entry.get("class_module") or "")
+    class_name = str(entry.get("class_name") or "")
+    return class_module.startswith(_ROBOT_CLASS_MODULE_PREFIX) or class_name == _ROBOT_CLASS_NAME
+
+
+def _sanitize_scene_file(
+    scene: Mapping[str, Any],
+    *,
+    include_robots: bool,
+    substitute_missing_classes: bool = False,
+) -> dict[str, Any]:
+    """把录制自带的序列化 scene 整理成可安全重建的版本。
+
+    算法与依据:
+      · 语义等价于 ``omnigibson.utils.data_utils.merge_scene_files(scene, scene)`` 的单场景版本：
+        保留 ``metadata``/``objects_info``，清空 ``init_info.args`` 的房间过滤参数，``state.pos/ori`` 归零；
+      · 不复用 ``merge_scene_files`` 是因为它对「两侧同一物体」调用
+        ``sanity_check_object_compatibility``，强制要求 ``args`` 里含 ``category``/``model``/``in_rooms``，
+        而真实录制中 ``task_plate``、``r1pro`` 等条目缺这些键，自合并必然 ``KeyError``；
+      · 机器人条目按 ``class_module``/``class_name`` 识别，并把 ``class_name`` 归一成 ``Robot``（OG 的约定）。
+      · ``substitute_missing_classes=True`` 时，把本机无法导入的 ``class_module`` 换成
+        ``omnigibson.objects.dataset_object.DatasetObject``（资产同名同 hash 时关节结构不变），
+        默认关闭，保持「照录制原样重建」的语义。
+    输入: 内嵌 scene 序列化字典；``include_robots`` 是否保留机器人；
+      ``substitute_missing_classes`` 是否替换本机缺失的物体类。
+    输出: 新的场景字典（入参不被修改）。
+    失败行为: 缺 ``objects_info.init_info`` 时抛 ``ValueError``。
+    """
+    clean = copy.deepcopy(dict(scene))
+    init_info = dict(clean.get("init_info") or {})
+    args = dict(init_info.get("args") or {})
+    args["load_room_types"] = None
+    args["load_room_instances"] = None
+    args["include_robots"] = bool(include_robots)
+    init_info["args"] = args
+    clean["init_info"] = init_info
+
+    if substitute_missing_classes and not _module_importable(DATASET_OBJECT_CLASS_MODULE):
+        raise ValueError(
+            f"请求替换缺失的物体类，但回退目标 {DATASET_OBJECT_CLASS_MODULE} 在本机也不可导入"
+        )
+    objects_info = dict(clean.get("objects_info") or {})
+    entries = dict(objects_info.get("init_info") or {})
+    if not entries:
+        raise ValueError("内嵌 scene 缺少 objects_info.init_info，无法重建环境")
+    state = dict(clean.get("state") or {})
+    registry = dict(state.get("registry") or {})
+    object_registry = dict(registry.get("object_registry") or {})
+
+    kept_entries: dict[str, Any] = {}
+    kept_registry: dict[str, Any] = {}
+    for name, entry in entries.items():
+        is_robot = _is_robot_entry(entry)
+        if is_robot and not include_robots:
+            continue
+        item = dict(entry)
+        if is_robot:
+            item["class_name"] = _ROBOT_CLASS_NAME
+        elif substitute_missing_classes and not _module_importable(str(item.get("class_module") or "")):
+            item["class_module"] = DATASET_OBJECT_CLASS_MODULE
+            item["class_name"] = DATASET_OBJECT_CLASS_NAME
+        kept_entries[name] = item
+        if name in object_registry:
+            kept_registry[name] = object_registry[name]
+
+    clean["objects_info"] = {**objects_info, "init_info": kept_entries}
+    clean["state"] = {
+        "pos": [0.0, 0.0, 0.0],
+        "ori": [0.0, 0.0, 0.0, 1.0],
+        "registry": {
+            "system_registry": dict(registry.get("system_registry") or {}),
+            "object_registry": kept_registry,
+        },
+    }
+    return clean
+
+
+def build_l3_environment_config(
+    recording: L3RecordingScene,
+    *,
+    keep_scene_robots: bool = True,
+    camera_specs: Sequence[Mapping[str, Any]] | None = None,
+    object_names: Sequence[str] | None = None,
+    substitute_missing_classes: bool = False,
+) -> dict[str, Any]:
+    """把录制声明改写成可直接交给 ``og.Environment`` 的配置字典。
+
+    算法与依据:
+      · 内嵌 scene 经 ``_sanitize_scene_file`` 整理：保留全部物体，把 ``init_info.args`` 里的
+        房间过滤参数清成 ``None``、``state.pos/ori`` 归零，机器人 ``class_name`` 归一成 ``Robot``；
+      · ``keep_scene_robots=True`` 时把 scene 里的机器人一并载入（录制状态的维度按含机器人计），
+        ``False`` 时改由 ``config["robots"]`` 创建机器人；
+      · ``config["objects"]`` 置空，避免与内嵌 scene 已声明的同名物体重复创建；
+      · 旧 ``scene.scene_file`` 绝对路径不再使用，只保留在 ``L3RecordingScene.legacy_scene_file`` 里供诊断。
+    输入:
+      · recording: ``read_l3_recording_scene`` 的结果。
+      · keep_scene_robots: 是否使用内嵌 scene 自带的机器人。
+      · camera_specs: 可选相机列表；``None`` 表示保持配置原样，空序列表示关闭相机
+        （同时清空 ``env.external_sensors``）。
+      · object_names: 可选，只保留这些物体名（用于轻量探针），``None`` 表示全部保留。
+      · substitute_missing_classes: 是否把本机缺失的物体类换成 ``DatasetObject``（默认关）。
+    输出: 新的环境配置字典（原 ``recording.config`` 不被修改），含 ``scene.scene_file`` 序列化字典。
+    失败行为: 内嵌 scene 缺 ``metadata``/``init_info``/``objects_info``/``state`` 之一、
+      物体筛选名不存在时抛 ``ValueError``。
+    """
+    missing_keys = [key for key in _REQUIRED_SCENE_KEYS if key not in recording.scene]
+    if missing_keys:
+        raise ValueError(f"内嵌 scene 缺少 {missing_keys}，无法重建环境")
+    merged = _sanitize_scene_file(
+        recording.scene,
+        include_robots=keep_scene_robots,
+        substitute_missing_classes=substitute_missing_classes,
+    )
+    if object_names is not None:
+        known = set(merged.get("objects_info", {}).get("init_info", {}))
+        missing = sorted(set(object_names) - known)
+        if missing:
+            raise ValueError(f"内嵌 scene 中不存在这些物体：{missing}")
+        merged["objects_info"]["init_info"] = {
+            name: info for name, info in merged["objects_info"]["init_info"].items()
+            if name in set(object_names)
+        }
+        registry = merged.get("state", {}).get("registry", {}).get("object_registry", {})
+        if isinstance(registry, dict):
+            merged["state"]["registry"]["object_registry"] = {
+                name: info for name, info in registry.items() if name in set(object_names)
+            }
+    config = copy.deepcopy(dict(recording.config))
+    scene_cfg = dict(config.get("scene") or {})
+    scene_cfg["scene_file"] = merged
+    scene_cfg["scene_model"] = recording.scene_model
+    config["scene"] = scene_cfg
+    config["objects"] = []
+    if not keep_scene_robots:
+        config["robots"] = [dict(item) for item in config.get("robots") or []]
+    if camera_specs is not None:
+        config["camera_specs"] = [dict(item) for item in camera_specs]
+        if not camera_specs:
+            # 空序列即「完全关相机」：同时清掉配置里声明过的外部传感器，避免仍去建 RTX 传感器。
+            env_cfg = dict(config.get("env") or {})
+            env_cfg["external_sensors"] = []
+            config["env"] = env_cfg
+    return config
+
+
+@dataclass(frozen=True)
+class EnvironmentSpec:
+    """建环境所需的配置与派生标识。
+
+    字段:
+      · config: 已改写好、可直接传给 ``Environment(configs=...)`` 的字典。
+      · task_id: 由 HDF5 demo id 反推的任务标识。
+      · task_name: 任务名。
+      · recorded_scene: HDF5 里记录的原始场景字典，供 schema 对齐使用。
+    """
+
+    config: dict
+    task_id: str
+    task_name: str
+    recorded_scene: dict
+
+
+def build_behavior_environment_config(hdf5_path: str, review_camera: dict | None = None, camera_specs: list[dict] | None = None):
+    """按 HDF5 自带 config 与官方 schema 装配好建环境配置（不创建仿真）。
+
+    输入:
+      · hdf5_path: BEHAVIOR 示范 HDF5，含 ``data`` 的 config 与 scene_file 属性。
+      · review_camera: 旧式单个/多个相机配置，``camera_specs`` 为 None 时生效。
+      · camera_specs: 项目 YAML 解析出的相机列表；``[]`` 表示纯物理零渲染。
+    输出:
+      · ``EnvironmentSpec``，含 config 字典、任务标识、任务名与录制场景字典。
+    失败行为:
+      · HDF5 缺字段或场景合并失败时向上抛出。
+    说明:
+      · 拆出本函数是为了让配置装配可离线单测，也便于分段实测冷启动耗时。
+    """
+    replay_obs = _load_replay_obs()
+    with phase("env.hdf5_config"):
+        with h5py.File(hdf5_path, "r") as f:
+            config = json.loads(f["data"].attrs["config"])
+            recorded_scene = json.loads(f["data"].attrs["scene_file"])
+    demo_id = int(os.path.basename(hdf5_path).split("_")[-1].split(".")[0])
+    task_id = replay_obs._infer_task_id_from_demo_id(demo_id)
+    task_name = replay_obs._get_task_name_from_task_id(task_id)
+    scene_model = replay_obs._load_challenge_available_tasks()[task_name][0]["scene_model"]
+    full_scene = replay_obs._find_full_scene_file(task_name, scene_model)
+    rooms = replay_obs._load_room_instances(task_name)
+
+    from omnigibson.utils.data_utils import merge_scene_files
+    from omnigibson.envs.data_wrapper import _add_recorded_non_kin_states_to_scene_file
+
+    with phase("env.scene_merge"):
+        merged = merge_scene_files(
+            scene_a=json.load(open(full_scene, encoding="utf-8")),
+            scene_b=recorded_scene,
+            keep_robot_from="b",
+        )
+        _add_recorded_non_kin_states_to_scene_file(scene_file=merged, recorded_scene_files=[recorded_scene])
+
+    with phase("env.config_rewrite"):
+        config = _rewrite_config_for_environment(
+            config, merged=merged, rooms=rooms, review_camera=review_camera, camera_specs=camera_specs)
+    return EnvironmentSpec(
+        config=config, task_id=task_id, task_name=task_name, recorded_scene=recorded_scene)
+
+
+def _rewrite_config_for_environment(
+    config: dict,
+    *,
+    merged: dict,
+    rooms: list,
+    review_camera: dict | None,
+    camera_specs: list[dict] | None,
+) -> dict:
+    """把官方 config 改写成本仓的纯物理/相机口径（原地修改后返回）。
+
+    输入:
+      · config: HDF5 自带 config 字典。
+      · merged: 合并后的场景字典。
+      · rooms: 需要加载的房间实例列表。
+      · review_camera: 旧式相机配置。
+      · camera_specs: 项目 YAML 相机列表；``[]`` 表示不挂任何相机。
+    输出:
+      · 同一个 config 字典（原地修改）。
+    失败行为:
+      · 相机挂载路径解析失败时向上抛出 ``ValueError``。
+    """
+    config["scene"]["scene_file"] = merged
+    config["scene"]["load_room_types"] = None
+    config["scene"]["load_room_instances"] = rooms
+    config["objects"] = []
+    config["env"]["flatten_obs_space"] = True
+    config["task"]["include_obs"] = False
+    if config["task"]["type"] == "BehaviorTask":
+        config["task"]["online_object_sampling"] = False
+        config["task"]["use_presampled_robot_pose"] = False
+    for robot_cfg in config["robots"]:
+        robot_cfg["obs_modalities"] = []
+        robot_cfg["sensor_config"] = {}
+    # 外部相机默认 modalities=[]，显式打开 rgb 以便导出关键帧。
+    # camera_specs=[] 是纯物理零渲染模式，必须清空 HDF5 config 中的相机配置。
+    if camera_specs == []:
+        config["env"]["external_sensors"] = []
+    for sensor_cfg in config["env"].get("external_sensors") or []:
+        if not sensor_cfg.get("modalities"):
+            sensor_cfg["modalities"] = ["rgb"]
+    if camera_specs:
+        # 项目 YAML 的相机优先；按 HDF5 实际机器人类型与名字改写挂载路径。
+        cameras = [dict(spec) for spec in camera_specs]
+        for spec in cameras:
+            relative = spec.get("relative_prim_path", "")
+            if relative.startswith("/base_link/"):
+                spec["relative_prim_path"] = _resolve_mount_prim_path(
+                    config.get("robots") or [], "base_link", relative.split("/")[-1])
+        config["env"]["external_sensors"] = cameras
+    elif review_camera is not None:
+        cameras = review_camera if isinstance(review_camera, list) else [review_camera]
+        config["env"]["external_sensors"] = cameras
+    return config
+
+
+def build_behavior_environment(hdf5_path: str, review_camera: dict | None = None, camera_specs: list[dict] | None = None):
+    """按 HDF5 自带 config + 官方 schema 对齐建物理环境（控制器启用，30/120 Hz）。
+
+    输入:
+      · hdf5_path: BEHAVIOR 示范 HDF5，含 ``data`` 的 config 与 scene_file 属性。
+      · review_camera: 旧式单个/多个相机配置，``camera_specs`` 为 None 时生效。
+      · camera_specs: 项目 YAML 解析出的相机列表；``[]`` 表示纯物理零渲染。
+    输出:
+      · (env, task_id, task_name, recorded_scene)。
+    失败行为:
+      · HDF5 缺字段或场景合并失败时向上抛出；仿真内部异常原样透传。
+    说明:
+      · 分段计时由 ``WBOG_PHASE_PROFILE`` 开关控制，关闭时无额外开销。
+    """
+    from omnigibson.envs import Environment
+    from omnigibson.envs.data_wrapper import _align_scene_object_states_with_recorded_schema
+
+    built = build_behavior_environment_config(hdf5_path, review_camera=review_camera, camera_specs=camera_specs)
+    with phase("env.environment_init"):
+        env = Environment(configs=built.config)
+    with phase("env.schema_align"):
+        _align_scene_object_states_with_recorded_schema(
+            scene=env.scene, recorded_scene_file=built.recorded_scene)
+    return env, built.task_id, built.task_name, built.recorded_scene
+
+
+def external_cameras(env):
+    """返回全部可用外部相机（名称 -> 传感器），失败返回空字典。"""
+    try:
+        return {n: s for n, s in env._external_sensors[0].items() if s is not None}
+    except Exception:  # noqa: BLE001 - 相机是可选诊断能力
+        return {}

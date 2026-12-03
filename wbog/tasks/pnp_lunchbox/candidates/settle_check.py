@@ -7,7 +7,8 @@ from typing import Any
 import numpy as np
 
 from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw
-from .._common import _numpy, link_object_map, object_for_prim
+from wbog.runtime.sim.scene_probe import link_object_map, object_for_prim
+from wbog.runtime.sim.trajectory_source import to_numpy
 
 STABILITY_LIN_MPS = 0.02
 STABILITY_ANG_RPS = 0.1
@@ -30,11 +31,11 @@ def _contact_objects(env: Any, obj: Any, mapping: dict[str, str]) -> list[str]:
 
 def _aabb_overlaps(target: Any, candidates: list[Any], margin: float = 1e-3) -> list[str]:
     """返回与 target 的 AABB 三轴重叠超过 margin 的候选物体名。"""
-    tmin, tmax = _numpy(target.aabb[0]), _numpy(target.aabb[1])
+    tmin, tmax = to_numpy(target.aabb[0]), to_numpy(target.aabb[1])
     overlaps = []
     for obj in candidates:
         try:
-            omin, omax = _numpy(obj.aabb[0]), _numpy(obj.aabb[1])
+            omin, omax = to_numpy(obj.aabb[0]), to_numpy(obj.aabb[1])
         except Exception:  # noqa: BLE001
             continue
         overlap = np.minimum(tmax, omax) - np.maximum(tmin, omin)
@@ -47,12 +48,12 @@ def _robot_signature(robot: Any) -> dict[str, np.ndarray]:
     """记录机器人基座位姿/速度与关节位置/速度，用于沉降后恢复校验。"""
     position, orientation = robot.get_position_orientation()
     return {
-        "base_pos": _numpy(position),
-        "base_orn": _numpy(orientation),
-        "base_lin": _numpy(robot.get_linear_velocity()),
-        "base_ang": _numpy(robot.get_angular_velocity()),
-        "joint_pos": _numpy(robot.get_joint_positions()),
-        "joint_vel": _numpy(robot.get_joint_velocities()),
+        "base_pos": to_numpy(position),
+        "base_orn": to_numpy(orientation),
+        "base_lin": to_numpy(robot.get_linear_velocity()),
+        "base_ang": to_numpy(robot.get_angular_velocity()),
+        "joint_pos": to_numpy(robot.get_joint_positions()),
+        "joint_vel": to_numpy(robot.get_joint_velocities()),
     }
 
 
@@ -106,11 +107,11 @@ def prepare_candidate(
     robot_diffs = _robot_field_diffs(robot, robot_reference)
     robot_restore_diff = max(robot_diffs.values()) if robot_diffs else 0.0
 
-    settled_position = _numpy(sand.get_position())
-    settled_orientation = _numpy(sand.get_orientation())
+    settled_position = to_numpy(sand.get_position())
+    settled_orientation = to_numpy(sand.get_orientation())
     pose = pose_to_matrix_xyzw(settled_position, settled_orientation)
-    linear = float(np.linalg.norm(_numpy(sand.get_linear_velocity())))
-    angular = float(np.linalg.norm(_numpy(sand.get_angular_velocity())))
+    linear = float(np.linalg.norm(to_numpy(sand.get_linear_velocity())))
+    angular = float(np.linalg.norm(to_numpy(sand.get_angular_velocity())))
     mapping = link_object_map(env)
     contacts = _contact_objects(env, sand, mapping)
     support_names = {name for name in (board_name, counter_name) if name}
@@ -124,7 +125,7 @@ def prepare_candidate(
         orientation_delta = float(np.degrees(2.0 * np.arccos(dot)))
     slide = float(np.linalg.norm(settled_position - np.array([xy[0], xy[1], z])))
     nearby = [obj for obj in env.scene.objects if obj is not sand
-              and float(np.linalg.norm(_numpy(obj.get_position()) - settled_position)) < 0.35]
+              and float(np.linalg.norm(to_numpy(obj.get_position()) - settled_position)) < 0.35]
     overlaps = _aabb_overlaps(sand, nearby)
     legality = {
         "supported": bool(supports),

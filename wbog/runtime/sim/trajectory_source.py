@@ -27,12 +27,12 @@ ARMS = END_EFFECTOR_ARMS
 _ARM_COLUMN = {"left": 0, "right": 1}
 
 
-def _numpy(value: Any) -> np.ndarray:
+def to_numpy(value: Any) -> np.ndarray:
     """把 torch 张量或数组转成 NumPy（只做转换，不做拷贝语义假设）。"""
     return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
 
 
-def _arm_targets(targets: dict[str, np.ndarray]) -> np.ndarray:
+def arm_targets(targets: dict[str, np.ndarray]) -> np.ndarray:
     """把左右末端目标字典堆成 ``(2, 4, 4)``，顺序固定为 ``ARMS``。"""
     return np.stack([np.asarray(targets[arm], dtype=np.float64) for arm in ARMS])
 
@@ -222,20 +222,20 @@ def record_source_path(
         reading = runtime.read()
         state = capture_robot_state(runtime, reading=reading)
         before = command_eef_targets(action, runtime, state.base_pose_world)
-        targets_before[index] = _arm_targets(before)
+        targets_before[index] = arm_targets(before)
         base_pose[index] = state.base_pose_world
-        object_pose[index] = pose_to_matrix_xyzw(_numpy(target_object.get_position()),
-                                                 _numpy(target_object.get_orientation()))
+        object_pose[index] = pose_to_matrix_xyzw(to_numpy(target_object.get_position()),
+                                                 to_numpy(target_object.get_orientation()))
         if support_object is not None:
-            box_pose[index] = pose_to_matrix_xyzw(_numpy(support_object.get_position()),
-                                                  _numpy(support_object.get_orientation()))
+            box_pose[index] = pose_to_matrix_xyzw(to_numpy(support_object.get_position()),
+                                                  to_numpy(support_object.get_orientation()))
         gripper[index] = [finger_command_from_action(action, runtime, arm) for arm in ARMS]
 
         runtime.act(action)
         after_reading = runtime.read()
-        targets_after[index] = _arm_targets(command_eef_targets(
+        targets_after[index] = arm_targets(command_eef_targets(
             action, runtime, after_reading["T_world_base"]))
-        measured[index] = _arm_targets({arm: after_reading["eef"][arm] for arm in ARMS})
+        measured[index] = arm_targets({arm: after_reading["eef"][arm] for arm in ARMS})
 
         held = target_object in (getattr(robot, "_ag_obj_in_hand", {}) or {}).values()
         held_flags[index] = held
@@ -334,14 +334,14 @@ def record_source_path_from_hdf5_states(
         reading = runtime.read()
         state = capture_robot_state(runtime, reading=reading)
         decoded = command_eef_targets(action, runtime, state.base_pose_world)
-        targets[index] = _arm_targets(decoded)
-        measured[index] = _arm_targets({arm: reading["eef"][arm] for arm in ARMS})
+        targets[index] = arm_targets(decoded)
+        measured[index] = arm_targets({arm: reading["eef"][arm] for arm in ARMS})
         base_pose[index] = state.base_pose_world
         object_pose[index] = pose_to_matrix_xyzw(
-            _numpy(target_object.get_position()), _numpy(target_object.get_orientation()))
+            to_numpy(target_object.get_position()), to_numpy(target_object.get_orientation()))
         if support_object is not None:
             box_pose[index] = pose_to_matrix_xyzw(
-                _numpy(support_object.get_position()), _numpy(support_object.get_orientation()))
+                to_numpy(support_object.get_position()), to_numpy(support_object.get_orientation()))
         else:
             box_pose[index] = np.eye(4)
         gripper[index] = [finger_command_from_action(action, runtime, arm) for arm in ARMS]

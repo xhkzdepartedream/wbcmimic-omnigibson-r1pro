@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from wbog.runtime.sim.scene_obstacles import (
+from wbog.runtime.sim.scene_probe import (
     aabb_xy_surface_distance,
     extract_spatial_obstacles,
     robot_base_xy,

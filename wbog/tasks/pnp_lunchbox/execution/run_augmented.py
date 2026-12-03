@@ -22,10 +22,12 @@ import torch
 import numpy as np
 
 import omnigibson as og  # noqa: E402
-from wbog.tasks.pnp_lunchbox.setup.env import (  # noqa: E402
-    build_environment,
+from wbog.runtime.sim.camera_specs import resolve_camera_from_task_config  # noqa: E402
+from wbog.runtime.sim.environment import (  # noqa: E402
+    SimulationSession,
+    build_behavior_environment,
     external_cameras,
-    resolve_pnp_camera_from_config,
+    safe_simulation_shutdown,
 )
 from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw  # noqa: E402
 from wbog.data.config.batch_manifest import load_batch_manifest  # noqa: E402
@@ -37,18 +39,14 @@ from wbog.data.storage.behavior_hdf5_demonstrations import (  # noqa: E402
 from wbog.data.storage.json_files import read_json, write_json  # noqa: E402
 from wbog.tasks.pnp_lunchbox import run_pnp_augmentation  # noqa: E402
 from wbog.tasks.pnp_lunchbox.setup.source_path import load_source_path_npz  # noqa: E402
-from wbog.tasks.pnp_lunchbox.setup.source_prefix_cache import (  # noqa: E402
+from wbog.data.storage.prefix_cache import (  # noqa: E402
     SOURCE_JSON_NAME,
     SOURCE_NPZ_NAME,
-    build_fingerprint,
     load_source_entry,
+    source_fingerprint,
     store_source_entry,
 )
 from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime  # noqa: E402
-from wbog.runtime.sim.omnigibson_session import (  # noqa: E402
-    SimulationSession,
-    safe_simulation_shutdown,
-)
 
 DEFAULT_OBJECT = "club_sandwich_209"
 DEFAULT_BOX = "packing_box_210"
@@ -165,7 +163,7 @@ def _resolve_camera(args: argparse.Namespace) -> dict[str, Any]:
         return {"no_camera": True, "camera_spec": None, "camera_key": "none",
                 "camera_mode": "none", "camera_specs": [], "review_camera": None,
                 "camera_names": set()}
-    spec, key, mode = resolve_pnp_camera_from_config(args.review_camera_config, args.camera)
+    spec, key, mode = resolve_camera_from_task_config(args.review_camera_config, args.camera)
     if mode == "mount":
         specs, review = [spec], None
     else:
@@ -212,7 +210,7 @@ def _cache_digest(args: argparse.Namespace) -> str | None:
         return None
     if args.source_mode != "hdf5_states":
         return None
-    return build_fingerprint(
+    return source_fingerprint(
         hdf5_path=args.hdf5, start=args.start, end=args.end,
         active_arm=args.active_arm, object_name=args.object,
         box_name=args.box, source_mode=args.source_mode,
@@ -483,7 +481,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     digest = _cache_digest(args)
     results: list[dict[str, Any]] = []
     with safe_simulation_shutdown(og):
-        env, _, _, _ = build_environment(
+        env, _, _, _ = build_behavior_environment(
             args.hdf5, review_camera=camera["review_camera"],
             camera_specs=camera["camera_specs"])
         cameras = external_cameras(env) if not camera["no_camera"] else {}

@@ -31,12 +31,12 @@ from wbog.data.media.rgb_video_export import AsyncFrameWriter, save_camera_frame
 from wbog.runtime.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
 from wbog.runtime.robots.r1pro_kinematics import Q21_NAMES
 from wbog.runtime.robots.r1pro_state import capture_robot_state
-from wbog.runtime.sim.contact_sampling import link_object_map, sample_body_contacts
+from wbog.runtime.sim.scene_probe import link_object_map, sample_body_contacts
 from wbog.runtime.sim.trajectory_source import (
     ARMS,
     GraspEdgeTracker,
-    _arm_targets,
-    _numpy,
+    arm_targets,
+    to_numpy,
 )
 
 DEFAULT_POSITION_TOL_M = 0.02
@@ -427,16 +427,16 @@ class TrajectoryStepper:
         action = self.action_fn(
             state, solution["u"], self.runtime.controller_contract, config.control_dt,
             commands)
-        goals_array = _arm_targets(goals)
+        goals_array = arm_targets(goals)
         self.buffers["targets"].append(goals_array)
         self.buffers["base_pose"].append(state.base_pose_world)
         self.buffers["object_pose"].append(pose_to_matrix_xyzw(
-            _numpy(self.target_object.get_position()),
-            _numpy(self.target_object.get_orientation())))
+            to_numpy(self.target_object.get_position()),
+            to_numpy(self.target_object.get_orientation())))
         if self.support_object is not None:
             self.buffers["box_pose"].append(pose_to_matrix_xyzw(
-                _numpy(self.support_object.get_position()),
-                _numpy(self.support_object.get_orientation())))
+                to_numpy(self.support_object.get_position()),
+                to_numpy(self.support_object.get_orientation())))
         else:
             self.buffers["box_pose"].append(np.eye(4))
         self.buffers["gripper"].append([commands[arm] for arm in ARMS])
@@ -454,7 +454,7 @@ class TrajectoryStepper:
             event = {"step": self.executed, "source_index": int(source_index)}
             event.update(contacts)
             self.contact_events.append(event)
-        measured = _arm_targets({arm: after["eef"][arm] for arm in ARMS})
+        measured = arm_targets({arm: after["eef"][arm] for arm in ARMS})
         self.buffers["measured_eef"].append(measured)
         positions = []
         rotations = []
@@ -620,10 +620,10 @@ class TrajectoryStepper:
             final_object = object_pose[executed - 1]
         else:
             final_object = pose_to_matrix_xyzw(
-                _numpy(self.target_object.get_position()),
-                _numpy(self.target_object.get_orientation()))
+                to_numpy(self.target_object.get_position()),
+                to_numpy(self.target_object.get_orientation()))
         final_position = final_object[:3, 3]
-        box_position = (_numpy(self.support_object.get_position())
+        box_position = (to_numpy(self.support_object.get_position())
                         if self.support_object is not None else None)
         qp_config = qp_bundle_snapshot(self.bundle)
         qp_config.update({

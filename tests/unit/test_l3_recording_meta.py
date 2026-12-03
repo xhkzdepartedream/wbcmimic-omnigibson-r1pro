@@ -16,7 +16,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from wbog.runtime.sim.l3_recording_env import (
+from wbog.runtime.sim.environment import (
     build_l3_environment_config,
     read_l3_recording_scene,
 )
@@ -249,7 +249,7 @@ class MissingObjectClassTests(unittest.TestCase):
     """缺失物体类的探测与 opt-in 替换。"""
 
     def test_missing_object_classes_lists_unimportable(self) -> None:
-        from wbog.runtime.sim import l3_recording_env as module
+        from wbog.runtime.sim import environment as module
 
         scene = _scene_with_missing_class()
         with mock.patch.object(module, "_module_importable", _fake_importable(BASE_AVAILABLE)):
@@ -257,7 +257,7 @@ class MissingObjectClassTests(unittest.TestCase):
         self.assertEqual(missing, {"dishwasher_x": "mmb_sim.scenes.dishwasher"})
 
     def test_missing_object_classes_empty_when_all_available(self) -> None:
-        from wbog.runtime.sim import l3_recording_env as module
+        from wbog.runtime.sim import environment as module
 
         scene = _scene_with_missing_class()
         available = BASE_AVAILABLE | {"mmb_sim.scenes.dishwasher"}
@@ -265,7 +265,7 @@ class MissingObjectClassTests(unittest.TestCase):
             self.assertEqual(module.missing_object_classes(scene), {})
 
     def test_sanitize_substitutes_missing_class(self) -> None:
-        from wbog.runtime.sim import l3_recording_env as module
+        from wbog.runtime.sim import environment as module
 
         scene = _scene_with_missing_class()
         with mock.patch.object(module, "_module_importable", _fake_importable(BASE_AVAILABLE)):
@@ -280,7 +280,7 @@ class MissingObjectClassTests(unittest.TestCase):
         self.assertIn("dishwasher_x", clean["state"]["registry"]["object_registry"])
 
     def test_sanitize_keeps_missing_class_by_default(self) -> None:
-        from wbog.runtime.sim import l3_recording_env as module
+        from wbog.runtime.sim import environment as module
 
         scene = _scene_with_missing_class()
         with mock.patch.object(module, "_module_importable", _fake_importable(BASE_AVAILABLE)):
@@ -289,7 +289,7 @@ class MissingObjectClassTests(unittest.TestCase):
         self.assertEqual(entry["class_module"], "mmb_sim.scenes.dishwasher")
 
     def test_sanitize_requires_fallback_available(self) -> None:
-        from wbog.runtime.sim import l3_recording_env as module
+        from wbog.runtime.sim import environment as module
 
         scene = _scene_with_missing_class()
         with mock.patch.object(module, "_module_importable",
@@ -304,7 +304,7 @@ class MissingObjectClassTests(unittest.TestCase):
             path = Path(tmp) / "recording.hdf5"
             _write_recording(path, scene=scene)
             meta = read_l3_recording_scene(path)
-            from wbog.runtime.sim import l3_recording_env as module
+            from wbog.runtime.sim import environment as module
 
             with mock.patch.object(module, "_module_importable",
                                    _fake_importable(BASE_AVAILABLE)):

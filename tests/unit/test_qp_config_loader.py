@@ -30,7 +30,7 @@ from wbog.tasks.pnp_lunchbox.execution.controller import (
     build_qp_bundle,
     build_qp_config,
 )
-from wbog.tasks.pnp_lunchbox.setup import env as pnp_env
+from wbog.runtime.sim import camera_specs as cameras
 from wbog.tasks.pnp_lunchbox.setup.phases import detect_phase_steps
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -134,19 +134,19 @@ class MobilePnpHooksAndCameraTests(unittest.TestCase):
     def test_resolve_pnp_camera_supports_center_alias_and_custom_key(self):
         """任务 YAML 支持 base/center/world 简写以及自定义机位键名。"""
         task_yaml = str(REPO_ROOT / "configs" / "tasks" / "pnp_lunchbox_v1.yaml")
-        spec_center, key_center, mode_center = pnp_env.resolve_pnp_camera_from_config(task_yaml, "center")
+        spec_center, key_center, mode_center = cameras.resolve_camera_from_task_config(task_yaml, "center")
         self.assertEqual(key_center, "center_follow_camera")
         self.assertEqual(mode_center, "mount")
         self.assertEqual(spec_center["name"], "pnp_center_follow")
         self.assertEqual(spec_center["position"], [-0.4, 0.0, 2.0])
 
-        spec_world, key_world, mode_world = pnp_env.resolve_pnp_camera_from_config(task_yaml, "world")
+        spec_world, key_world, mode_world = cameras.resolve_camera_from_task_config(task_yaml, "world")
         self.assertEqual(key_world, "review_camera")
         self.assertEqual(mode_world, "world")
         self.assertEqual(spec_world["pose_frame"], "world")
 
         with self.assertRaisesRegex(ValueError, "可用机位"):
-            pnp_env.resolve_pnp_camera_from_config(task_yaml, "nonexistent_cam")
+            cameras.resolve_camera_from_task_config(task_yaml, "nonexistent_cam")
 
     def test_detect_phase_steps_supports_left_and_right_arms(self):
         """active_arm='left' 从列 0 检测闭爪与释放，默认仍查右手列 1。"""

@@ -225,7 +225,7 @@ class TestRepoHygiene(unittest.TestCase):
         self.assertEqual(assessment_imports("from .._common import ARMS"), [])
         self.assertEqual(assessment_imports("from . import helper"), [])
         self.assertEqual(
-            assessment_imports("from wbog.runtime.sim.contact_sampling import x"), [])
+            assessment_imports("from wbog.runtime.sim.scene_probe import x"), [])
 
         violations: list[str] = []
         for path in (REPO_ROOT / "wbog" / "tasks").glob("*/execution/**/*.py"):
@@ -243,7 +243,7 @@ class TestRepoHygiene(unittest.TestCase):
           · 无返回值；发现 ``wbog.tasks`` 导入时断言失败。
         """
         self.assertEqual(runtime_task_imports("from wbog.tasks.x import y"), ["wbog.tasks.x"])
-        self.assertEqual(runtime_task_imports("from wbog.sim.contact_sampling import y"), [])
+        self.assertEqual(runtime_task_imports("from wbog.sim.scene_probe import y"), [])
 
         violations: list[str] = []
         for path in (REPO_ROOT / "wbog" / "runtime").rglob("*.py"):

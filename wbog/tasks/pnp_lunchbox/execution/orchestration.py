@@ -11,8 +11,8 @@ import numpy as np
 from wbog.core.geometry.end_effector_targets import transform_end_effector_targets_per_frame
 from wbog.data.storage.json_files import write_json
 from wbog.runtime.robots.r1pro_kinematics import default_guard_spheres, resolve_guard_spheres
-from wbog.runtime.sim.omnigibson_session import flush_render_pipeline
-from wbog.runtime.sim.scene_obstacles import extract_planar_obstacles, extract_spatial_obstacles
+from wbog.runtime.sim.environment import flush_render_pipeline
+from wbog.runtime.sim.scene_probe import extract_planar_obstacles, extract_spatial_obstacles
 from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
 from ..candidates.settle_check import prepare_candidate
 from .controller import build_delta_profile, run_controller_trajectory

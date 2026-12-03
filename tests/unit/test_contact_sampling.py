@@ -7,7 +7,7 @@ import types
 import unittest
 from unittest import mock
 
-from wbog.runtime.sim.contact_sampling import (
+from wbog.runtime.sim.scene_probe import (
     classify_robot_contact_part,
     empty_contact_result,
     link_object_map,

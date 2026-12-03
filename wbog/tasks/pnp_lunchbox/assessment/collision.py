@@ -32,7 +32,7 @@ from wbog.evaluation.contact_semantics import (
     STAGE2_BOX_DISP_TOL_M,
     evaluate_two_stage_contact_semantics,
 )
-from wbog.runtime.sim.contact_sampling import (
+from wbog.runtime.sim.scene_probe import (
     classify_robot_contact_part as _gripper_part,
     link_object_map,
     object_for_prim,
@@ -67,7 +67,7 @@ def sample_pnp_contacts(env: Any, robot: Any, sand: Any, box: Any,
                         link_map: Mapping[str, str] | None = None) -> dict[str, Any]:
     """向后兼容转发：按 PnP 三组（机器人／被搬运物／放置容器）采样当前步接触对。
 
-    实现已下沉到 ``wbog.runtime.sim.contact_sampling.sample_body_contacts``，返回结构与
+    实现已下沉到 ``wbog.runtime.sim.scene_probe.sample_body_contacts``，返回结构与
     降级语义不变；``box`` 允许为 ``None``（此时 ``robot_box`` / ``object_box`` 恒 False）。
 
     输入: link_map: 可选的 ``link_object_map(env)`` 缓存；单轨迹内复用一次构建结果。
