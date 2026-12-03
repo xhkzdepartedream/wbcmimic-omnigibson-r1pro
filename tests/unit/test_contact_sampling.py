@@ -181,7 +181,11 @@ class SampleBodyContactsTests(unittest.TestCase):
         """没有 omnigibson 时返回 available=False，不伪装为通过。"""
         robot, target, support = self._objects()
         env = _FakeEnv([robot, target, support])
-        with mock.patch.dict(sys.modules, {"omnigibson": None}):
+        # 只屏蔽顶层包不够：被导入方是 ``omnigibson.utils.usd_utils``，若该子模块已在
+        # sys.modules 里（远端真实环境跑过其它用例），``from`` 会命中缓存绕过顶层。
+        hidden = {name: None for name in (
+            "omnigibson", "omnigibson.utils", "omnigibson.utils.usd_utils")}
+        with mock.patch.dict(sys.modules, hidden):
             result = sample_body_contacts(env, robot, target, support)
         self.assertEqual(result, empty_contact_result())
 
