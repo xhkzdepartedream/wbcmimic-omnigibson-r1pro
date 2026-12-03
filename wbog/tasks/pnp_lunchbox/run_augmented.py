@@ -1,7 +1,7 @@
 """PnP 轨迹增广的命令入口：解析参数、建环境、恢复源起点后调用任务包。
 
 薄壳职责：解析参数、按任务 YAML 装配外部相机、按 HDF5 建环境并恢复源起点帧，
-然后调用 ``wbog.tasks.pnp_lunchbox.execution.orchestration.run_pnp_augmentation``。候选提议来自已有物理
+然后调用 ``wbog.tasks.pnp_lunchbox.orchestration.run_pnp_augmentation``。候选提议来自已有物理
 筛查或 ``screen_candidates`` 输出的 ``proposals`` 字段，本入口不重新采样，
 也不覆盖旧运行。
 
@@ -22,10 +22,12 @@ import torch
 import numpy as np
 
 import omnigibson as og  # noqa: E402
-from wbog.tasks.pnp_lunchbox.setup.env import (  # noqa: E402
-    build_environment,
+from wbog.runtime.sim.camera_specs import resolve_camera_from_task_config  # noqa: E402
+from wbog.runtime.sim.environment import (  # noqa: E402
+    SimulationSession,
+    build_behavior_environment,
     external_cameras,
-    resolve_pnp_camera_from_config,
+    safe_simulation_shutdown,
 )
 from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw  # noqa: E402
 from wbog.data.config.batch_manifest import load_batch_manifest  # noqa: E402
@@ -35,20 +37,18 @@ from wbog.data.storage.behavior_hdf5_demonstrations import (  # noqa: E402
     load_hdf5_prefix_states,
 )
 from wbog.data.storage.json_files import read_json, write_json  # noqa: E402
-from wbog.tasks.pnp_lunchbox import run_pnp_augmentation  # noqa: E402
-from wbog.tasks.pnp_lunchbox.setup.source_path import load_source_path_npz  # noqa: E402
-from wbog.tasks.pnp_lunchbox.setup.source_prefix_cache import (  # noqa: E402
+from wbog.runtime.sim.trajectory_stepper import ExecutionConfig  # noqa: E402
+from wbog.tasks.pnp_lunchbox.controller import QpRequest  # noqa: E402
+from wbog.tasks.pnp_lunchbox.orchestration import run_pnp_augmentation  # noqa: E402
+from wbog.runtime.sim.trajectory_source import load_source_path_npz  # noqa: E402
+from wbog.data.storage.prefix_cache import (  # noqa: E402
     SOURCE_JSON_NAME,
     SOURCE_NPZ_NAME,
-    build_fingerprint,
     load_source_entry,
+    source_fingerprint,
     store_source_entry,
 )
 from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime  # noqa: E402
-from wbog.runtime.sim.omnigibson_session import (  # noqa: E402
-    SimulationSession,
-    safe_simulation_shutdown,
-)
 
 DEFAULT_OBJECT = "club_sandwich_209"
 DEFAULT_BOX = "packing_box_210"
@@ -165,7 +165,7 @@ def _resolve_camera(args: argparse.Namespace) -> dict[str, Any]:
         return {"no_camera": True, "camera_spec": None, "camera_key": "none",
                 "camera_mode": "none", "camera_specs": [], "review_camera": None,
                 "camera_names": set()}
-    spec, key, mode = resolve_pnp_camera_from_config(args.review_camera_config, args.camera)
+    spec, key, mode = resolve_camera_from_task_config(args.review_camera_config, args.camera)
     if mode == "mount":
         specs, review = [spec], None
     else:
@@ -212,7 +212,7 @@ def _cache_digest(args: argparse.Namespace) -> str | None:
         return None
     if args.source_mode != "hdf5_states":
         return None
-    return build_fingerprint(
+    return source_fingerprint(
         hdf5_path=args.hdf5, start=args.start, end=args.end,
         active_arm=args.active_arm, object_name=args.object,
         box_name=args.box, source_mode=args.source_mode,
@@ -387,36 +387,46 @@ def _run_group(args: argparse.Namespace, effective: argparse.Namespace, env: Any
     counter = counter or counter_from_json
     if not effective.baseline_only and not counter:
         raise SystemExit("候选 JSON 未给出支撑台面，且未传 --counter")
-    summary = run_pnp_augmentation(
-        env, runtime, prepared["baseline_dump"], prepared["actions"], candidates, out_dir,
-        args.object, args.box, args.board, counter,
-        prepared["source_pose"], prepared["source_orn"], args.settle_steps, cameras,
-        run_baseline=not effective.skip_baseline,
+    # 执行策略与 QP 覆盖项各构造一次：往下只传两个对象，不再逐参转发二十余个开关。
+    execution = ExecutionConfig(
         wait_steps=args.wait_steps,
-        cap_base_linear=args.cap_base_linear,
-        base_weight=args.base_weight, save_all_frames=effective.save_all_frames,
+        save_all_frames=effective.save_all_frames,
         approach_replay=args.approach_replay,
-        track_left=not args.no_track_left,
-        track_right=not args.no_track_right,
-        lock_base=args.lock_base,
+        active_arm=args.active_arm,
+        decouple_idle_arm=effective.decouple_idle_arm,
+        base_radius_m=args.base_radius,
+        arm_obstacle_influence_m=args.arm_obstacle_influence_m,
+        arm_obstacle_gain=args.arm_obstacle_gain,
+        gate_wait_steps=effective.gate_wait_steps,
+    )
+    qp_request = QpRequest(
+        config_path=effective.qp_config,
+        preset=args.qp_preset,
+        backend=args.qp_backend,
+        cap_base_linear=args.cap_base_linear,
+        base_weight=args.base_weight,
         base_weight_cap=args.base_weight_cap,
         waist_weight=args.waist_weight,
         manipulability_weight=args.manipulability_weight,
-        qp_backend=args.qp_backend,
-        qp_preset=args.qp_preset,
-        qp_config_path=effective.qp_config,
-        active_arm=args.active_arm,
+        track_left=not args.no_track_left,
+        track_right=not args.no_track_right,
+        lock_base=args.lock_base,
+    )
+    summary = run_pnp_augmentation(
+        env, runtime, prepared["baseline_dump"], prepared["actions"], candidates, out_dir,
+        args.object, args.box, args.board, counter,
+        prepared["source_pose"], prepared["source_orn"],
+        settle_steps=args.settle_steps, cameras=cameras,
+        run_baseline=not effective.skip_baseline,
+        execution_config=execution,
+        qp_request=qp_request,
         hdf5_states=prepared["hdf5_states"],
         source_path_override=prepared["cache_source"],
         avoid_base_obstacles=effective.avoid_base_obstacles,
-        base_radius_m=args.base_radius,
-        decouple_idle_arm=effective.decouple_idle_arm,
-        lift_clearance_z_m=effective.lift_clearance_z,
         avoid_arm_obstacles=effective.avoid_arm_obstacles,
-        arm_obstacle_influence_m=args.arm_obstacle_influence_m,
-        arm_obstacle_gain=args.arm_obstacle_gain,
+        lift_clearance_z_m=effective.lift_clearance_z,
         arm_obstacle_radius_scale=effective.arm_obstacle_radius_scale,
-        gate_wait_steps=effective.gate_wait_steps)
+    )
     summary["camera"] = camera_metadata
     if prepared.get("cache_source") is not None and args.source_mode == "hdf5_states":
         # 缓存命中时没有 hdf5_states 可传，编排层会按 replay 记录；这里恢复真实模式。
@@ -483,7 +493,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     digest = _cache_digest(args)
     results: list[dict[str, Any]] = []
     with safe_simulation_shutdown(og):
-        env, _, _, _ = build_environment(
+        env, _, _, _ = build_behavior_environment(
             args.hdf5, review_camera=camera["review_camera"],
             camera_specs=camera["camera_specs"])
         cameras = external_cameras(env) if not camera["no_camera"] else {}

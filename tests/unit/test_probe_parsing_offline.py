@@ -234,7 +234,7 @@ class ObstacleSectionTests(unittest.TestCase):
     """`extract_planar_obstacles` 返回对象列表，spatial 返回 obstacles，关系距离也不能碰 `.center`。"""
 
     def _patch(self, planar_objects, spatial_obstacles):
-        import wbog.runtime.sim.scene_obstacles as real
+        import wbog.runtime.sim.scene_probe as real
 
         planar_item = type("Planar", (), {"name": "bookcase_0", "min_xy": (3.9, 10.1),
                                           "max_xy": (4.5, 10.6)})

@@ -1,4 +1,4 @@
-"""``wbog.runtime.sim.scene_obstacles`` 的单元测试。
+"""``wbog.runtime.sim.scene_probe`` 的单元测试。
 
 用假环境对象覆盖筛选口径：固定/动态、类别排除、高度带、任务对象排除、
 整房大壳子跳过、AABB 解析与缺失、显式底盘中心。
@@ -9,7 +9,7 @@ import unittest
 
 import numpy as np
 
-from wbog.runtime.sim.scene_obstacles import aabb_min_max, extract_planar_obstacles
+from wbog.runtime.sim.scene_probe import aabb_min_max, extract_planar_obstacles
 
 
 class _Obj:

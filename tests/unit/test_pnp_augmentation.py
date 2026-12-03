@@ -6,11 +6,14 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 
 import numpy as np
 
-import wbog.tasks.pnp_lunchbox.execution.controller as flow
-from wbog.tasks.pnp_lunchbox import PnpSourcePath, run_controller_trajectory
+import wbog.tasks.pnp_lunchbox.controller as flow
+from wbog.runtime.sim.trajectory_source import DecodedSourcePath
+from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
+from wbog.tasks.pnp_lunchbox.controller import QpRequest, run_controller_trajectory
 
 
 class _Object:
@@ -79,7 +82,7 @@ def _source(count=7, release_step=5):
     """构造一条右手目标始终偏离实测 1 m 的源路径。"""
     targets = np.repeat(np.eye(4)[None, None], count, axis=0).repeat(2, axis=1)
     targets[:, 1, 0, 3] = 1.0
-    return PnpSourcePath(
+    return DecodedSourcePath(
         actions=np.zeros((count, 23)),
         targets=targets,
         targets_before=targets.copy(),
@@ -115,18 +118,19 @@ class PnpPhaseWaitTests(unittest.TestCase):
         box = _Object("packing_box_210", (1., 0., 0.))
         env = _Env(_Scene(_Robot(), [sand, box]))
         source = _source()
-        extra = ({} if manipulability_weight is None
-                 else {"manipulability_weight": manipulability_weight})
-        if qp_backend is not None:
-            extra["qp_backend"] = qp_backend
-        if qp_preset is not None:
-            extra["qp_preset"] = qp_preset
+        execution_config = ExecutionConfig(
+            wait_steps=wait_steps, start_index=start_index,
+            save_all_frames=save_all_frames)
+        qp_request = QpRequest(cap_base_linear=0.35, base_weight=0.01,
+                               manipulability_weight=manipulability_weight,
+                               backend=qp_backend, preset=qp_preset)
+        execution_config = replace(execution_config, qp_bundle=qp_request.bundle(
+            execution_config.control_dt))
         with tempfile.TemporaryDirectory() as run_dir:
             record = run_controller_trajectory(
                 env, _Runtime(), source, source.targets, run_dir,
                 "club_sandwich_209", "packing_box_210", cameras=cameras,
-                wait_steps=wait_steps, cap_base_linear=0.35, base_weight=0.01,
-                start_index=start_index, save_all_frames=save_all_frames, **extra)
+                execution_config=execution_config)
             with np.load(f"{run_dir}/trajectory.npz") as data:
                 source_index = data["source_index"]
             with open(f"{run_dir}/posture.json", encoding="utf-8") as handle:

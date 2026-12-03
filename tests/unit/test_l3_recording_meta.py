@@ -16,7 +16,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from wbog.runtime.sim.l3_recording_env import (
+from wbog.runtime.sim.environment import (
     build_l3_environment_config,
     read_l3_recording_scene,
 )
@@ -157,6 +157,33 @@ class BuildConfigTests(unittest.TestCase):
         self.path = Path(self._tmp.name) / "recording.hdf5"
         _write_recording(self.path)
 
+    def test_camera_specs_go_to_env_external_sensors(self):
+        """非空相机列表写进 env.external_sensors，并补 rgb 模态、不做挂载路径改写。"""
+        meta = read_l3_recording_scene(self.path)
+        spec = {"sensor_type": "VisionSensor", "name": "probe_cam",
+                "position": [0.0, 0.0, 1.5], "orientation": [0.0, 0.0, 0.0, 1.0],
+                "pose_frame": "world", "modalities": [],
+                "sensor_kwargs": {"image_width": 16, "image_height": 16}}
+        config = build_l3_environment_config(meta, camera_specs=[spec])
+        cameras = config["env"]["external_sensors"]
+        self.assertEqual([item["name"] for item in cameras], ["probe_cam"])
+        self.assertEqual(cameras[0]["modalities"], ["rgb"])
+        # 世界系机位没有 relative_prim_path，不应被派生出挂载路径
+        self.assertNotIn("relative_prim_path", cameras[0])
+        self.assertNotIn("camera_specs", config)
+
+    def test_mount_spec_rewritten_from_robot_config(self):
+        """``/base_link/`` 挂载路径按实际机器人配置改写，前导斜杠保留。"""
+        meta = read_l3_recording_scene(self.path)
+        spec = {"sensor_type": "VisionSensor", "name": "pnp_base_follow",
+                "pose_frame": "parent", "relative_prim_path": "/base_link/pnp_base_follow",
+                "sensor_kwargs": {"image_width": 16, "image_height": 16}}
+        config = build_l3_environment_config(meta, camera_specs=[spec])
+        cameras = config["env"]["external_sensors"]
+        # 夹具里的机器人配置没有 type 字段，前缀回退成 name
+        self.assertEqual(cameras[0]["relative_prim_path"], "/r1pro/base_link/pnp_base_follow")
+        self.assertEqual(cameras[0]["modalities"], ["rgb"])
+
     def test_legacy_path_replaced_and_objects_cleared(self):
         """旧绝对路径被内嵌 scene 字典替换，配置自带物体清空，相机默认关闭。"""
         meta = read_l3_recording_scene(self.path)
@@ -249,7 +276,7 @@ class MissingObjectClassTests(unittest.TestCase):
     """缺失物体类的探测与 opt-in 替换。"""
 
     def test_missing_object_classes_lists_unimportable(self) -> None:
-        from wbog.runtime.sim import l3_recording_env as module
+        from wbog.runtime.sim import environment as module
 
         scene = _scene_with_missing_class()
         with mock.patch.object(module, "_module_importable", _fake_importable(BASE_AVAILABLE)):
@@ -257,7 +284,7 @@ class MissingObjectClassTests(unittest.TestCase):
         self.assertEqual(missing, {"dishwasher_x": "mmb_sim.scenes.dishwasher"})
 
     def test_missing_object_classes_empty_when_all_available(self) -> None:
-        from wbog.runtime.sim import l3_recording_env as module
+        from wbog.runtime.sim import environment as module
 
         scene = _scene_with_missing_class()
         available = BASE_AVAILABLE | {"mmb_sim.scenes.dishwasher"}
@@ -265,7 +292,7 @@ class MissingObjectClassTests(unittest.TestCase):
             self.assertEqual(module.missing_object_classes(scene), {})
 
     def test_sanitize_substitutes_missing_class(self) -> None:
-        from wbog.runtime.sim import l3_recording_env as module
+        from wbog.runtime.sim import environment as module
 
         scene = _scene_with_missing_class()
         with mock.patch.object(module, "_module_importable", _fake_importable(BASE_AVAILABLE)):
@@ -280,7 +307,7 @@ class MissingObjectClassTests(unittest.TestCase):
         self.assertIn("dishwasher_x", clean["state"]["registry"]["object_registry"])
 
     def test_sanitize_keeps_missing_class_by_default(self) -> None:
-        from wbog.runtime.sim import l3_recording_env as module
+        from wbog.runtime.sim import environment as module
 
         scene = _scene_with_missing_class()
         with mock.patch.object(module, "_module_importable", _fake_importable(BASE_AVAILABLE)):
@@ -289,7 +316,7 @@ class MissingObjectClassTests(unittest.TestCase):
         self.assertEqual(entry["class_module"], "mmb_sim.scenes.dishwasher")
 
     def test_sanitize_requires_fallback_available(self) -> None:
-        from wbog.runtime.sim import l3_recording_env as module
+        from wbog.runtime.sim import environment as module
 
         scene = _scene_with_missing_class()
         with mock.patch.object(module, "_module_importable",
@@ -304,7 +331,7 @@ class MissingObjectClassTests(unittest.TestCase):
             path = Path(tmp) / "recording.hdf5"
             _write_recording(path, scene=scene)
             meta = read_l3_recording_scene(path)
-            from wbog.runtime.sim import l3_recording_env as module
+            from wbog.runtime.sim import environment as module
 
             with mock.patch.object(module, "_module_importable",
                                    _fake_importable(BASE_AVAILABLE)):

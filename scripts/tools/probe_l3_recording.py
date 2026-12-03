@@ -268,7 +268,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     失败行为: 任何异常都会打印 traceback 并返回 1；``--dry-run`` 不建仿真。
     """
     args = _build_arg_parser().parse_args(argv)
-    from wbog.runtime.sim.l3_recording_env import read_l3_recording_scene
+    from wbog.runtime.sim.environment import read_l3_recording_scene
 
     meta = read_l3_recording_scene(args.recording, demo=args.demo)
     plan = _plan(args, meta)
@@ -301,11 +301,11 @@ def _run_probe(args: argparse.Namespace, meta: Any, plan: Mapping[str, Any], rep
     import numpy as np
 
     from wbog.data.storage.behavior_hdf5_demonstrations import load_hdf5_episode_states
-    from wbog.runtime.sim.l3_recording_env import (
+    from wbog.runtime.sim.environment import (
         build_l3_environment_config,
         missing_object_classes,
     )
-    from wbog.runtime.sim.omnigibson_session import create_omnigibson_session, safe_simulation_shutdown
+    from wbog.runtime.sim.environment import create_omnigibson_session, safe_simulation_shutdown
     from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
 
     # 逐帧状态按 state_size 截断：R05 的 1930/1949 两种维度都只能按当时维度回灌。
@@ -609,7 +609,7 @@ def _measure_obstacles(env: Any, robot: Any, focus: Sequence[str], frame: int,
     """
     import numpy as np
 
-    from wbog.runtime.sim.scene_obstacles import (
+    from wbog.runtime.sim.scene_probe import (
         aabb_xy_surface_distance,
         extract_planar_obstacles,
         extract_spatial_obstacles,

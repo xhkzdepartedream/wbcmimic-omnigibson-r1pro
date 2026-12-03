@@ -1,104 +1,17 @@
-"""任务注册器：显式工厂表与命令行适配器表，不使用动态导入字符串。
+"""任务注册器：命令行适配器表，不使用动态导入字符串。
 
-本模块是任务类型到组件工厂的唯一选择表。``load_task_components`` 按 ``task_type`` 查表并调用
-对应工厂；工厂负责校验该任务支持的初始化策略与参数，未实现时在创建任何仿真对象之前抛出
-``UnsupportedInitializationStrategy``。
+本模块只维护 ``task_id`` 到一对命令行适配器的映射（执行与离线评估），供
+``scripts/pipeline/run_task.py`` 与 ``scripts/eval/assess_run.py`` 通过 ``--task <task_id>`` 分派；
+适配器签名固定，通用入口只负责解析跨任务参数并拼接转发，不出现任何单任务参数或实体名。
 
-同一任务还能登记一对命令行适配器（执行与离线评估），供 ``scripts/pipeline/run_task.py`` 与
-``scripts/eval/assess_run.py`` 通过 ``--task <task_id>`` 分派；适配器签名固定，
-通用入口只负责解析跨任务参数并拼接转发，不出现任何单任务参数或实体名。
-
-依赖方向：只依赖 ``contracts``；具体任务实现经延迟导入引入，避免导入本模块时加载仿真依赖。
+任务类型到组件工厂的查表与插件装配已随关抽屉纵切归档（见
+``deprecated/legacy_close_drawer_pipeline_20261127/``）；当前任务入口一律经本模块的适配器表登记，
+导入本模块不会加载仿真依赖。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
-
-from wbog.core.contracts.task_configuration import TaskManifestView
-from wbog.core.contracts.task_hooks import TaskComponents
-
-
-class UnknownTaskTypeError(RuntimeError):
-    """任务类型不在注册表中时抛出。
-
-    触发条件是 ``task_type`` 没有对应的工厂。调用方应把它当作配置错误处理，不要回退到
-    "猜一个最像的任务"。
-    """
-
-
-TaskBuilder = Callable[[TaskManifestView], TaskComponents]
-
-_TASK_BUILDERS: dict[str, TaskBuilder] = {}
-
-
-def register_task_components(task_type: str, builder: TaskBuilder) -> None:
-    """把一个任务类型的工厂登记到注册表。
-
-    输入:
-      · task_type: 任务类型标识，必须与 YAML 的 ``task_type`` 一致。
-      · builder: 接收已校验任务配置、返回 ``TaskComponents`` 的工厂。
-    失败行为:
-      · task_type 为空或 builder 不可调用时抛 ValueError；重复注册同一类型也抛 ValueError，
-        避免后注册者悄悄覆盖先注册者。
-    """
-    if not isinstance(task_type, str) or not task_type:
-        raise ValueError("task_type 必须是非空字符串")
-    if not callable(builder):
-        raise ValueError("builder 必须可调用")
-    if task_type in _TASK_BUILDERS:
-        raise ValueError(f"任务类型已注册: {task_type}")
-    _TASK_BUILDERS[task_type] = builder
-
-
-def registered_task_types() -> tuple[str, ...]:
-    """列出当前已注册的任务类型。
-
-    输出: 返回按名称排序的任务类型元组。
-    失败行为: 本方法不做 I/O，正常路径不抛异常。
-    """
-    return tuple(sorted(_TASK_BUILDERS))
-
-
-def load_task_components(task_manifest: TaskManifestView) -> TaskComponents:
-    """按任务配置装配 `TaskComponents`。
-
-    输入: task_manifest: 已校验的任务配置视图，只需要 ``task_type`` 用于查表。
-    输出: 返回该任务装配出的 ``TaskComponents``；其中的工厂仍是延迟调用，本函数不创建仿真对象。
-    失败行为:
-      · 任务类型未注册时抛 ``UnknownTaskTypeError``；工厂自身抛出的配置错误或
-        ``UnsupportedInitializationStrategy`` 原样上抛。
-    """
-    builder = _TASK_BUILDERS.get(task_manifest.task_type)
-    if builder is None:
-        raise UnknownTaskTypeError(
-            f"未注册的任务类型: {task_manifest.task_type}；已注册: {registered_task_types()}"
-        )
-    return builder(task_manifest)
-
-
-def _close_drawer_builder(task_manifest: TaskManifestView) -> TaskComponents:
-    """延迟导入并装配关抽屉任务组件。
-
-    输入: task_manifest: 已校验的任务配置视图。
-    输出: 返回 ``wbog.tasks.close_drawer.build_close_drawer_components`` 的结果。
-    失败行为: 任务实现缺失或配置不受支持时，由被调用方抛出的异常原样上抛。
-    """
-    from wbog.tasks.close_drawer import build_close_drawer_components
-
-    return build_close_drawer_components(task_manifest)
-
-
-register_task_components("close_drawer_contact_following", _close_drawer_builder)
-
-
-def _default_table() -> Mapping[str, TaskBuilder]:
-    """返回当前注册表的只读快照，供诊断与测试使用。
-
-    输出: 返回任务类型到工厂的映射副本。
-    失败行为: 本方法不做 I/O，正常路径不抛异常。
-    """
-    return dict(_TASK_BUILDERS)
 
 
 @dataclass(frozen=True)
@@ -108,6 +21,107 @@ class AssessmentOutcome:
     payload: Mapping[str, Any]
     out_path: str | None
     passed: bool
+
+
+@dataclass(frozen=True)
+class ExecutionOption:
+    """一个跨任务共享的执行开关：命令行形态、两处默认值与是否允许进批清单。
+
+    输入: dest 为 argparse 目标名（与执行层字段同名）；flag 为命令行写法；kind 决定取值类型；
+        forward_default 为通用入口的默认值（``None`` 表示该入口不声明此开关）；
+        task_default 为任务 runner 的默认值；batch 表示是否允许出现在批清单覆盖里。
+    输出: 供 ``add_shared_execution_arguments`` 与 ``shared_execution_arguments`` 消费。
+    失败行为: 本类只承载声明，不做校验。
+    """
+
+    dest: str
+    flag: str
+    kind: str
+    help: str
+    task_default: Any = None
+    forward_default: Any = None
+    batch: bool = False
+    always_forward: bool = False
+
+    @property
+    def declares_value(self) -> bool:
+        """返回该开关是否带取值（``--x 1.5`` 而不是纯开关）。"""
+        return self.kind in ("float", "int")
+
+    def add_argument(self, parser: Any, *, task_side: bool = False) -> None:
+        """把本开关注册到给定解析器；``task_side`` 用任务 runner 的默认值。"""
+        kwargs: dict[str, Any] = {"help": self.help}
+        default = self.task_default if task_side else self.forward_default
+        if self.declares_value:
+            kwargs["type"] = float if self.kind == "float" else int
+            kwargs["default"] = default
+            parser.add_argument(self.flag, dest=self.dest, **kwargs)
+        else:
+            parser.add_argument(self.flag, dest=self.dest, action="store_true",
+                                default=bool(default), **kwargs)
+
+    def forward(self, args: Any) -> list[str]:
+        """把解析结果翻译成任务 runner 的 argv 片段。"""
+        value = getattr(args, self.dest)
+        if self.declares_value:
+            if value is None:
+                return []
+            return [self.flag, str(value)]
+        if self.always_forward or value:
+            return [self.flag]
+        return []
+
+
+#: 跨任务共享执行开关的唯一事实来源：通用入口据此声明并转发命令行，任务 runner 据此保持同名。
+#: 新增一个执行开关只需在这里加一行（任务侧解析器声明由 ``test_shared_execution_switches`` 锁死）。
+SHARED_EXECUTION_OPTIONS: tuple[ExecutionOption, ...] = (
+    ExecutionOption("approach_replay", "--approach-replay", "flag",
+                    "按下发帧重放接近段，不做单目标伺服；默认关闭"),
+    ExecutionOption("avoid_base_obstacles", "--avoid-base-obstacles", "flag",
+                    "开启底盘二维避障半空间约束；默认关闭", task_default=False, batch=True),
+    ExecutionOption("base_radius", "--base-radius", "float",
+                    "底盘避障半径（米）；默认 0.40", task_default=0.40, forward_default=0.40,
+                    always_forward=True),
+    ExecutionOption("decouple_idle_arm", "--decouple-idle-arm", "flag",
+                    "闲置臂改在底盘局部坐标系保持首帧收姿；默认关闭", task_default=False,
+                    batch=True),
+    ExecutionOption("safe_stack", "--safe-stack", "flag",
+                    "一键启用统一安全栈（底盘避障 + 3D 臂部气囊 + 闲置臂收姿 + 门控 30 步）；默认关闭",
+                    task_default=False, batch=True),
+    ExecutionOption("lift_clearance_z", "--lift-clearance-z", "float",
+                    "高空再引入水平偏移的安全高度线（米）；缺省不启用", batch=True),
+    ExecutionOption("avoid_arm_obstacles", "--avoid-arm-obstacles", "flag",
+                    "开启关键连杆球体-3D AABB 避障；默认关闭", task_default=False, batch=True),
+    ExecutionOption("arm_obstacle_radius_scale", "--arm-obstacle-radius-scale", "float",
+                    "保护球半径乘数（薄障碍易穿透时可用 1.5-2.0）", task_default=1.0, batch=True),
+    ExecutionOption("gate_wait_steps", "--gate-wait-steps", "int",
+                    "关键路点到位门控最多等待步数；0 或未填均关闭", task_default=0, batch=True),
+    ExecutionOption("no_track_left", "--no-track-left", "flag",
+                    "左手不作为 QP 跟踪约束", task_default=False),
+    ExecutionOption("no_track_right", "--no-track-right", "flag",
+                    "右手不作为 QP 跟踪约束", task_default=False),
+    ExecutionOption("lock_base", "--lock-base", "flag",
+                    "底盘三轴速度锁死为 0，仅求解手臂", task_default=False),
+    ExecutionOption("save_all_frames", "--save-all-frames", "flag",
+                    "每步保存外部相机帧，便于导出连续视频", task_default=False, batch=True),
+)
+
+#: 允许写进批清单的执行覆盖键（执行开关子集；``qp_config`` 属 QP 配置，同样按批清单覆盖）。
+BATCH_EXECUTION_KEYS = tuple(item.dest for item in SHARED_EXECUTION_OPTIONS if item.batch)
+
+
+def add_shared_execution_arguments(parser: Any, *, task_side: bool = False) -> None:
+    """把共享执行开关按声明注册进给定解析器（通用入口与任务 runner 共用同一张表）。"""
+    for option in SHARED_EXECUTION_OPTIONS:
+        option.add_argument(parser, task_side=task_side)
+
+
+def shared_execution_arguments(args: Any) -> list[str]:
+    """把已解析的共享执行开关翻译成任务 runner 的 argv 片段。"""
+    argv: list[str] = []
+    for option in SHARED_EXECUTION_OPTIONS:
+        argv += option.forward(args)
+    return argv
 
 
 TaskRunEntry = Callable[[Sequence[str]], int]
@@ -211,7 +225,7 @@ def _pnp_lunchbox_run_entry(argv: Sequence[str]) -> int:
     输出: 执行完成返回 0。
     失败行为: 任务入口自身抛出的参数错误或仿真错误原样上抛。
     """
-    from wbog.tasks.pnp_lunchbox.execution.run_augmented import main as run_main
+    from wbog.tasks.pnp_lunchbox.run_augmented import main as run_main
 
     return int(run_main(argv) or 0)
 
@@ -223,7 +237,7 @@ def _pnp_lunchbox_assess_entry(run_dir: str, argv: Sequence[str]) -> AssessmentO
     输出: 返回含判定载荷、落盘路径与是否通过的 ``AssessmentOutcome``。
     失败行为: 几何缺失或参数非法时由评估器抛 ``ValueError`` / ``OSError``。
     """
-    from wbog.tasks.pnp_lunchbox.assessment.collision import assess_with_overrides
+    from wbog.tasks.pnp_lunchbox.collision import assess_with_overrides
 
     return assess_with_overrides(run_dir, argv)
 

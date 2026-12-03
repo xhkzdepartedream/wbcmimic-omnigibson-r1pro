@@ -4,16 +4,17 @@
 
 * ``core/``：``contracts/``（跨层数据契约）、``geometry/``（刚体变换与末端目标搬移）、
   ``control/``（WBCMimic 速度 QP）。不碰文件系统与 OmniGibson。
-* ``data/``：``config/``（清单与路径）、``storage/``（轨迹与快照归档）、``media/``（图像与视频导出）。
-* ``runtime/``：``robots/``（R1Pro 关节、动作映射与运动学）、``sim/``（会话、场景访问与源场景恢复）。
-* ``evaluation/``：只读已落盘数组的离线三道门与接触语义判定。
-* ``tasks/``：按任务提供插件（初始化、评估器、存档布局）并在显式注册表登记。
+* ``data/``：``config/``（路径、批任务清单与 QP 配置）、``storage/``（HDF5 示教与 JSON 证据）、
+  ``media/``（图像与视频导出）。
+* ``runtime/``：``robots/``（R1Pro 关节、动作映射与运动学）、``sim/``（会话、轨迹源与步进）。
+* ``evaluation/``：只读已落盘数组的离线接触语义与判定编码。
+* ``tasks/``：按任务实现存档布局，命令行入口在显式注册表登记。
 
-第一代主管道与位置扫描状态机（原 ``flows/``）已随旧入口于 2026-11-27 归档到
-``deprecated/legacy_close_drawer_pipeline_20261127/``，活跃代码不得再导入它们。
+第一代主管道与位置扫描状态机（原 ``flows/``）已于 2026-11-27 归档；关抽屉任务纵切
+（``tasks/close_drawer``、场景访问与恢复、初态更新、综合验收、任务清单与插件契约）已于
+2026-12-03 归档，两批都在 ``deprecated/legacy_close_drawer_pipeline_20261127/``，活跃代码不得再导入它们。
 
-已保存 ``states`` 数组由 ``data/storage/scene_snapshots`` 统一读取。早期 A/B/C 组台架自检的
-适配器与房间级搬运实验等历史模块同样归档在仓库根的 ``deprecated/``，不参与运行。
+早期 A/B/C 组台架自检的适配器与房间级搬运实验等历史模块同样归档在仓库根的 ``deprecated/``，不参与运行。
 
 这一层不读命令行参数，也不决定退出码；入口在 ``scripts/``。
 """

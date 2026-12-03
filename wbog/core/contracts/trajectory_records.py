@@ -7,12 +7,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Mapping, Protocol, runtime_checkable
+from typing import Any, Mapping, Protocol, runtime_checkable
 
 import numpy as np
-
-if TYPE_CHECKING:
-    from wbog.core.contracts.task_hooks import TaskAssessment, TaskSample
 
 
 class TrajectoryFormatError(ValueError):
@@ -27,6 +24,70 @@ END_EFFECTOR_ORDER = ("left", "right")
 
 #: 数组长度归属。``state`` 为 N+1 项，``action`` 为 N 项。
 LENGTH_BASES = ("state", "action")
+
+#: 轨迹种类，决定任务样本的字段集合与长度归属。
+RUN_KINDS = ("source", "generation", "replay")
+
+
+@dataclass(frozen=True)
+class TaskSample:
+    """某一时刻的任务状态。
+
+    属性:
+      · arrays: 任务数组名到固定形状数值的映射。形状在一次运行内不得变化；各字段的形状尾由 ``TaskArtifactLayout.describe_array_fields`` 声明。
+      · predicates: 谓词名到布尔值的映射，例如抽屉是否 ``Open``。
+      · contact_events: 可 JSON 序列化的接触事件元组。源回放查整柜、生成与回放查运动 link，两者语义不同，不能在这一层统一。
+
+    本类型不含 OmniGibson 句柄，可跨进程传递与落盘。``frozen`` 只禁止字段重绑定，内部数组与字典仍可被持有者改；消费者不得修改借入数据，实现若要强制只读须自行复制并单独测试。
+    """
+
+    arrays: Mapping[str, np.ndarray]
+    predicates: Mapping[str, bool] = field(default_factory=dict)
+    contact_events: tuple[Mapping[str, object], ...] = ()
+
+
+@dataclass(frozen=True)
+class MetricColumn:
+    """扫描汇总里的一列指标。
+
+    属性:
+      · column: 汇总表列名。
+      · unit: 单位，纯量写 ``-``。
+      · metric_key: 在 ``TaskAssessment.metrics`` 里取值的键名。
+      · description: 中文说明，写进报告表头。
+
+    读取方按键名取值，不解析任意表达式，也不对整个报告猜路径。
+    """
+
+    column: str
+    unit: str
+    metric_key: str
+    description: str
+
+
+@dataclass(frozen=True)
+class TaskAssessment:
+    """一段轨迹的任务级判定结果。
+
+    属性:
+      · criterion_id: 判据标识，由任务自己的判定器定义，通用层只透传不改写。
+      · passed: 任务判据是否通过。
+      · subtask_success: 子任务是否完成，与 ``passed`` 分别保留。
+      · checks: 逐项布尔检查。
+      · thresholds: 本次实际使用的阈值，单位随判据定义。
+      · metrics: 指标名到数值的映射，单位由 ``MetricColumn`` 声明。
+      · detail: 更细的结果（接触段、子窗口等），必须可 JSON 序列化。
+
+    本类型由任务判定器产出，写文件由 ``TaskArtifactLayout.encode_task_assessment`` 负责。
+    """
+
+    criterion_id: str
+    passed: bool
+    subtask_success: bool
+    checks: Mapping[str, bool]
+    thresholds: Mapping[str, float]
+    metrics: Mapping[str, float]
+    detail: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

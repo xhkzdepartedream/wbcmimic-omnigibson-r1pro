@@ -23,11 +23,11 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
         code = textwrap.dedent("""
             import sys
             import wbog.runtime.sim
-            import wbog.runtime.sim.omnigibson_session
+            import wbog.runtime.sim.environment
             import wbog.runtime.sim.r1pro_robot_runtime
-            import wbog.runtime.sim.omnigibson_scene_access
-            import wbog.runtime.sim.behavior_scene_restore
-            import wbog.runtime.sim.initial_state_updates
+            import wbog.runtime.sim.scene_probe
+            import wbog.runtime.sim.scene_probe
+            import wbog.runtime.sim.trajectory_source
             bad = [name for name in sys.modules if name == 'omnigibson' or name.startswith('omnigibson.')
                    or name == 'torch' or name.startswith('torch.')]
             assert not bad, bad
@@ -44,7 +44,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
 
         失败行为: 断言不成立时抛 AssertionError。
         """
-        from wbog.runtime.sim.omnigibson_session import step_environment_action
+        from wbog.runtime.sim.environment import step_environment_action
 
         class Session:
             torch = None
@@ -57,7 +57,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
 
         失败行为: 断言不成立时抛 AssertionError。
         """
-        from wbog.runtime.sim.omnigibson_session import SimulationSession
+        from wbog.runtime.sim.environment import SimulationSession
 
         session = SimulationSession(og="og", env="env", robot="robot", torch="torch", config={})
         self.assertEqual(session.robot, "robot")
@@ -73,7 +73,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
             import sys
             from pathlib import Path
             sys.path.insert(0, str(Path.cwd()))
-            from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown
+            from wbog.runtime.sim.environment import safe_simulation_shutdown
             class Og:
                 def shutdown(self):
                     os._exit(0)
@@ -97,7 +97,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
             import sys
             from pathlib import Path
             sys.path.insert(0, str(Path.cwd()))
-            from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown
+            from wbog.runtime.sim.environment import safe_simulation_shutdown
             class Og:
                 def shutdown(self):
                     return None
@@ -120,7 +120,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
             import sys
             from pathlib import Path
             sys.path.insert(0, str(Path.cwd()))
-            from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown
+            from wbog.runtime.sim.environment import safe_simulation_shutdown
             class Og:
                 def shutdown(self):
                     raise RuntimeError('shutdown_failure_marker')
@@ -140,7 +140,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
 
         失败行为: 断言不成立时抛 AssertionError。
         """
-        from wbog.runtime.sim.omnigibson_session import (
+        from wbog.runtime.sim.environment import (
             SimulationSession,
             close_simulation_session,
         )
@@ -163,7 +163,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
             import sys
             from pathlib import Path
             sys.path.insert(0, str(Path.cwd()))
-            from wbog.runtime.sim.omnigibson_session import safe_simulation_shutdown
+            from wbog.runtime.sim.environment import safe_simulation_shutdown
             class Og:
                 def shutdown(self):
                     sys.exit(0)
@@ -186,7 +186,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
             import sys
             from pathlib import Path
             sys.path.insert(0, str(Path.cwd()))
-            from wbog.runtime.sim.omnigibson_session import (
+            from wbog.runtime.sim.environment import (
                 SimulationSession, close_simulation_session,
             )
             class Og:
@@ -205,7 +205,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
 class RenderFlushTest(unittest.TestCase):
     def test_flush_calls_render_passes_times(self):
         """默认冲两次渲染；计数可调且返回实际次数。"""
-        from wbog.runtime.sim.omnigibson_session import flush_render_pipeline
+        from wbog.runtime.sim.environment import flush_render_pipeline
 
         calls: list[int] = []
 
@@ -223,7 +223,7 @@ class RenderFlushTest(unittest.TestCase):
 
     def test_flush_noop_without_render(self):
         """后端没有 render 接口时不做任何事，也不报错（纯物理路径）。"""
-        from wbog.runtime.sim.omnigibson_session import flush_render_pipeline
+        from wbog.runtime.sim.environment import flush_render_pipeline
 
         class _Og:
             sim = object()
@@ -234,7 +234,7 @@ class RenderFlushTest(unittest.TestCase):
 
     def test_flush_propagates_render_failure(self):
         """render 自身报错时原样抛出，不静默跳过。"""
-        from wbog.runtime.sim.omnigibson_session import flush_render_pipeline
+        from wbog.runtime.sim.environment import flush_render_pipeline
 
         class _Sim:
             def render(self):

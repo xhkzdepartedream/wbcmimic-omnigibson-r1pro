@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from wbog.tasks.pnp_lunchbox.setup import env as pnp_env
+from wbog.runtime.sim import camera_specs as cameras
 
 
 class _FakeRobot:
@@ -59,7 +59,7 @@ base_follow_camera:
   image_width: 540
   image_height: 540
 """, encoding="utf-8")
-            spec = pnp_env.pnp_camera_spec_from_config(str(path), "base_follow_camera")
+            spec = cameras.camera_spec_from_task_config(str(path), "base_follow_camera")
         self.assertEqual(spec["name"], "pnp_base_follow")
         self.assertEqual(spec["modalities"], ["rgb"])
         self.assertEqual(spec["pose_frame"], "parent")
@@ -82,7 +82,7 @@ base_follow_camera:
   image_height: 540
 """, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "image_width"):
-                pnp_env.pnp_camera_spec_from_config(str(path), "base_follow_camera")
+                cameras.camera_spec_from_task_config(str(path), "base_follow_camera")
 
     def test_build_environment_without_external_sensors(self):
         """HDF5 配置缺失 external_sensors 时，显式传入的相机仍进入环境配置。"""
@@ -103,7 +103,7 @@ base_follow_camera:
             "sensor_kwargs": {"image_width": 540, "image_height": 540},
             "modalities": ["rgb"],
         }
-        env = pnp_env.build_camera_only_environment(
+        env = cameras.build_camera_only_environment(
             {"robots": [{"name": "robot_r1"}], "env": {}}, spec, fake_environment)
         self.assertIs(env, fake_env)
         self.assertEqual(captured["config"]["env"]["external_sensors"], [spec])
@@ -116,16 +116,16 @@ base_follow_camera:
         mount0 = np.array([5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
         mount1 = np.array([5.15, 0.05, 0.0, 0.0, 0.0, np.sin(0.05), np.cos(0.05)])
         for mount in (mount0, mount1):
-            pnp_env.set_camera_pose_from_mount(sensor, mount, [-0.2, 0.6, 2.0],
+            cameras.set_camera_pose_from_mount(sensor, mount, [-0.2, 0.6, 2.0],
                                                [-0.193, 0.4163, 0.8062, -0.3734])
         self.assertEqual(len(sensor.pose_calls), 2)
         for position, orientation, frame in sensor.pose_calls:
             np.testing.assert_allclose(position, [-0.2, 0.6, 2.0])
             np.testing.assert_allclose(orientation, [-0.193, 0.4163, 0.8062, -0.3734])
             self.assertEqual(frame, "parent")
-        world0 = pnp_env.camera_world_pose_from_mount(
+        world0 = cameras.camera_world_pose_from_mount(
             base0, [-0.2, 0.6, 2.0], [-0.193, 0.4163, 0.8062, -0.3734])
-        world1 = pnp_env.camera_world_pose_from_mount(
+        world1 = cameras.camera_world_pose_from_mount(
             base1, [-0.2, 0.6, 2.0], [-0.193, 0.4163, 0.8062, -0.3734])
         self.assertGreater(np.linalg.norm(world1[:3, 3] - world0[:3, 3]), 0.05)
 

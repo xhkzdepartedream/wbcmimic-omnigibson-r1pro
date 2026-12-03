@@ -3,8 +3,8 @@ import unittest
 
 import numpy as np
 
-from wbog.tasks.pnp_lunchbox.execution.controller import build_delta_profile
-from wbog.tasks.pnp_lunchbox.candidates.screen import (
+from wbog.tasks.pnp_lunchbox.controller import build_delta_profile
+from wbog.tasks.pnp_lunchbox.screen import (
     _horizontal_distance,
     _pick_single,
     _select_fps,

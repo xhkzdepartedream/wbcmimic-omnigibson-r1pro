@@ -12,14 +12,14 @@ from pathlib import Path
 import numpy as np
 
 from wbog.data.storage import prefix_cache
-from wbog.tasks.pnp_lunchbox.setup.source_path import (
-    PnpSourcePath,
+from wbog.runtime.sim.trajectory_source import (
+    DecodedSourcePath,
     load_source_path_npz,
     save_source_path_npz,
 )
-from wbog.tasks.pnp_lunchbox.setup.source_prefix_cache import (
+from wbog.data.storage.prefix_cache import (
     SOURCE_NPZ_NAME,
-    build_fingerprint,
+    source_fingerprint,
     load_source_entry,
     store_source_entry,
 )
@@ -32,10 +32,10 @@ def _fake_hdf5(directory: str, name: str = "ep.hdf5", payload: bytes = b"episode
     return str(path)
 
 
-def _source_path(frames: int = 4) -> PnpSourcePath:
-    """构造一份字段齐全的小 ``PnpSourcePath``。"""
+def _source_path(frames: int = 4) -> DecodedSourcePath:
+    """构造一份字段齐全的小 ``DecodedSourcePath``。"""
     steps = frames
-    return PnpSourcePath(
+    return DecodedSourcePath(
         actions=np.arange(steps * 23, dtype=np.float32).reshape(steps, 23),
         targets=np.arange(steps * 2 * 4 * 4, dtype=np.float32).reshape(steps, 2, 4, 4),
         targets_before=np.zeros((steps, 2, 4, 4), dtype=np.float32),
@@ -68,13 +68,13 @@ class PrefixCacheTests(unittest.TestCase):
             base = dict(hdf5_path=hdf5, start=400, end=1190, active_arm="left",
                         object_name="packing_box_210", box_name="packing_box_210",
                         source_mode="hdf5_states")
-            digest = build_fingerprint(**base)
-            self.assertEqual(digest, build_fingerprint(**base))
-            self.assertNotEqual(digest, build_fingerprint(**{**base, "start": 401}))
-            self.assertNotEqual(digest, build_fingerprint(**{**base, "active_arm": "right"}))
+            digest = source_fingerprint(**base)
+            self.assertEqual(digest, source_fingerprint(**base))
+            self.assertNotEqual(digest, source_fingerprint(**{**base, "start": 401}))
+            self.assertNotEqual(digest, source_fingerprint(**{**base, "active_arm": "right"}))
             Path(hdf5).write_bytes(b"episode-2")
             os.utime(hdf5, (1_700_000_000, 1_700_000_000))
-            self.assertNotEqual(digest, build_fingerprint(**base))
+            self.assertNotEqual(digest, source_fingerprint(**base))
 
     def test_source_entry_roundtrip_keeps_none_sentinels(self):
         """源路径往返后数组一致，``None`` 哨兵不被写成 0。

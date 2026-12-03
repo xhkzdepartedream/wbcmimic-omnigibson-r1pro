@@ -1,28 +1,20 @@
-"""PnP 增广共用环境构建：按 HDF5 自带 config + 官方 schema 对齐建物理环境。
+"""相机规格：任务 YAML 机位解析、挂载路径推导与视角数学。
 
-负责 OmniGibson 环境创建与外部相机装配：世界系展示相机（``review_camera``）
-与随底盘相机（``base_follow_camera``）都在此处解析、挂载与取句柄。
+承接两类相机：固定在世界的展示相机（``review_camera``）与随底盘运动的机位
+（``base_follow_camera`` 等），外加把注视方向转成四元数的两个工具函数。
+机位块是否含 ``mount`` 字段决定它是随动还是固定，两种口径共用同一份 YAML 书写方式。
+
+设计口径:
+  · 相机朝向数学统一复用 ``wbog.core.geometry.rigid_transforms``，不复制实现。
+  · 挂载路径按任务 YAML/HDF5 里的实际机器人类型与名字推导，不含单任务实体名。
+  · 只有 ``build_camera_only_environment`` 会建环境（且惰性导入 ``omnigibson``），
+    其余函数是纯计算或纯 YAML 读取，离线可测。
 """
 from __future__ import annotations
 
-import json
-import os
-import sys
-from dataclasses import dataclass
+import numpy as np
 
-import h5py
-
-sys.path.insert(0, "/home/binjie/BEHAVIOR-1K/OmniGibson/scripts/learning")
-import replay_obs as RO  # noqa: E402
-
-from omnigibson.envs import Environment  # noqa: E402
-from omnigibson.envs.data_wrapper import (  # noqa: E402
-    _add_recorded_non_kin_states_to_scene_file,
-    _align_scene_object_states_with_recorded_schema,
-)
-from omnigibson.utils.data_utils import merge_scene_files  # noqa: E402
-
-from wbog.core.observability.phase_profile import phase  # noqa: E402
+from wbog.core.geometry.rigid_transforms import matrix_to_quaternion_wxyz
 
 
 CAMERA_ALIASES: dict[str, str] = {
@@ -32,7 +24,7 @@ CAMERA_ALIASES: dict[str, str] = {
 }
 
 
-def pnp_review_camera_from_config(task_config_path: str, camera_key: str = "review_camera") -> dict:
+def review_camera_from_task_config(task_config_path: str, camera_key: str = "review_camera") -> dict:
     """从任务 YAML 读取固定世界系展示相机；不依赖任何运行产物。"""
     import yaml
 
@@ -57,7 +49,7 @@ def pnp_review_camera_from_config(task_config_path: str, camera_key: str = "revi
     }
 
 
-def resolve_pnp_camera_from_config(
+def resolve_camera_from_task_config(
     task_config_path: str,
     selection: str = "base",
     robot_configs: list[dict] | None = None,
@@ -86,8 +78,8 @@ def resolve_pnp_camera_from_config(
         raise ValueError(f"任务配置 {task_config_path} 未找到机位 {selection!r}（解析为 {key!r}）；可用机位: {available}")
     spec_block = config[key]
     if "mount" in spec_block:
-        return pnp_camera_spec_from_config(task_config_path, camera_key=key, robot_configs=robot_configs), key, "mount"
-    return pnp_review_camera_from_config(task_config_path, camera_key=key), key, "world"
+        return camera_spec_from_task_config(task_config_path, camera_key=key, robot_configs=robot_configs), key, "mount"
+    return review_camera_from_task_config(task_config_path, camera_key=key), key, "world"
 
 
 def _resolve_mount_prim_path(robot_configs: list[dict], mount: str, camera_name: str) -> str:
@@ -116,7 +108,7 @@ def _resolve_mount_prim_path(robot_configs: list[dict], mount: str, camera_name:
     return f"/{prefix}/{mount}/{camera_name}"
 
 
-def pnp_camera_spec_from_config(
+def camera_spec_from_task_config(
     task_config_path: str,
     camera_key: str = "base_follow_camera",
     robot_configs: list[dict] | None = None,
@@ -269,144 +261,56 @@ def camera_world_pose_from_mount(mount_world_pose, position, orientation):
     return transform
 
 
-@dataclass(frozen=True)
-class PnpEnvironmentConfig:
-    """建环境所需的配置与派生标识。
-
-    字段:
-      · config: 已改写好、可直接传给 ``Environment(configs=...)`` 的字典。
-      · task_id: 由 HDF5 demo id 反推的任务标识。
-      · task_name: 任务名。
-      · recorded_scene: HDF5 里记录的原始场景字典，供 schema 对齐使用。
-    """
-
-    config: dict
-    task_id: str
-    task_name: str
-    recorded_scene: dict
-
-
-def build_environment_config(hdf5_path: str, review_camera: dict | None = None, camera_specs: list[dict] | None = None):
-    """按 HDF5 自带 config 与官方 schema 装配好建环境配置（不创建仿真）。
+def look_at_quat_wxyz(
+    eye, target, up=(0.0, 0.0, 1.0)
+) -> np.ndarray:
+    """计算 OmniGibson VisionSensor 所用的相机朝向四元数。
 
     输入:
-      · hdf5_path: BEHAVIOR 示范 HDF5，含 ``data`` 的 config 与 scene_file 属性。
-      · review_camera: 旧式单个/多个相机配置，``camera_specs`` 为 None 时生效。
-      · camera_specs: 项目 YAML 解析出的相机列表；``[]`` 表示纯物理零渲染。
-    输出:
-      · ``PnpEnvironmentConfig``，含 config 字典、任务标识、任务名与录制场景字典。
+      · eye: 相机位置，形状 (3,)。
+      · target: 注视目标位置，形状 (3,)。
+      · up: 参考上方向，形状 (3,)。
+    输出: 返回 (w, x, y, z) 次序的四元数，约定与旧 ``look_at_quat_wxyz`` 完全一致。
     失败行为:
-      · HDF5 缺字段或场景合并失败时向上抛出。
-    说明:
-      · 拆出本函数是为了让配置装配可离线单测，也便于分段实测冷启动耗时。
+      · eye 与 target 重合导致视线为零向量时向上抛出 ``ZeroDivisionError``；
+        up 与视线平行时按旧语义取 ``(1, 0, 0)`` 作为 x 轴。
     """
-    with phase("pnp_env.hdf5_config"):
-        with h5py.File(hdf5_path, "r") as f:
-            config = json.loads(f["data"].attrs["config"])
-            recorded_scene = json.loads(f["data"].attrs["scene_file"])
-    demo_id = int(os.path.basename(hdf5_path).split("_")[-1].split(".")[0])
-    task_id = RO._infer_task_id_from_demo_id(demo_id)
-    task_name = RO._get_task_name_from_task_id(task_id)
-    scene_model = RO._load_challenge_available_tasks()[task_name][0]["scene_model"]
-    full_scene = RO._find_full_scene_file(task_name, scene_model)
-    rooms = RO._load_room_instances(task_name)
-
-    with phase("pnp_env.scene_merge"):
-        merged = merge_scene_files(
-            scene_a=json.load(open(full_scene, encoding="utf-8")),
-            scene_b=recorded_scene,
-            keep_robot_from="b",
-        )
-        _add_recorded_non_kin_states_to_scene_file(scene_file=merged, recorded_scene_files=[recorded_scene])
-
-    with phase("pnp_env.config_rewrite"):
-        config = _rewrite_config_for_environment(
-            config, merged=merged, rooms=rooms, review_camera=review_camera, camera_specs=camera_specs)
-    return PnpEnvironmentConfig(
-        config=config, task_id=task_id, task_name=task_name, recorded_scene=recorded_scene)
+    eye_array = np.asarray(eye, dtype=np.float64)
+    target_array = np.asarray(target, dtype=np.float64)
+    up_array = np.asarray(up, dtype=np.float64)
+    z = target_array - eye_array
+    z = z / np.linalg.norm(z)
+    x = np.cross(z, up_array)
+    if np.linalg.norm(x) < 1e-9:
+        x = np.array([1.0, 0.0, 0.0])
+    x = x / np.linalg.norm(x)
+    y = np.cross(z, x)
+    rotation = np.stack([x, y, z], axis=1)
+    return matrix_to_quaternion_wxyz(rotation)
 
 
-def _rewrite_config_for_environment(
-    config: dict,
-    *,
-    merged: dict,
-    rooms: list,
-    review_camera: dict | None,
-    camera_specs: list[dict] | None,
-) -> dict:
-    """把官方 config 改写成本仓的纯物理/相机口径（原地修改后返回）。
+def usd_look_at_quat_wxyz(
+    eye, target, up=(0.0, 0.0, 1.0)
+) -> np.ndarray:
+    """计算 USD 相机 prim 的朝向四元数。
 
     输入:
-      · config: HDF5 自带 config 字典。
-      · merged: 合并后的场景字典。
-      · rooms: 需要加载的房间实例列表。
-      · review_camera: 旧式相机配置。
-      · camera_specs: 项目 YAML 相机列表；``[]`` 表示不挂任何相机。
-    输出:
-      · 同一个 config 字典（原地修改）。
+      · eye: 相机位置，形状 (3,)。
+      · target: 注视目标位置，形状 (3,)。
+      · up: 参考上方向，形状 (3,)。
+    输出: 返回 (w, x, y, z) 次序的四元数，约定与旧 ``usd_look_at_quat_wxyz`` 完全一致。
     失败行为:
-      · 相机挂载路径解析失败时向上抛出 ``ValueError``。
+      · eye 与 target 重合导致视线为零向量时向上抛出 ``ZeroDivisionError``；
+        up 与视线平行时按旧语义退化处理。
     """
-    config["scene"]["scene_file"] = merged
-    config["scene"]["load_room_types"] = None
-    config["scene"]["load_room_instances"] = rooms
-    config["objects"] = []
-    config["env"]["flatten_obs_space"] = True
-    config["task"]["include_obs"] = False
-    if config["task"]["type"] == "BehaviorTask":
-        config["task"]["online_object_sampling"] = False
-        config["task"]["use_presampled_robot_pose"] = False
-    for robot_cfg in config["robots"]:
-        robot_cfg["obs_modalities"] = []
-        robot_cfg["sensor_config"] = {}
-    # 外部相机默认 modalities=[]，显式打开 rgb 以便导出关键帧。
-    # camera_specs=[] 是纯物理零渲染模式，必须清空 HDF5 config 中的相机配置。
-    if camera_specs == []:
-        config["env"]["external_sensors"] = []
-    for sensor_cfg in config["env"].get("external_sensors") or []:
-        if not sensor_cfg.get("modalities"):
-            sensor_cfg["modalities"] = ["rgb"]
-    if camera_specs:
-        # 项目 YAML 的相机优先；按 HDF5 实际机器人类型与名字改写挂载路径。
-        cameras = [dict(spec) for spec in camera_specs]
-        for spec in cameras:
-            relative = spec.get("relative_prim_path", "")
-            if relative.startswith("/base_link/"):
-                spec["relative_prim_path"] = _resolve_mount_prim_path(
-                    config.get("robots") or [], "base_link", relative.split("/")[-1])
-        config["env"]["external_sensors"] = cameras
-    elif review_camera is not None:
-        cameras = review_camera if isinstance(review_camera, list) else [review_camera]
-        config["env"]["external_sensors"] = cameras
-    return config
-
-
-def build_environment(hdf5_path: str, review_camera: dict | None = None, camera_specs: list[dict] | None = None):
-    """按 HDF5 自带 config + 官方 schema 对齐建物理环境（控制器启用，30/120 Hz）。
-
-    输入:
-      · hdf5_path: BEHAVIOR 示范 HDF5，含 ``data`` 的 config 与 scene_file 属性。
-      · review_camera: 旧式单个/多个相机配置，``camera_specs`` 为 None 时生效。
-      · camera_specs: 项目 YAML 解析出的相机列表；``[]`` 表示纯物理零渲染。
-    输出:
-      · (env, task_id, task_name, recorded_scene)。
-    失败行为:
-      · HDF5 缺字段或场景合并失败时向上抛出；仿真内部异常原样透传。
-    说明:
-      · 分段计时由 ``WBOG_PHASE_PROFILE`` 开关控制，关闭时无额外开销。
-    """
-    built = build_environment_config(hdf5_path, review_camera=review_camera, camera_specs=camera_specs)
-    with phase("pnp_env.environment_init"):
-        env = Environment(configs=built.config)
-    with phase("pnp_env.schema_align"):
-        _align_scene_object_states_with_recorded_schema(
-            scene=env.scene, recorded_scene_file=built.recorded_scene)
-    return env, built.task_id, built.task_name, built.recorded_scene
-
-
-def external_cameras(env):
-    """返回全部可用外部相机（名称 -> 传感器），失败返回空字典。"""
-    try:
-        return {n: s for n, s in env._external_sensors[0].items() if s is not None}
-    except Exception:  # noqa: BLE001 - 相机是可选诊断能力
-        return {}
+    eye_array = np.asarray(eye, dtype=np.float64)
+    target_array = np.asarray(target, dtype=np.float64)
+    up_array = np.asarray(up, dtype=np.float64)
+    z = np.asarray(eye_array - target_array, dtype=np.float64)
+    z = z / np.linalg.norm(z)
+    x = np.cross(up_array, z)
+    if np.linalg.norm(x) < 1e-9:
+        x = np.array([1.0, 0.0, 0.0])
+    x = x / np.linalg.norm(x)
+    y = np.cross(z, x)
+    return matrix_to_quaternion_wxyz(np.stack([x, y, z], axis=1))

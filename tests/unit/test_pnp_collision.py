@@ -6,20 +6,22 @@ import unittest
 
 import numpy as np
 
-import wbog.tasks.pnp_lunchbox.execution.controller as flow
-from wbog.tasks.pnp_lunchbox.assessment.collision import (
+import wbog.tasks.pnp_lunchbox.controller as flow
+from wbog.tasks.pnp_lunchbox.collision import (
     assess_run_collisions,
     obb_from_aabb,
     obb_from_pose,
     obb_intersects,
     open_top_box_walls,
 )
-from wbog.tasks.pnp_lunchbox.candidates.screen import (
+from wbog.tasks.pnp_lunchbox.screen import (
     _sweep_poses_hit_any,
     _two_stage_hit,
     delta_profile,
 )
-from wbog.tasks.pnp_lunchbox import PnpSourcePath, run_controller_trajectory
+from wbog.runtime.sim.trajectory_source import DecodedSourcePath
+from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
+from wbog.tasks.pnp_lunchbox.controller import run_controller_trajectory
 
 
 def _pose(position, rotation=None):
@@ -288,7 +290,7 @@ def _source(count=7):
     """构造右手目标偏离实测 1 m 的源路径，确保等待逻辑可数。"""
     targets = np.repeat(np.eye(4)[None, None], count, axis=0).repeat(2, axis=1)
     targets[:, 1, 0, 3] = 1.0
-    return PnpSourcePath(
+    return DecodedSourcePath(
         actions=np.zeros((count, 23)), targets=targets,
         targets_before=targets.copy(), targets_after=targets.copy(),
         measured_eef=np.repeat(np.eye(4)[None, None], count, axis=0).repeat(2, axis=1),
@@ -324,8 +326,7 @@ class ControllerContactProbeTest(unittest.TestCase):
             record = run_controller_trajectory(
                 env, _Runtime(), source, source.targets, run_dir,
                 "club_sandwich_209", "packing_box_210", cameras=None,
-                wait_steps=3, cap_base_linear=0.35, base_weight=0.01,
-                contact_probe=probe)
+                execution_config=ExecutionConfig(wait_steps=3), contact_probe=probe)
             with np.load(f"{run_dir}/trajectory.npz") as data:
                 arrays = {key: data[key].copy() for key in data.files}
             with open(f"{run_dir}/contacts.json", encoding="utf-8") as handle:
@@ -686,7 +687,7 @@ class SameBodyAssessTest(unittest.TestCase):
 
     def test_cli_arguments_are_forwarded(self):
         """--object-name/--box-name/--same-body 能透传到判定结果。"""
-        from wbog.tasks.pnp_lunchbox.assessment.collision import assess_with_overrides
+        from wbog.tasks.pnp_lunchbox.collision import assess_with_overrides
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, box_contact=[True] + [False] * 9,
                        contacts_events=[{"step": 0, "pairs": {

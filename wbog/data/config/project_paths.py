@@ -4,10 +4,10 @@
 ``RUNS`` / ``CONFIGS`` / ``TESTS`` / ``DOCS`` / ``RETAINED`` / ``CHECK_*``）以及一个
 ``make_run_dir`` 预留入口；根目录由本文件位置推导，不依赖进程工作目录。
 
-episode 数据文件、视频文件、视频起始秒与保留区成果入口不再由 Python 常量给出，
-统一由 ``configs/seeds/*.yaml`` 与调用方显式默认值承载，见
-``wbog.data.config.seed_manifest.load_seed_manifest``。显式平台根可通过
-``resolve_project_paths`` 的 ``project_root`` 参数覆盖，便于数据集挂载到其它位置。
+episode 数据文件、视频文件与视频起始秒不再由 Python 常量给出，统一由调用方显式传入；
+读种子清单的旧入口已随关抽屉纵切归档，见
+``deprecated/legacy_close_drawer_pipeline_20261127/wbog/data/config/seed_manifest.py``。
+显式平台根可通过 ``resolve_project_paths`` 的 ``project_root`` 参数覆盖，便于数据集挂载到其它位置。
 """
 from __future__ import annotations
 

@@ -15,8 +15,6 @@ from wbog.runtime.sim.trajectory_source import (
     load_source_path_npz,
     save_source_path_npz,
 )
-from wbog.tasks.pnp_lunchbox.setup import phases as pnp_phases
-from wbog.tasks.pnp_lunchbox.setup import source_path as pnp_source_path
 
 
 class GraspEdgeTrackerTests(unittest.TestCase):
@@ -95,13 +93,6 @@ class SourcePathRoundTripTests(unittest.TestCase):
         self.assertEqual((restored.close_start, restored.release_start), (1, None))
         self.assertEqual(restored.decode_errors, {})
 
-    def test_task_module_aliases_are_same_objects(self):
-        """任务层保留的公开名必须指向通用层同一实现，不能各留一份。"""
-        self.assertIs(pnp_source_path.PnpSourcePath, DecodedSourcePath)
-        self.assertIs(pnp_source_path.save_source_path_npz, save_source_path_npz)
-        self.assertIs(pnp_source_path.load_source_path_npz, load_source_path_npz)
-        self.assertIs(pnp_phases.detect_phase_steps, trajectory_source.detect_phase_steps)
-
 
 class PhaseStepForwardingTests(unittest.TestCase):
     """阶段检测下沉后仍能通过任务层导出名工作。"""
@@ -110,7 +101,7 @@ class PhaseStepForwardingTests(unittest.TestCase):
         """闭爪 → 挂上 → 开爪 三边界按首帧给出。"""
         gripper = np.array([[1.0, 1.0], [1.0, -1.0], [1.0, -1.0], [1.0, 1.0]])
         held = np.array([False, False, True, True])
-        self.assertEqual(pnp_phases.detect_phase_steps(gripper, held, active_arm="right"),
+        self.assertEqual(trajectory_source.detect_phase_steps(gripper, held, active_arm="right"),
                          (1, 2, 3))
 
     def test_rejects_unknown_arm(self):
@@ -118,7 +109,7 @@ class PhaseStepForwardingTests(unittest.TestCase):
         gripper = np.array([[1.0, 1.0], [-1.0, 1.0]])
         held = np.array([False, True])
         with self.assertRaises(ValueError):
-            pnp_phases.detect_phase_steps(gripper, held, active_arm="middle")
+            trajectory_source.detect_phase_steps(gripper, held, active_arm="middle")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ from __future__ import annotations
 import queue
 import threading
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 
 def save_rgb_frame(path: str | Path, rgb: Any) -> Path:
@@ -162,12 +162,15 @@ def save_camera_frames_async(
     run_dir: str | Path,
     step: int,
     cameras: Mapping[str, Any],
-    writer: AsyncFrameWriter,
+    writer: AsyncFrameWriter | None = None,
 ) -> list[str]:
     """与 ``save_camera_frames`` 同语义，但把写盘提交给 ``writer``。
 
+    输入: writer 为后台写盘线程；缺省 ``None`` 时退化为同步写盘（便于离线与单测）。
     失败行为: 取帧失败记录到错误列表；后台写盘失败由 ``writer.flush()`` 回抛。
     """
+    if writer is None:
+        return save_camera_frames(run_dir, step, cameras)
     errors = []
     for cam_name, camera in cameras.items():
         try:
@@ -181,6 +184,33 @@ def save_camera_frames_async(
         except Exception as exc:  # noqa: BLE001 - 后台失败必须可见
             errors.append(f"step {step} {cam_name}: {exc!r}")
     return errors
+
+
+class AsyncFrameSink:
+    """帧写入端：把「取帧 + PNG 编码 + 异步写盘」收成 ``submit``/``finish`` 两个动作。
+
+    执行内核只依赖这两个动作，不必知道 PNG 编码、队列与后台线程的存在。
+    输入: frame_fn 为取帧落盘函数（缺省 ``save_camera_frames_async``），queue_size 为队列容量。
+    输出: ``submit`` 返回本步的取帧错误列表；``finish`` 排空队列并回抛后台写盘异常。
+    失败行为: 后台写盘异常在 ``submit``/``finish`` 时抛出（与 ``AsyncFrameWriter`` 同语义）。
+    """
+
+    def __init__(
+        self,
+        frame_fn: Callable[..., list[str]] | None = None,
+        *,
+        queue_size: int = 32,
+    ) -> None:
+        self._frame_fn = frame_fn or save_camera_frames_async
+        self._writer = AsyncFrameWriter(queue_size=queue_size)
+
+    def submit(self, run_dir: str | Path, step: int, cameras: Mapping[str, Any]) -> list[str]:
+        """为一步提交全部机位的帧，返回取帧侧的失败描述。"""
+        return list(self._frame_fn(run_dir, step, cameras, self._writer))
+
+    def finish(self) -> None:
+        """等待队列排空；后台写盘异常在此回抛。"""
+        self._writer.flush()
 
 
 def frame_pattern_for_first_file(path: str | Path) -> str:
