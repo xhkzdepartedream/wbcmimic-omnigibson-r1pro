@@ -291,7 +291,8 @@ class TaskRegistryCliTests(unittest.TestCase):
         输出: 两个列表都只含已接入的任务。
         失败行为: 断言不成立时由 assert 抛 AssertionError。
         """
-        self.assertEqual(task_registry.registered_run_tasks(), (TASK_ID,))
+        # 执行侧会被持续扩展（r05_dishwasher 等），故断言包含而非全等；评估侧当前只有 PnP。
+        self.assertIn(TASK_ID, task_registry.registered_run_tasks())
         self.assertEqual(task_registry.registered_assess_tasks(), (TASK_ID,))
         self.assertTrue(callable(task_registry.task_run_entry(TASK_ID)))
         self.assertTrue(callable(task_registry.task_assess_entry(TASK_ID)))
