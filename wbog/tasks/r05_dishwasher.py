@@ -415,6 +415,45 @@ def place_target_margin(env: Any, goal_xy: Sequence[float], counter_name: str = 
     return float(np.min(np.concatenate([point - low[:2], high[:2] - point])))
 
 
+def fit_place_delta(
+    delta: Sequence[float],
+    reference_xy: Sequence[float],
+    low_xy: Sequence[float],
+    high_xy: Sequence[float],
+    *,
+    keep_margin_m: float = 0.05,
+) -> tuple[np.ndarray, float]:
+    """把期望落点偏移按台面余量等比收缩，保证落点留在台面内并留足边距。
+
+    录制里的 ``object_pose`` 在该资产上是全零（C2 流水线未记录物体位姿），因此“落点”只能以
+    场景里盘子的实数位置为参照；台面尺寸又随家具变化，故不硬编码偏移量，而是按可用余量缩放。
+
+    输入: delta: 期望偏移 (dx, dy, dz)；reference_xy: 参照点（盘子实测 xy）；
+        low_xy/high_xy: 台面 AABB 的 xy 边界；keep_margin_m: 收缩后要保留的最小边距。
+    输出: ``(applied_delta, scale)``，``scale`` 为实际缩放比例（1.0 表示未收缩）。
+    失败行为: delta 形状非法时抛 ``ValueError``。
+    """
+    vector = np.asarray(delta, dtype=np.float64)
+    if vector.shape != (3,):
+        raise ValueError("place_delta 必须是形状 (3,) 的平移向量")
+    ref = np.asarray(reference_xy, dtype=np.float64)[:2]
+    low = np.asarray(low_xy, dtype=np.float64)[:2]
+    high = np.asarray(high_xy, dtype=np.float64)[:2]
+    scale = 1.0
+    for axis in range(2):
+        want = float(vector[axis])
+        if want == 0.0:
+            continue
+        room = (high[axis] - ref[axis] - keep_margin_m) if want > 0 else \
+            (ref[axis] - low[axis] - keep_margin_m)
+        room = max(0.0, float(room))
+        if abs(want) > room:
+            scale = min(scale, room / abs(want))
+    applied = vector.copy()
+    applied[:2] *= scale
+    return applied, scale
+
+
 def run_suite(
     suite: Sequence[Perturbation],
     *,
@@ -468,6 +507,11 @@ def run_suite(
         if not rack_check["passed"]:
             raise RuntimeError(f"搁架校验失败: dz={rack_check['dz_m']:.5f} m")
         session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
+        raw_position = plate.get_position()
+        if hasattr(raw_position, "detach"):
+            raw_position = raw_position.detach().cpu().numpy()
+        reference_xy = np.asarray(raw_position, dtype=np.float64).reshape(-1)[:2]
+        summary["reference_object_xy"] = [float(v) for v in reference_xy]
         execution, obstacles = build_execution_config(
             env, runtime, source, qp_config=qp_config, active_arm=active_arm)
         summary["obstacles"] = obstacles
@@ -482,12 +526,22 @@ def run_suite(
                 write_json(os.path.join(track_dir, "record.json"), record)
                 summary["tracks"].append(record)
                 continue
-            targets = candidate_targets(source, item.place_delta_m)
-            goal_xy = np.asarray(source.object_pose[-1][:3, 3]) + np.asarray(item.place_delta_m)
+            box = aabb_min_max(_object(env, COUNTER_NAME).aabb)
+            if box is None:
+                raise ValueError(f"{COUNTER_NAME} 包围盒不可读")
+            counter_low, counter_high = box
+            applied_delta, scale = fit_place_delta(
+                item.place_delta_m, reference_xy, counter_low, counter_high)
+            record["place_delta_requested_m"] = [float(v) for v in item.place_delta_m]
+            record["place_delta_applied_m"] = applied_delta.tolist()
+            record["place_delta_scale"] = float(scale)
+            record["reference_object_xy"] = [float(v) for v in reference_xy]
+            targets = candidate_targets(source, applied_delta)
+            goal_xy = np.asarray([reference_xy[0], reference_xy[1], 0.0]) + applied_delta
             record["goal_object_pos"] = goal_xy.tolist()
             record["place_target_margin_m"] = place_target_margin(env, goal_xy[:2])
-            if record["place_target_margin_m"] <= 0.0:
-                record.update(status="PLACE_OUTSIDE_COUNTER", wbc=None)
+            if float(np.linalg.norm(applied_delta)) <= 1e-6:
+                record.update(status="NO_ROOM_FOR_PLACE_DELTA", wbc=None)
                 write_json(os.path.join(track_dir, "record.json"), record)
                 summary["tracks"].append(record)
                 continue

@@ -142,6 +142,36 @@ class TargetAndGateTest(unittest.TestCase):
         self.assertEqual(r05.gate_steps_for(source), ())
 
 
+class PlaceDeltaFitTest(unittest.TestCase):
+    """落点偏移按台面余量自适应收缩。"""
+
+    def test_no_scaling_when_room_is_ample(self):
+        applied, scale = r05.fit_place_delta((0.10, -0.10, 0.0), (6.0, 12.0),
+                                             (5.0, 10.0), (7.0, 14.0))
+        self.assertAlmostEqual(scale, 1.0)
+        np.testing.assert_allclose(applied, [0.10, -0.10, 0.0])
+
+    def test_scales_down_to_keep_margin(self):
+        applied, scale = r05.fit_place_delta((0.0, -0.30, 0.0), (6.0, 11.20),
+                                             (5.0, 11.00), (7.0, 13.50),
+                                             keep_margin_m=0.05)
+        self.assertLess(scale, 1.0)
+        self.assertAlmostEqual(float(applied[1]), -0.15, places=6)
+        self.assertAlmostEqual(float(applied[0]), 0.0)
+        # 收缩后必须仍在台面内并留足边距
+        self.assertGreaterEqual(11.20 + float(applied[1]), 11.00 + 0.05 - 1e-9)
+
+    def test_zero_delta_keeps_scale_one(self):
+        applied, scale = r05.fit_place_delta((0.0, 0.0, 0.0), (6.0, 12.0),
+                                             (5.0, 10.0), (7.0, 14.0))
+        self.assertEqual(scale, 1.0)
+        np.testing.assert_allclose(applied, [0.0, 0.0, 0.0])
+
+    def test_rejects_bad_shape(self):
+        with self.assertRaises(ValueError):
+            r05.fit_place_delta((0.1, 0.0), (6.0, 12.0), (5.0, 10.0), (7.0, 14.0))
+
+
 class CliAndRegistryTest(unittest.TestCase):
     """命令行契约与任务注册。"""
 
