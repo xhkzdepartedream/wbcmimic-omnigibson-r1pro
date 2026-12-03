@@ -444,12 +444,13 @@ def run_suite(
         substitute_missing_classes=bool(missing))
     summary: dict[str, Any] = {
         "recording": recording, "source_npz": source_npz,
-        "missing_object_classes": dict(missing), "state_load": load_info, "tracks": []}
+        "missing_object_classes": dict(missing), "tracks": []}
     with safe_simulation_shutdown(og):
         session = create_omnigibson_session(config)
         env = session.env
         runtime = R1ProRobotRuntime(session.og, env, session.robot, session.torch)
         load_info = load_recording_frame(session, recording, CLEAN_STATE_INDEX)
+        summary["state_load"] = load_info
         clean_state = session.og.sim.dump_state(serialized=False)
         plate = _object(env, PLATE_NAME)
         rack = install_rack(session.og, env, plate)
