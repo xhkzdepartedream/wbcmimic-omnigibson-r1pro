@@ -52,6 +52,78 @@ def imported_names(source: str) -> dict[str, set[str]]:
     return table
 
 
+def cross_task_imports(source: str, own_task: str) -> list[str]:
+    """返回源码中跨任务包的绝对导入模块名。
+
+    输入:
+      · source: 待解析源码；own_task: 该文件所属任务包名（``wbog/tasks/<own_task>/``）。
+    过程:
+      · 只看绝对导入；模块名形如 ``wbog.tasks.<name>...`` 时取 ``<name>``，
+        同任务与共享注册表 ``wbog.tasks.task_registry`` 放行，其余即为跨任务依赖。
+    输出:
+      · 命中的完整模块名列表；相对导入不参与判定。
+    """
+    hits: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            names = [node.module or ""]
+        else:
+            continue
+        for name in names:
+            parts = name.split(".")
+            if len(parts) < 3 or parts[0] != "wbog" or parts[1] != "tasks":
+                continue
+            if parts[2] == own_task or parts[2] == "task_registry":
+                continue
+            hits.append(name)
+    return hits
+
+
+def assessment_imports(source: str) -> list[str]:
+    """返回源码中指向同任务评估层（``assessment``）的导入模块名。
+
+    输入: source: 待解析源码（调用方限定为 ``wbog/tasks/*/execution/**``）。
+    过程:
+      · 绝对导入：模块名含 ``wbog.tasks.<task>.assessment`` 前缀即命中。
+      · 相对导入：``level >= 2`` 且模块名首段为 ``assessment``（即 ``..assessment`` 或更深）命中；
+        ``level == 1`` 指向执行包自身，不算。
+    输出: 命中的模块名（相对导入保留前导点）；无命中返回空列表。
+    """
+    hits: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            parts = module.split(".")
+            if node.level >= 2 and parts and parts[0] == "assessment":
+                hits.append("." * node.level + module)
+                continue
+            if node.level != 0:
+                continue
+            names = [module]
+        else:
+            continue
+        for name in names:
+            parts = name.split(".")
+            if len(parts) >= 4 and parts[:2] == ["wbog", "tasks"] and parts[3] == "assessment":
+                hits.append(name)
+    return hits
+
+
+def runtime_task_imports(source: str) -> list[str]:
+    """返回源码中导入任务层（``wbog.tasks``）的模块名。"""
+    hits: list[str] = []
+    for name in imported_names(source):
+        bare = name.lstrip(".")
+        if bare == "wbog.tasks" or bare.startswith("wbog.tasks."):
+            hits.append(name)
+    return hits
+
+
+
 class TestRepoHygiene(unittest.TestCase):
     """以纯静态检查守护仓库分层与测试文件命名。"""
 
@@ -97,6 +169,88 @@ class TestRepoHygiene(unittest.TestCase):
                 violations.append(f"{path.relative_to(REPO_ROOT)}: {name}")
 
         assert not violations, f"forbidden imports in wbog/tasks/: {violations}"
+
+    def test_tasks_never_cross_import_other_tasks(self):
+        """任务包之间不得互相导入，只能依赖通用层与共享注册表。
+
+        输入:
+          · ``wbog/tasks/<task>/**/*.py`` 全部源码，按路径取所属任务名。
+        过程:
+          · 先自测检查器（跨任务命中、同任务与 ``task_registry`` 放行、相对导入不参与），
+            再逐文件收集跨任务绝对导入。
+        输出:
+          · 无返回值；发现跨任务导入时断言失败。
+        """
+        self.assertEqual(
+            cross_task_imports("from wbog.tasks.other_task.setup import x", "pnp_lunchbox"),
+            ["wbog.tasks.other_task.setup"],
+        )
+        self.assertEqual(
+            cross_task_imports("from wbog.tasks.task_registry import X", "pnp_lunchbox"), [])
+        self.assertEqual(
+            cross_task_imports("from wbog.tasks.pnp_lunchbox.setup import x", "pnp_lunchbox"), [])
+        self.assertEqual(cross_task_imports("from . import sibling", "pnp_lunchbox"), [])
+
+        violations: list[str] = []
+        tasks_dir = REPO_ROOT / "wbog" / "tasks"
+        for path in tasks_dir.rglob("*.py"):
+            relative = path.relative_to(tasks_dir)
+            if len(relative.parts) < 2:
+                continue
+            for name in cross_task_imports(path.read_text(encoding="utf-8"), relative.parts[0]):
+                violations.append(f"{path.relative_to(REPO_ROOT)}: {name}")
+
+        assert not violations, f"cross-task imports in wbog/tasks/: {violations}"
+
+    def test_execution_never_imports_assessment(self):
+        """执行层不得反向依赖同任务评估层，评估只能由外层编排调用。
+
+        输入:
+          · ``wbog/tasks/*/execution/**/*.py`` 全部源码。
+        过程:
+          · 先自测检查器（``..assessment`` / ``...assessment`` / 绝对路径命中，
+            ``.._common`` 与通用层导入放行），再逐文件收集评估层导入。
+        输出:
+          · 无返回值；执行层导入 assessment 时断言失败。
+        """
+        self.assertEqual(
+            assessment_imports("from ..assessment.collision import x"),
+            ["..assessment.collision"],
+        )
+        self.assertEqual(assessment_imports("from ...assessment import y"), ["...assessment"])
+        self.assertEqual(
+            assessment_imports("from wbog.tasks.pnp_lunchbox.assessment.collision import x"),
+            ["wbog.tasks.pnp_lunchbox.assessment.collision"],
+        )
+        self.assertEqual(assessment_imports("from .._common import ARMS"), [])
+        self.assertEqual(assessment_imports("from . import helper"), [])
+        self.assertEqual(
+            assessment_imports("from wbog.runtime.sim.contact_sampling import x"), [])
+
+        violations: list[str] = []
+        for path in (REPO_ROOT / "wbog" / "tasks").glob("*/execution/**/*.py"):
+            for name in assessment_imports(path.read_text(encoding="utf-8")):
+                violations.append(f"{path.relative_to(REPO_ROOT)}: {name}")
+
+        assert not violations, f"execution imports assessment: {violations}"
+
+    def test_runtime_never_imports_tasks(self):
+        """仿真接入层不得反向依赖任务层（依赖方向固定为 core → data → runtime）。
+
+        输入:
+          · ``wbog/runtime/**/*.py`` 全部源码。
+        输出:
+          · 无返回值；发现 ``wbog.tasks`` 导入时断言失败。
+        """
+        self.assertEqual(runtime_task_imports("from wbog.tasks.x import y"), ["wbog.tasks.x"])
+        self.assertEqual(runtime_task_imports("from wbog.sim.contact_sampling import y"), [])
+
+        violations: list[str] = []
+        for path in (REPO_ROOT / "wbog" / "runtime").rglob("*.py"):
+            for name in runtime_task_imports(path.read_text(encoding="utf-8")):
+                violations.append(f"{path.relative_to(REPO_ROOT)}: {name}")
+
+        assert not violations, f"runtime imports tasks: {violations}"
 
     def test_behavior_scene_restore_uses_new_joint_module(self):
         """恢复模块的关节常量必须来自 r1pro_kinematics，且不得再导入已删除的旧 robot_model。

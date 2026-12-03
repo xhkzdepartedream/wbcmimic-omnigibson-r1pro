@@ -32,8 +32,13 @@ from wbog.evaluation.contact_semantics import (
     STAGE2_BOX_DISP_TOL_M,
     evaluate_two_stage_contact_semantics,
 )
+from wbog.runtime.sim.contact_sampling import (
+    classify_robot_contact_part as _gripper_part,
+    link_object_map,
+    object_for_prim,
+    sample_body_contacts,
+)
 from wbog.tasks.task_registry import AssessmentOutcome
-from .._common import link_object_map, object_for_prim
 
 GRIPPER_HALF_EXTENTS_M = (0.05, 0.05, 0.05)
 """夹爪实体 OBB 半尺寸（米）；远端真实 source_path.npz 自检校准：原 (0.06,0.05,0.07) 在 dxy=0 时误报 80 次侧壁撞击，缩小后为 0。"""
@@ -58,72 +63,17 @@ SAME_BODY_POSE_ATOL = 1e-6
 """同体兜底判定的位姿重合容差（米）：同一刚体的 object_pose 与 box_pose 逐元相等。"""
 
 
-def _gripper_part(prim_path: str) -> str:
-    """把机器人 link 路径分为 right_gripper / left_gripper / other_robot。"""
-    lowered = str(prim_path).lower()
-    if "right_gripper" in lowered or "right_finger" in lowered:
-        return "right_gripper"
-    if "left_gripper" in lowered or "left_finger" in lowered:
-        return "left_gripper"
-    return "other_robot"
-
-
 def sample_pnp_contacts(env: Any, robot: Any, sand: Any, box: Any,
                         link_map: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """只读查询当前物理步接触对；无 omnigibson 或假环境返回 ``available=False``。
+    """向后兼容转发：按 PnP 三组（机器人／被搬运物／放置容器）采样当前步接触对。
+
+    实现已下沉到 ``wbog.runtime.sim.contact_sampling.sample_body_contacts``，返回结构与
+    降级语义不变；``box`` 允许为 ``None``（此时 ``robot_box`` / ``object_box`` 恒 False）。
 
     输入: link_map: 可选的 ``link_object_map(env)`` 缓存；单轨迹内复用一次构建结果。
-    失败行为: API 异常时降级为 ``available=False``，不伪装为通过。
+    失败行为: 无 omnigibson 或 API 异常时返回 ``available=False``，不伪装为通过。
     """
-    empty = {
-        "available": False,
-        "robot_box": False,
-        "robot_object": False,
-        "object_box": False,
-        "pairs": {"robot_box": [], "robot_object": [], "object_box": []},
-    }
-    try:
-        from omnigibson.utils.usd_utils import RigidContactAPI
-    except Exception:  # noqa: BLE001 - 离线环境没有 omnigibson
-        return empty
-    if not all(hasattr(obj, "links") for obj in (robot, sand, box)):
-        return empty
-    mapping = link_map if link_map is not None else link_object_map(env)
-    scene_idx = getattr(getattr(env, "scene", None), "idx", 0)
-    robot_name = getattr(robot, "name", None)
-    sand_name = getattr(sand, "name", None)
-    box_name = getattr(box, "name", None)
-    result: dict[str, Any] = {
-        "available": True,
-        "robot_box": False,
-        "robot_object": False,
-        "object_box": False,
-        "pairs": {"robot_box": [], "robot_object": [], "object_box": []},
-    }
-    queries = (
-        ("robot_box", {robot}, {box}, box_name),
-        ("robot_object", {robot}, {sand}, sand_name),
-        ("object_box", {sand}, {box}, box_name),
-    )
-    try:
-        for key, query_set, with_set, expected in queries:
-            pairs = RigidContactAPI.get_contact_pairs(scene_idx, query_set, with_set, True)
-            for query_prim, other_prim in pairs:
-                if object_for_prim(other_prim, mapping) != expected:
-                    continue
-                if key != "object_box" and robot_name is not None:
-                    if object_for_prim(query_prim, mapping) != robot_name:
-                        continue
-                part = "object" if key == "object_box" else _gripper_part(str(query_prim))
-                result["pairs"][key].append({
-                    "part": part,
-                    "robot_prim": str(query_prim),
-                    "other_prim": str(other_prim),
-                })
-            result[key] = bool(result["pairs"][key])
-    except Exception:  # noqa: BLE001 - 接触 API 异常时降级，不伪装为通过
-        return empty
-    return result
+    return sample_body_contacts(env, robot, sand, box, link_map=link_map)
 
 
 def _max_displacement(poses: np.ndarray, reference: np.ndarray, indices: Iterable[int]) -> float:

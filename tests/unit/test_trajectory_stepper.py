@@ -1,0 +1,394 @@
+"""``wbog.runtime.sim.trajectory_stepper`` 的离线单测（不需要 omnigibson 与求解器）。
+
+用假场景/假机器人/假求解器把执行内核钉在纯逻辑层：逐帧推进、抓取边沿、闲置臂解耦、
+门控伺服不吞帧、非 SOLVED 早停、球体豁免掩码，以及 ``run_controller_trajectory`` 两种
+调用方式产物一致。输入全部为 NumPy 数组与轻量假对象；失败行为以断言与 tmpdir 落盘检查。
+"""
+from __future__ import annotations
+
+import os
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+import numpy as np
+
+import wbog.runtime.sim.trajectory_stepper as stepper_mod
+from wbog.core.control.qp_config import WholeBodyQpConfig
+from wbog.data.config.qp_config_loader import QpConfigBundle
+from wbog.runtime.sim.trajectory_source import ARMS
+from wbog.runtime.sim.trajectory_stepper import (
+    ExecutionConfig,
+    TrajectoryStepper,
+    write_posture_artifacts,
+)
+
+
+def _pose(xyz=(0.0, 0.0, 0.0)) -> np.ndarray:
+    """构造平移为 ``xyz`` 的单位位姿。"""
+    out = np.eye(4)
+    out[:3, 3] = np.asarray(xyz, dtype=np.float64)
+    return out
+
+
+class _Object:
+    """假仿真物体：只需要名字与位姿读取接口。"""
+
+    def __init__(self, name: str, position=(0.0, 0.0, 0.5)) -> None:
+        self.name = name
+        self._position = np.asarray(position, dtype=np.float64)
+
+    def get_position(self) -> np.ndarray:
+        return self._position
+
+    def get_orientation(self) -> np.ndarray:
+        return np.array([0.0, 0.0, 0.0, 1.0])
+
+
+class _Robot:
+    """假机器人：只暴露 ``_ag_obj_in_hand`` 供抓取判定使用。"""
+
+    def __init__(self, holding=()) -> None:
+        self._ag_obj_in_hand = {f"link_{i}": item for i, item in enumerate(holding)}
+
+
+class _KinematicModel:
+    """假运动学模型：连杆位姿固定在原点，雅可比为零。"""
+
+    def compute_link_poses_world(self, base, q21, links):
+        return {name: np.eye(4) for name in links}
+
+    def compute_link_linear_jacobians_world(self, base, q21, links):
+        return {name: np.zeros((3, 21)) for name in links}
+
+
+class _Runtime:
+    """假运行时：末端位姿由 ``eef`` 决定，``act`` 只推进计数。"""
+
+    def __init__(self, eef=None, base=None) -> None:
+        self.kinematic_model = _KinematicModel()
+        self.controller_contract = {"action_idx": {}}
+        self.base_pose = _pose() if base is None else np.asarray(base, dtype=np.float64)
+        self.eef = {arm: _pose() for arm in ARMS} if eef is None else dict(eef)
+        self.actions = 0
+
+    def read(self):
+        return {
+            "eef": {arm: self.eef[arm].copy() for arm in ARMS},
+            "base": self.base_pose.copy(),
+            "q": np.zeros(21),
+        }
+
+    def q21(self, reading=None):
+        return np.zeros(21)
+
+    def act(self, action):
+        self.actions += 1
+        return False, False
+
+
+class _Source:
+    """假源路径：给定夹爪序列与可选释放步。"""
+
+    def __init__(self, gripper, release_step=None) -> None:
+        self.gripper = np.asarray(gripper, dtype=np.float64)
+        self.release_step = release_step
+        self.grasp_step = None
+        self.close_start = 0
+
+
+def _bundle() -> QpConfigBundle:
+    """构造默认配置包（不读 YAML、不依赖求解器）。"""
+    return QpConfigBundle(
+        config=WholeBodyQpConfig(), preset=None, frozen=(),
+        overrides={}, source_path=None)
+
+
+def _targets(count: int, pose=None) -> np.ndarray:
+    """构造 ``(count, 2, 4, 4)`` 双臂目标，双臂同位姿。"""
+    base = _pose() if pose is None else np.asarray(pose, dtype=np.float64)
+    return np.repeat(np.stack([base, base])[None], count, axis=0)
+
+
+def _stepper(runtime, source, targets, *, config=None, solve_fn=None):
+    """装配一个不需要真环境语义的 stepper。"""
+    env = types.SimpleNamespace(scene=types.SimpleNamespace(
+        objects=[_Object("target_obj"), _Object("box_obj", (0.0, 1.0, 0.5))],
+        robots=[_Robot()]))
+    fake_state = types.SimpleNamespace(base_pose_world=runtime.base_pose)
+    patcher = mock.patch.object(stepper_mod, "capture_robot_state",
+                                lambda runtime, reading=None, **_: fake_state)
+    patcher.start()
+    stepper = TrajectoryStepper(
+        env=env, runtime=runtime, source=source, command_targets=targets,
+        run_dir=tempfile.mkdtemp(), object_name="target_obj", box_name="box_obj",
+        qp_bundle=_bundle(), config=config or ExecutionConfig(wait_steps=0),
+        contact_probe=lambda: {"available": False, "robot_box": False,
+                               "robot_object": False, "object_box": False},
+        solve_fn=solve_fn or (lambda *a, **k: {"status": "SOLVED", "u": np.zeros(21)}),
+        action_fn=lambda *a, **k: np.zeros(23),
+    )
+    patcher.stop()
+    # 生产代码在构造后不再调用 capture_robot_state 之外的注入点，故此处仍需要打补丁包住 run。
+    stepper._fake_state = fake_state
+    return stepper, patcher
+
+
+class StepOnceTest(unittest.TestCase):
+    """单步推进：缓冲维度、误差统计与抓取边沿。"""
+
+    def setUp(self) -> None:
+        self.runtime = _Runtime()
+        self.stepper, self.patcher = _stepper(
+            self.runtime, _Source([[0.5, 0.5], [0.5, 0.5]]), _targets(2))
+        self.patcher.start()
+
+    def tearDown(self) -> None:
+        self.patcher.stop()
+
+    def test_step_once_appends_buffers(self) -> None:
+        """一次成功推进写满全部逐帧缓冲，误差为两臂两个分量。"""
+        result = self.stepper.step_once(_pose(), _pose((1.0, 0.0, 0.0)), [0.5, 0.5], 3)
+        self.assertEqual(self.stepper.executed, 1)
+        self.assertEqual(self.stepper.buffers["targets"][0].shape, (2, 4, 4))
+        self.assertEqual(self.stepper.buffers["source_index"], [3])
+        self.assertEqual(len(self.stepper.buffers["position_error_m"][0]), 2)
+        self.assertEqual(len(self.stepper.buffers["rotation_error_rad"][0]), 2)
+        # 右臂目标偏离实测 1 m，位置误差应为 1。
+        self.assertAlmostEqual(result[0], 1.0, places=6)
+        self.assertAlmostEqual(result[1], 0.0, places=9)
+        self.assertEqual(self.stepper.buffers["gripper"], [[0.5, 0.5]])
+
+    def test_tracker_records_grasp_and_release(self) -> None:
+        """机器人手里出现目标物体即记抓取，消失即记释放。"""
+        self.stepper.robot._ag_obj_in_hand = {"grip": self.stepper.target_object}
+        self.stepper.step_once(_pose(), _pose(), [0.5, 0.5], 0)
+        self.stepper.step_once(_pose(), _pose(), [0.5, 0.5], 1)
+        self.stepper.robot._ag_obj_in_hand = {}
+        self.stepper.step_once(_pose(), _pose(), [0.5, 0.5], 2)
+        self.assertEqual(self.stepper.tracker.grasp_step, 0)
+        self.assertEqual(self.stepper.tracker.release_step, 2)
+
+    def test_solver_failure_stops_and_records(self) -> None:
+        """求解器返回非 SOLVED 时立刻早停并写入 failure/failure_message。"""
+        self.stepper.solve_fn = lambda *a, **k: {"status": "PRIMAL_INFEASIBLE",
+                                                 "u": None, "message": "infeasible"}
+        self.assertTrue(self.stepper.step_once(_pose(), _pose(), [0.5, 0.5], 0) is None)
+        self.assertEqual(self.stepper.failure, "SOLVER_PRIMAL_INFEASIBLE")
+        self.assertEqual(self.stepper.failure_message, "infeasible")
+        self.assertEqual(self.stepper.executed, 0)
+
+
+class IdleArmTest(unittest.TestCase):
+    """闲置臂解耦：首帧锁定实测位姿，之后随底盘平移投影。"""
+
+    def setUp(self) -> None:
+        self.runtime = _Runtime(eef={"left": _pose((1.0, 0.0, 0.5)), "right": _pose()})
+        self.stepper, self.patcher = _stepper(
+            self.runtime, _Source([[0.5, 0.5]] * 2), _targets(2),
+            config=ExecutionConfig(wait_steps=0, decouple_idle_arm=True, active_arm="right"))
+        self.patcher.start()
+        self.goals: list[dict[str, np.ndarray]] = []
+
+        def _record(model, cfg, base, q21, goals, **kwargs):
+            self.goals.append({arm: np.asarray(v, dtype=np.float64).copy()
+                               for arm, v in goals.items()})
+            return {"status": "SOLVED", "u": np.zeros(21)}
+
+        self.stepper.solve_fn = _record
+
+    def tearDown(self) -> None:
+        self.patcher.stop()
+
+    def test_first_frame_locks_measured_idle_pose(self) -> None:
+        """首帧闲置目标是实测位姿本身（不依赖上一帧缓冲）。"""
+        self.stepper.step_once(_pose(), _pose(), [0.5, 0.5], 0)
+        np.testing.assert_allclose(self.goals[0]["left"], _pose((1.0, 0.0, 0.5)))
+
+    def test_base_motion_projects_idle_target(self) -> None:
+        """底盘平移后闲置目标随之平移（局部系保持）。"""
+        self.stepper.step_once(_pose(), _pose(), [0.5, 0.5], 0)
+        self.runtime.base_pose = _pose((0.3, 0.0, 0.0))
+        self.stepper._fake_state.base_pose_world = self.runtime.base_pose
+        self.stepper.step_once(_pose(), _pose(), [0.5, 0.5], 1)
+        np.testing.assert_allclose(self.goals[1]["left"], _pose((1.3, 0.0, 0.5)), atol=1e-9)
+
+    def test_active_arm_target_untouched(self) -> None:
+        """活动臂目标原样透传，不被解耦改写。"""
+        target = _pose((0.4, 0.5, 0.6))
+        self.stepper.step_once(target, _pose((0.2, 0.1, 0.3)), [0.5, 0.5], 0)
+        np.testing.assert_allclose(self.goals[0]["right"], _pose((0.2, 0.1, 0.3)))
+
+
+class ConvergeTest(unittest.TestCase):
+    """伺服收敛：已达标 0 步直通，未达标走到预算上限。"""
+
+    def setUp(self) -> None:
+        self.runtime = _Runtime()
+        self.stepper, self.patcher = _stepper(
+            self.runtime, _Source([[0.5, 0.5]] * 2), _targets(2),
+            config=ExecutionConfig(wait_steps=3))
+        self.patcher.start()
+
+    def tearDown(self) -> None:
+        self.patcher.stop()
+
+    def test_allow_zero_returns_without_stepping(self) -> None:
+        """上一步实测已在容差内时，0 额外步即判定收敛。"""
+        self.stepper.step_once(_pose(), _pose(), [0.5, 0.5], 0)
+        stats = self.stepper.converge(_pose(), _pose(), [0.5, 0.5], 0,
+                                      budget=3, allow_zero=True)
+        self.assertTrue(stats["converged"])
+        self.assertEqual(stats["executed_steps"], 0)
+
+    def test_converge_runs_until_budget_without_converging(self) -> None:
+        """目标始终不可达时按预算走满，并标 converged=False。"""
+        stats = self.stepper.converge(_pose(), _pose((2.0, 0.0, 0.0)), [0.5, 0.5], 0,
+                                      budget=2, allow_zero=True)
+        self.assertFalse(stats["converged"])
+        self.assertEqual(stats["executed_steps"], 2)
+        self.assertEqual(stats["requested_steps"], 2)
+
+
+class GateTest(unittest.TestCase):
+    """门控伺服：伺服后仍执行当前帧，帧序与 source_index 不平移。"""
+
+    def test_gate_servo_keeps_frame_order(self) -> None:
+        """``gate_steps=(2,)`` 只在第 2 帧前补伺服，随后照常执行该帧。"""
+        runtime = _Runtime()
+        stepper, patcher = _stepper(
+            runtime, _Source([[0.5, 0.5]] * 5), _targets(5, _pose((1.0, 0.0, 0.0))),
+            config=ExecutionConfig(wait_steps=0, gate_steps=(2,), gate_wait_steps=2))
+        with patcher:
+            record = stepper.run_sequence()
+        self.assertIsNone(record["failure"])
+        self.assertEqual(len(stepper.gate_waits), 1)
+        self.assertEqual(stepper.gate_waits[0]["step"], 2)
+        self.assertEqual(stepper.gate_waits[0]["executed_steps"], 2)
+        indices = list(stepper.buffers["source_index"])
+        self.assertEqual(indices[0], 0)
+        self.assertEqual(indices[-1], 4)
+        # 5 个源帧一个不少，且顺序保持；伺服步会重复其 source_index。
+        self.assertEqual(sorted(set(indices)), [0, 1, 2, 3, 4])
+        self.assertEqual(indices, sorted(indices))
+        self.assertEqual(record["executed_actions"], len(indices))
+        self.assertGreater(len(indices), 5)
+
+
+class ExemptMaskTest(unittest.TestCase):
+    """球体豁免掩码：只豁免列出的球体与窗口内障碍。"""
+
+    def test_only_listed_spheres_are_exempt(self) -> None:
+        """按名字与窗口双重过滤，未列出的球体始终受保护。"""
+        runtime = _Runtime()
+        stepper, patcher = _stepper(
+            runtime, _Source([[0.5, 0.5]]), _targets(1),
+            config=ExecutionConfig(
+                wait_steps=0,
+                arm_obstacle_exempt={"counter": {"windows": [[0, 10]],
+                                                 "spheres": ("right_elbow",)}}))
+        self.addCleanup(patcher.stop)
+        box = types.SimpleNamespace(name="counter")
+        mask = stepper.exempt_mask(["right_elbow", "right_wrist"], [box], 3)
+        self.assertIsNotNone(mask)
+        self.assertTrue(mask[0, 0])
+        self.assertFalse(mask[1, 0])
+        self.assertIsNone(stepper.exempt_mask(["right_elbow"], [box], 99))
+
+    def test_guard_inequalities_without_obstacles(self) -> None:
+        """没有臂部障碍时直接返回 (None, 0)，不调用运动学。"""
+        stepper, patcher = _stepper(_Runtime(), _Source([[0.5, 0.5]]), _targets(1))
+        self.addCleanup(patcher.stop)
+        matrix, rows = stepper.guard_inequalities(types.SimpleNamespace(base_pose_world=_pose()),
+                                                  np.zeros(21), 0)
+        self.assertIsNone(matrix)
+        self.assertEqual(rows, 0)
+
+
+class PostureArtifactsTest(unittest.TestCase):
+    """姿势产物：零步不写文件，有步写 npz/json 且含手腕占比。"""
+
+    def test_empty_q_writes_nothing(self) -> None:
+        """执行步为 0 时不落盘。"""
+        directory = tempfile.mkdtemp()
+        write_posture_artifacts(directory, np.zeros((0, 21)), np.zeros((0, 4, 4)), [])
+        self.assertEqual(os.listdir(directory), [])
+
+    def test_writes_npz_and_json(self) -> None:
+        """有步时写 posture.npz 与 posture.json，并含 wrist_share 字段。"""
+        directory = tempfile.mkdtemp()
+        write_posture_artifacts(directory, np.zeros((3, 21)),
+                                np.repeat(_pose()[None], 3, axis=0), [0, 1, 2])
+        self.assertEqual(sorted(os.listdir(directory)),
+                         ["posture.json", "posture.npz"])
+        data = np.load(os.path.join(directory, "posture.npz"))
+        self.assertEqual(data["q21"].shape, (3, 21))
+
+
+class CompatEntryTest(unittest.TestCase):
+    """``run_controller_trajectory`` 两种调用方式产物一致且键齐全。"""
+
+    def _run(self, use_config: bool, directory: str) -> dict:
+        """按指定风格调用入口，返回 record。"""
+        from wbog.tasks.pnp_lunchbox.execution import controller
+
+        runtime = _Runtime()
+        source = _Source([[0.5, 0.5]] * 3)
+        env = types.SimpleNamespace(scene=types.SimpleNamespace(
+            objects=[_Object("target_obj"), _Object("box_obj", (0.0, 1.0, 0.5))],
+            robots=[_Robot()]))
+        fake_state = types.SimpleNamespace(base_pose_world=runtime.base_pose)
+        kwargs = dict(
+            env=env, runtime=runtime, source=source, command_targets=_targets(3),
+            run_dir=directory, object_name="target_obj", box_name="box_obj",
+            wait_steps=0, start_index=1)
+        with mock.patch.object(stepper_mod, "capture_robot_state",
+                               lambda runtime, reading=None, **_: fake_state), \
+                mock.patch.object(controller, "solve_whole_body_velocity",
+                                  lambda *a, **k: {"status": "SOLVED", "u": np.zeros(21)}), \
+                mock.patch.object(controller, "map_body_velocity_to_environment_action",
+                                  lambda *a, **k: np.zeros(23)):
+            if use_config:
+                kwargs["execution_config"] = ExecutionConfig(wait_steps=0, start_index=1)
+                kwargs["wait_steps"] = 500
+            return controller.run_controller_trajectory(**kwargs)
+
+    def test_two_call_styles_match_and_write_artifacts(self) -> None:
+        """关键字与 execution_config 两种方式记录一致，产物文件齐全。"""
+        first = tempfile.mkdtemp()
+        second = tempfile.mkdtemp()
+        record_kwargs = self._run(False, first)
+        from wbog.tasks.pnp_lunchbox.execution import controller
+        runtime = _Runtime()
+        source = _Source([[0.5, 0.5]] * 3)
+        env = types.SimpleNamespace(scene=types.SimpleNamespace(
+            objects=[_Object("target_obj"), _Object("box_obj", (0.0, 1.0, 0.5))],
+            robots=[_Robot()]))
+        fake_state = types.SimpleNamespace(base_pose_world=runtime.base_pose)
+        with mock.patch.object(stepper_mod, "capture_robot_state",
+                               lambda runtime, reading=None, **_: fake_state), \
+                mock.patch.object(controller, "solve_whole_body_velocity",
+                                  lambda *a, **k: {"status": "SOLVED", "u": np.zeros(21)}), \
+                mock.patch.object(controller, "map_body_velocity_to_environment_action",
+                                  lambda *a, **k: np.zeros(23)):
+            record_config = controller.run_controller_trajectory(
+                env=env, runtime=runtime, source=source, command_targets=_targets(3),
+                run_dir=second, object_name="target_obj", box_name="box_obj",
+                execution_config=ExecutionConfig(wait_steps=0, start_index=1))
+        self.assertEqual(sorted(record_kwargs), sorted(record_config))
+        for key in ("executed_actions", "planned_actions", "start_index", "grasp_step",
+                    "release_step", "qp_config", "gate_waits", "elapsed_s"):
+            self.assertIn(key, record_kwargs)
+        self.assertEqual(record_kwargs["executed_actions"], record_config["executed_actions"])
+        for name in ("trajectory.npz", "contacts.json", "posture.npz", "posture.json"):
+            self.assertTrue(os.path.isfile(os.path.join(first, name)))
+            self.assertTrue(os.path.isfile(os.path.join(second, name)))
+        data = np.load(os.path.join(first, "trajectory.npz"))
+        self.assertIn("targets", data.files)
+        self.assertIn("source_index", data.files)
+        self.assertEqual(list(data["source_index"]), [1, 2])
+
+
+if __name__ == "__main__":
+    unittest.main()

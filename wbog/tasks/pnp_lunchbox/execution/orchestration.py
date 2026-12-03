@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import os
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -12,6 +13,7 @@ from wbog.data.storage.json_files import write_json
 from wbog.runtime.robots.r1pro_kinematics import default_guard_spheres, resolve_guard_spheres
 from wbog.runtime.sim.omnigibson_session import flush_render_pipeline
 from wbog.runtime.sim.scene_obstacles import extract_planar_obstacles, extract_spatial_obstacles
+from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
 from ..candidates.settle_check import prepare_candidate
 from .controller import build_delta_profile, run_controller_trajectory
 from ..setup.source_path import (
@@ -239,6 +241,35 @@ def run_pnp_augmentation(
     ]
     candidate_gate_steps = tuple(sorted({step for step in gate_candidates if step > 0}))
     idle_reference = None
+    # 执行开关只在两处差异：baseline 从第 0 帧逐帧跟源，候选从预抓取帧起并开伺服/避障/门控。
+    # 共通部分先构一次，候选用 replace 派生，避免逐参转发时漏项或无意义地打开 baseline 的开关。
+    common_execution = ExecutionConfig(
+        control_dt=1.0 / 30.0,
+        wait_steps=wait_steps,
+        start_index=0,
+        save_all_frames=save_all_frames,
+        active_arm=active_arm,
+        base_obstacles=base_obstacles,
+        base_radius_m=base_radius_m,
+        base_obstacle_margin_m=base_obstacle_margin_m,
+        base_obstacle_influence_m=base_obstacle_influence_m,
+        base_obstacle_gain=base_obstacle_gain,
+    )
+    baseline_execution = common_execution
+    candidate_execution = replace(
+        common_execution,
+        start_index=source.close_start,
+        approach_replay=approach_replay,
+        decouple_idle_arm=decouple_idle_arm,
+        idle_arm_reference=idle_reference,
+        arm_obstacles=arm_obstacles,
+        arm_guard_spheres=guard_spheres,
+        arm_obstacle_influence_m=arm_obstacle_influence_m,
+        arm_obstacle_gain=arm_obstacle_gain,
+        arm_obstacle_exempt=arm_obstacle_exempt,
+        gate_steps=candidate_gate_steps,
+        gate_wait_steps=gate_wait_steps,
+    )
 
     # shortcut: 首等待用 command_targets[close_start]，仍是初始物体位姿的全局 Δ；若预抓取仍不可达，再改成 close 帧的物体相对位姿。
     if source.close_start is None:
@@ -255,17 +286,12 @@ def run_pnp_augmentation(
         summary["baseline_wbc"] = run_controller_trajectory(
             env, runtime, source, source.targets, baseline_dir,
             object_name, box_name, cameras,
-            wait_steps=wait_steps, cap_base_linear=cap_base_linear,
-            base_weight=base_weight, start_index=0, save_all_frames=save_all_frames,
+            cap_base_linear=cap_base_linear, base_weight=base_weight,
             track_left=track_left, track_right=track_right, lock_base=lock_base,
             base_weight_cap=base_weight_cap, waist_weight=waist_weight,
             manipulability_weight=manipulability_weight, qp_backend=qp_backend,
             qp_preset=qp_preset, qp_config_path=qp_config_path, frozen=frozen,
-            active_arm=active_arm,
-            base_obstacles=base_obstacles, base_radius_m=base_radius_m,
-            base_obstacle_margin_m=base_obstacle_margin_m,
-            base_obstacle_influence_m=base_obstacle_influence_m,
-            base_obstacle_gain=base_obstacle_gain)
+            execution_config=baseline_execution)
         summary["baseline_wbc"]["control_dt"] = 1.0 / 30.0
         if cameras:
             summary["baseline_wbc"]["render_flush_passes"] = baseline_flush
@@ -316,26 +342,12 @@ def run_pnp_augmentation(
         record["wbc"] = run_controller_trajectory(
             env, runtime, source, transformed_targets, candidate_dir,
             object_name, box_name, cameras,
-            wait_steps=wait_steps, cap_base_linear=cap_base_linear,
-            base_weight=base_weight, start_index=source.close_start,
-            save_all_frames=save_all_frames, approach_replay=approach_replay,
+            cap_base_linear=cap_base_linear, base_weight=base_weight,
             track_left=track_left, track_right=track_right, lock_base=lock_base,
             base_weight_cap=base_weight_cap, waist_weight=waist_weight,
             manipulability_weight=manipulability_weight, qp_backend=qp_backend,
             qp_preset=qp_preset, qp_config_path=qp_config_path, frozen=frozen,
-            active_arm=active_arm,
-            base_obstacles=base_obstacles, base_radius_m=base_radius_m,
-            base_obstacle_margin_m=base_obstacle_margin_m,
-            base_obstacle_influence_m=base_obstacle_influence_m,
-            base_obstacle_gain=base_obstacle_gain,
-            decouple_idle_arm=decouple_idle_arm,
-            idle_arm_reference=idle_reference,
-            arm_obstacles=arm_obstacles, arm_guard_spheres=guard_spheres,
-            arm_obstacle_exempt=arm_obstacle_exempt,
-            arm_obstacle_influence_m=arm_obstacle_influence_m,
-            arm_obstacle_gain=arm_obstacle_gain,
-            gate_steps=candidate_gate_steps,
-            gate_wait_steps=gate_wait_steps)
+            execution_config=candidate_execution)
         wbc = record["wbc"]
         if wbc.get("final_object_pos") is not None:
             record["final_error_vs_goal_m"] = float(np.linalg.norm(
