@@ -7,8 +7,8 @@
 设计口径:
   · 导入不碰仿真：``omnigibson`` 与 BEHAVIOR-1K 官方 learning 脚本一律在函数内惰性导入，
     离线单测可直接导入本模块。
-  · 不含单任务实体名、不读任务 YAML、不写死平台安装路径；平台根由调用方传入，
-    或经 ``BEHAVIOR_1K_ROOT`` 环境变量给出。
+  · 不含单任务实体名、不读任务 YAML、不写死平台安装路径；平台根优先取 ``BEHAVIOR_1K_ROOT``
+    环境变量，未设置时从已安装的 ``omnigibson`` 包位置反推，均失败才报错。
   · 关闭仿真一律走 ``safe_simulation_shutdown``，避免 OmniGibson 关停的零退出码掩盖异常。
 """
 from __future__ import annotations
@@ -31,18 +31,64 @@ BEHAVIOR_LEARNING_RELATIVE = os.path.join("OmniGibson", "scripts", "learning")
 """BEHAVIOR-1K 官方 learning 脚本相对 ``behavior_root`` 的路径；``replay_obs`` 在其中的目录。"""
 
 
-def behavior_learning_root() -> str | None:
-    """返回 BEHAVIOR-1K 官方 learning 脚本目录。
+def _learning_dir_of(root: str) -> str:
+    """拼接某个 BEHAVIOR-1K 安装根下的官方 learning 脚本目录。"""
+    return os.path.join(os.path.abspath(root), BEHAVIOR_LEARNING_RELATIVE)
 
-    输入: 无，读取环境变量 ``BEHAVIOR_1K_ROOT``（BEHAVIOR-1K 安装根）。
-    输出: 目录存在时返回其路径；未设置或不存在时返回 None。
-    失败行为: 不抛异常，由调用方决定如何降级。
+
+def _replay_obs_root_from_env() -> str | None:
+    """按 ``BEHAVIOR_1K_ROOT`` 环境变量解析 learning 目录。
+
+    输出: 环境变量已设置且其下 ``replay_obs.py`` 存在时返回目录绝对路径，否则 None。
     """
     root = os.environ.get("BEHAVIOR_1K_ROOT")
     if not root:
         return None
-    candidate = os.path.join(os.path.abspath(root), BEHAVIOR_LEARNING_RELATIVE)
-    return candidate if os.path.isdir(candidate) else None
+    candidate = _learning_dir_of(root)
+    return candidate if _has_replay_obs(candidate) else None
+
+
+def _replay_obs_root_from_installed_package() -> str | None:
+    """从已安装的 ``omnigibson`` 包位置反推官方 learning 目录。
+
+    过程: 只用 ``importlib.util.find_spec`` 定位包目录，不导入引擎；取包目录的上级
+        作为 BEHAVIOR-1K 根（``<root>/OmniGibson/omnigibson`` → ``<root>``），
+        再拼 ``OmniGibson/scripts/learning`` 并校验 ``replay_obs.py``。
+    输出: 命中时返回目录绝对路径；未安装或结构不符时返回 None。
+    """
+    try:
+        spec = importlib.util.find_spec("omnigibson")
+    except (ImportError, ValueError):
+        return None
+    if spec is None:
+        return None
+    locations = list(spec.submodule_search_locations or [])
+    package_dir = locations[0] if locations else spec.origin
+    if not package_dir:
+        return None
+    root = os.path.dirname(os.path.abspath(os.path.dirname(package_dir)))
+    candidate = _learning_dir_of(root)
+    return candidate if _has_replay_obs(candidate) else None
+
+
+def _has_replay_obs(directory: str) -> bool:
+    """判断给定目录是否含官方 ``replay_obs.py``。"""
+    return os.path.isfile(os.path.join(directory, "replay_obs.py"))
+
+
+def behavior_learning_root() -> str | None:
+    """返回 BEHAVIOR-1K 官方 learning 脚本目录（内含 ``replay_obs.py``）。
+
+    输入: 无。解析顺序为 ``BEHAVIOR_1K_ROOT`` 环境变量 → 已安装 ``omnigibson`` 包位置。
+    过程: 每个候选根取 ``<root>/OmniGibson/scripts/learning`` 并要求其中存在 ``replay_obs.py``；
+        环境变量显式设置时以它为准，不存在的候选继续向下探测。
+    输出: 命中目录的绝对路径；全部候选不成立时返回 None。
+    失败行为: 不抛异常，由 ``_load_replay_obs`` 汇总成可操作的错误。
+    """
+    detected = _replay_obs_root_from_env()
+    if detected:
+        return detected
+    return _replay_obs_root_from_installed_package()
 
 
 def _load_replay_obs():
@@ -55,19 +101,19 @@ def _load_replay_obs():
     try:
         import replay_obs  # noqa: PLC0415 - 官方脚本不在包搜索路径内，按需解析
         return replay_obs
-    except ModuleNotFoundError:
+    except ImportError:
         root = behavior_learning_root()
         if root and root not in sys.path:
             sys.path.insert(0, root)
             try:
                 import replay_obs  # noqa: PLC0415 - 重试一次
                 return replay_obs
-            except ModuleNotFoundError:
+            except ImportError:
                 pass
         raise RuntimeError(
             "找不到 BEHAVIOR-1K 官方 ``replay_obs`` 模块：请安装 BEHAVIOR-1K/OmniGibson，"
             "或设置环境变量 BEHAVIOR_1K_ROOT 指向 BEHAVIOR-1K 安装根（其下应有 "
-            f"{BEHAVIOR_LEARNING_RELATIVE}/replay_obs.py）"
+            f"{os.path.join(BEHAVIOR_LEARNING_RELATIVE, 'replay_obs.py')}）"
         ) from None
 
 @dataclass

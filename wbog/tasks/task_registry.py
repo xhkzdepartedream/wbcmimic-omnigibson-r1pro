@@ -124,7 +124,7 @@ def _pnp_lunchbox_run_entry(argv: Sequence[str]) -> int:
     输出: 执行完成返回 0。
     失败行为: 任务入口自身抛出的参数错误或仿真错误原样上抛。
     """
-    from wbog.tasks.pnp_lunchbox.execution.run_augmented import main as run_main
+    from wbog.tasks.pnp_lunchbox.run_augmented import main as run_main
 
     return int(run_main(argv) or 0)
 
@@ -136,7 +136,7 @@ def _pnp_lunchbox_assess_entry(run_dir: str, argv: Sequence[str]) -> AssessmentO
     输出: 返回含判定载荷、落盘路径与是否通过的 ``AssessmentOutcome``。
     失败行为: 几何缺失或参数非法时由评估器抛 ``ValueError`` / ``OSError``。
     """
-    from wbog.tasks.pnp_lunchbox.assessment.collision import assess_with_overrides
+    from wbog.tasks.pnp_lunchbox.collision import assess_with_overrides
 
     return assess_with_overrides(run_dir, argv)
 

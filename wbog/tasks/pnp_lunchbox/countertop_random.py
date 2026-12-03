@@ -1,6 +1,6 @@
 """主台面大范围起点+终点随机增广采样器（离线纯几何，零仿真依赖）。
 
-链路位置：位于 `wbog.tasks.pnp_lunchbox.candidates` 候选生成层，消费场景几何 JSON（含主台面、可选抬高台面如炉灶与台面障碍物 AABB），
+链路位置：位于 ``wbog.tasks.pnp_lunchbox`` 候选生成层，消费场景几何 JSON（含主台面、可选抬高台面如炉灶与台面障碍物 AABB），
 按显式随机种子在主台面全部可用无碰撞区域内随机采样多组 `(起点, 终点)` 位姿对，输出与 `run_augmented.py` / `run_task.py` 直接兼容的 candidates JSON（含 `proposal_xy`/`proposal_z`/`place_delta_m`）。
 """
 from __future__ import annotations

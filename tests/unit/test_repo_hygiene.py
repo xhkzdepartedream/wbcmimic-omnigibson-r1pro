@@ -81,36 +81,80 @@ def cross_task_imports(source: str, own_task: str) -> list[str]:
     return hits
 
 
-def assessment_imports(source: str) -> list[str]:
-    """返回源码中指向同任务评估层（``assessment``）的导入模块名。
+EXECUTION_ROLE_STEMS = frozenset({"controller", "orchestration", "run_augmented"})
+ASSESSMENT_ROLE_STEMS = frozenset({"collision"})
 
-    输入: source: 待解析源码（调用方限定为 ``wbog/tasks/*/execution/**``）。
+
+def _import_targets(source: str) -> list[tuple[int, str]]:
+    """返回源码中所有导入目标的 ``(level, module)`` 对。
+
+    输入: source: 待解析源码。
+    输出: 导入目标列表；``from . import x`` 额外展开为 ``(level, "x")``，
+      使同目录模块名可参与角色判定。
+    """
+    targets: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            targets.extend((0, alias.name) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            targets.append((node.level, module))
+            if node.level and module == "":
+                for alias in node.names:
+                    targets.append((node.level, alias.name))
+    return targets
+
+
+def assessment_imports(source: str, own_task: str = "") -> list[str]:
+    """返回源码中指向同任务评估角色的导入模块名。
+
+    输入: source: 待解析源码（调用方限定为执行角色文件）；
+      own_task: 所属任务目录名，仅用于限定绝对导入的任务归属。
     过程:
-      · 绝对导入：模块名含 ``wbog.tasks.<task>.assessment`` 前缀即命中。
-      · 相对导入：``level >= 2`` 且模块名首段为 ``assessment``（即 ``..assessment`` 或更深）命中；
-        ``level == 1`` 指向执行包自身，不算。
+      · 子包布局：模块路径含 ``assessment`` 段即命中（绝对
+        ``wbog.tasks.<task>.assessment...`` 或相对 ``..assessment`` 及更深）。
+      · 平铺布局：模块末段（或 ``from . import X`` 的 ``X``）属于
+        ``ASSESSMENT_ROLE_STEMS`` 即命中，与目录层级无关。
+      · 其余相对导入（如 ``from .controller import ...``）与通用层导入放行。
     输出: 命中的模块名（相对导入保留前导点）；无命中返回空列表。
     """
     hits: list[str] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            parts = module.split(".")
-            if node.level >= 2 and parts and parts[0] == "assessment":
-                hits.append("." * node.level + module)
-                continue
-            if node.level != 0:
-                continue
-            names = [module]
-        else:
+    for level, module in _import_targets(source):
+        if module == "":
             continue
-        for name in names:
-            parts = name.split(".")
-            if len(parts) >= 4 and parts[:2] == ["wbog", "tasks"] and parts[3] == "assessment":
-                hits.append(name)
+        parts = module.split(".")
+        if level >= 2 and parts and parts[0] == "assessment":
+            hits.append("." * level + module)
+            continue
+        if level:
+            if parts[-1] in ASSESSMENT_ROLE_STEMS:
+                hits.append("." * level + module)
+            continue
+        if len(parts) >= 4 and parts[:2] == ["wbog", "tasks"] and parts[3] == "assessment":
+            hits.append(module)
+            continue
+        if len(parts) >= 3 and parts[:2] == ["wbog", "tasks"] and parts[-1] in ASSESSMENT_ROLE_STEMS:
+            hits.append(module)
     return hits
+
+
+def execution_role_files(tasks_root: Path) -> list[tuple[Path, str]]:
+    """返回执行角色文件及其所属任务名。
+
+    输入: tasks_root: ``wbog/tasks`` 目录。
+    过程:
+      · 子包布局：路径的中间目录含 ``execution`` 的文件视为执行角色。
+      · 平铺布局：文件名（不含后缀）属于 ``EXECUTION_ROLE_STEMS`` 的文件视为执行角色。
+    输出: ``(路径, 任务名)`` 列表，按路径排序。
+    """
+    files: list[tuple[Path, str]] = []
+    for path in sorted(tasks_root.glob("*/**/*.py")):
+        parts = path.relative_to(tasks_root).parts
+        if len(parts) < 2:
+            continue
+        if "execution" in parts[:-1] or path.stem in EXECUTION_ROLE_STEMS:
+            files.append((path, parts[0]))
+    return files
 
 
 def runtime_task_imports(source: str) -> list[str]:
@@ -188,7 +232,7 @@ class TestRepoHygiene(unittest.TestCase):
         self.assertEqual(
             cross_task_imports("from wbog.tasks.task_registry import X", "pnp_lunchbox"), [])
         self.assertEqual(
-            cross_task_imports("from wbog.tasks.pnp_lunchbox.setup import x", "pnp_lunchbox"), [])
+            cross_task_imports("from wbog.tasks.pnp_lunchbox import x", "pnp_lunchbox"), [])
         self.assertEqual(cross_task_imports("from . import sibling", "pnp_lunchbox"), [])
 
         violations: list[str] = []
@@ -203,15 +247,16 @@ class TestRepoHygiene(unittest.TestCase):
         assert not violations, f"cross-task imports in wbog/tasks/: {violations}"
 
     def test_execution_never_imports_assessment(self):
-        """执行层不得反向依赖同任务评估层，评估只能由外层编排调用。
+        """执行角色不得反向依赖同任务评估角色，评估只能由外层编排调用。
 
         输入:
-          · ``wbog/tasks/*/execution/**/*.py`` 全部源码。
+          · ``wbog/tasks/*/execution/**/*.py``（子包布局）；
+          · ``wbog/tasks/*/{controller,orchestration,run_augmented}.py``（平铺布局）。
         过程:
-          · 先自测检查器（``..assessment`` / ``...assessment`` / 绝对路径命中，
-            ``.._common`` 与通用层导入放行），再逐文件收集评估层导入。
+          · 先自测检查器（子包相对/绝对路径、平铺模块名、``from . import collision`` 均命中，
+            同层非评估模块与通用层导入放行），再逐文件收集评估角色导入。
         输出:
-          · 无返回值；执行层导入 assessment 时断言失败。
+          · 无返回值；执行角色导入评估角色时断言失败。
         """
         self.assertEqual(
             assessment_imports("from ..assessment.collision import x"),
@@ -222,14 +267,25 @@ class TestRepoHygiene(unittest.TestCase):
             assessment_imports("from wbog.tasks.pnp_lunchbox.assessment.collision import x"),
             ["wbog.tasks.pnp_lunchbox.assessment.collision"],
         )
-        self.assertEqual(assessment_imports("from .._common import ARMS"), [])
+        self.assertEqual(assessment_imports("from .collision import judge"), [".collision"])
+        self.assertEqual(
+            assessment_imports("from wbog.tasks.pnp_lunchbox.collision import judge"),
+            ["wbog.tasks.pnp_lunchbox.collision"],
+        )
+        self.assertEqual(assessment_imports("from . import collision"), [".collision"])
+        self.assertEqual(assessment_imports("from .controller import build_delta_profile"), [])
         self.assertEqual(assessment_imports("from . import helper"), [])
         self.assertEqual(
             assessment_imports("from wbog.runtime.sim.scene_probe import x"), [])
 
+        tasks_dir = REPO_ROOT / "wbog" / "tasks"
+        files = execution_role_files(tasks_dir)
+        stems = {path.stem for path, _ in files}
+        assert "orchestration" in stems, f"role guard found no execution files: {sorted(stems)}"
+
         violations: list[str] = []
-        for path in (REPO_ROOT / "wbog" / "tasks").glob("*/execution/**/*.py"):
-            for name in assessment_imports(path.read_text(encoding="utf-8")):
+        for path, task in files:
+            for name in assessment_imports(path.read_text(encoding="utf-8"), task):
                 violations.append(f"{path.relative_to(REPO_ROOT)}: {name}")
 
         assert not violations, f"execution imports assessment: {violations}"

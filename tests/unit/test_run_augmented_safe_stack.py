@@ -14,12 +14,12 @@ class SafeStackFlagTest(unittest.TestCase):
     """统一安全栈入口的展开语义。"""
 
     def _parser_args(self, *argv):
-        from wbog.tasks.pnp_lunchbox.execution.run_augmented import _build_parser
+        from wbog.tasks.pnp_lunchbox.run_augmented import _build_parser
 
         return _build_parser().parse_args(["--out", "/tmp/wb_safe_stack_test", *argv])
 
     def test_flag_expands_four_switches(self):
-        from wbog.tasks.pnp_lunchbox.execution.run_augmented import _apply_safe_stack
+        from wbog.tasks.pnp_lunchbox.run_augmented import _apply_safe_stack
 
         args = self._parser_args("--safe-stack")
         self.assertFalse(args.avoid_base_obstacles)
@@ -30,7 +30,7 @@ class SafeStackFlagTest(unittest.TestCase):
         self.assertEqual(args.gate_wait_steps, 30)
 
     def test_absent_flag_changes_nothing(self):
-        from wbog.tasks.pnp_lunchbox.execution.run_augmented import _apply_safe_stack
+        from wbog.tasks.pnp_lunchbox.run_augmented import _apply_safe_stack
 
         args = self._parser_args()
         _apply_safe_stack(args)
@@ -40,7 +40,7 @@ class SafeStackFlagTest(unittest.TestCase):
         self.assertEqual(args.gate_wait_steps, 0)
 
     def test_explicit_gate_budget_is_respected(self):
-        from wbog.tasks.pnp_lunchbox.execution.run_augmented import _apply_safe_stack
+        from wbog.tasks.pnp_lunchbox.run_augmented import _apply_safe_stack
 
         args = self._parser_args("--safe-stack", "--gate-wait-steps", "50")
         _apply_safe_stack(args)
@@ -49,7 +49,7 @@ class SafeStackFlagTest(unittest.TestCase):
     def test_manifest_key_expands_after_group_merge(self):
         import argparse
 
-        from wbog.tasks.pnp_lunchbox.execution.run_augmented import _group_args
+        from wbog.tasks.pnp_lunchbox.run_augmented import _group_args
 
         base = argparse.Namespace(
             out=None, candidates_json=None, tags=None, all=False, save_all_frames=False,

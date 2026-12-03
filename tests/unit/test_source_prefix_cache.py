@@ -12,14 +12,14 @@ from pathlib import Path
 import numpy as np
 
 from wbog.data.storage import prefix_cache
-from wbog.tasks.pnp_lunchbox.setup.source_path import (
-    PnpSourcePath,
+from wbog.runtime.sim.trajectory_source import (
+    DecodedSourcePath,
     load_source_path_npz,
     save_source_path_npz,
 )
 from wbog.data.storage.prefix_cache import (
     SOURCE_NPZ_NAME,
-    build_fingerprint,
+    source_fingerprint,
     load_source_entry,
     store_source_entry,
 )
@@ -32,10 +32,10 @@ def _fake_hdf5(directory: str, name: str = "ep.hdf5", payload: bytes = b"episode
     return str(path)
 
 
-def _source_path(frames: int = 4) -> PnpSourcePath:
-    """构造一份字段齐全的小 ``PnpSourcePath``。"""
+def _source_path(frames: int = 4) -> DecodedSourcePath:
+    """构造一份字段齐全的小 ``DecodedSourcePath``。"""
     steps = frames
-    return PnpSourcePath(
+    return DecodedSourcePath(
         actions=np.arange(steps * 23, dtype=np.float32).reshape(steps, 23),
         targets=np.arange(steps * 2 * 4 * 4, dtype=np.float32).reshape(steps, 2, 4, 4),
         targets_before=np.zeros((steps, 2, 4, 4), dtype=np.float32),

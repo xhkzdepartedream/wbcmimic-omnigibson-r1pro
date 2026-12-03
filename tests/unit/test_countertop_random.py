@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from wbog.tasks.pnp_lunchbox.candidates import countertop_random as cr
+from wbog.tasks.pnp_lunchbox import countertop_random as cr
 
 
 def _mock_countertop_geometry() -> dict:

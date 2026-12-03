@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from wbog.tasks.pnp_lunchbox.setup.phases import detect_phase_steps
+from wbog.runtime.sim.trajectory_source import detect_phase_steps
 
 
 class DetectPhaseStepsTests(unittest.TestCase):

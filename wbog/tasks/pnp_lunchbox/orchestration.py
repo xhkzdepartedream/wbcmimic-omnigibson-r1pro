@@ -14,10 +14,10 @@ from wbog.runtime.robots.r1pro_kinematics import default_guard_spheres, resolve_
 from wbog.runtime.sim.environment import flush_render_pipeline
 from wbog.runtime.sim.scene_probe import extract_planar_obstacles, extract_spatial_obstacles
 from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
-from ..candidates.settle_check import prepare_candidate
+from .settle_check import prepare_candidate
 from .controller import build_delta_profile, run_controller_trajectory
-from ..setup.source_path import (
-    PnpSourcePath,
+from wbog.runtime.sim.trajectory_source import (
+    DecodedSourcePath,
     record_source_path,
     record_source_path_from_hdf5_states,
     save_source_path_npz,
@@ -63,7 +63,7 @@ def run_pnp_augmentation(
     frozen: Any = None,
     active_arm: str = "right",
     hdf5_states: Any = None,
-    source_path_override: PnpSourcePath | None = None,
+    source_path_override: DecodedSourcePath | None = None,
     avoid_base_obstacles: bool = False,
     base_radius_m: float = 0.40,
     base_obstacle_margin_m: float = 0.03,

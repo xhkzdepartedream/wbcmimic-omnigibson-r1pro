@@ -1,7 +1,7 @@
 """PnP 轨迹增广的命令入口：解析参数、建环境、恢复源起点后调用任务包。
 
 薄壳职责：解析参数、按任务 YAML 装配外部相机、按 HDF5 建环境并恢复源起点帧，
-然后调用 ``wbog.tasks.pnp_lunchbox.execution.orchestration.run_pnp_augmentation``。候选提议来自已有物理
+然后调用 ``wbog.tasks.pnp_lunchbox.orchestration.run_pnp_augmentation``。候选提议来自已有物理
 筛查或 ``screen_candidates`` 输出的 ``proposals`` 字段，本入口不重新采样，
 也不覆盖旧运行。
 
@@ -37,8 +37,8 @@ from wbog.data.storage.behavior_hdf5_demonstrations import (  # noqa: E402
     load_hdf5_prefix_states,
 )
 from wbog.data.storage.json_files import read_json, write_json  # noqa: E402
-from wbog.tasks.pnp_lunchbox import run_pnp_augmentation  # noqa: E402
-from wbog.tasks.pnp_lunchbox.setup.source_path import load_source_path_npz  # noqa: E402
+from wbog.tasks.pnp_lunchbox.orchestration import run_pnp_augmentation  # noqa: E402
+from wbog.runtime.sim.trajectory_source import load_source_path_npz  # noqa: E402
 from wbog.data.storage.prefix_cache import (  # noqa: E402
     SOURCE_JSON_NAME,
     SOURCE_NPZ_NAME,

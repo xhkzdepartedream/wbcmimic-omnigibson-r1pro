@@ -9,8 +9,9 @@ import unittest
 
 import numpy as np
 
-import wbog.tasks.pnp_lunchbox.execution.controller as flow
-from wbog.tasks.pnp_lunchbox import PnpSourcePath, run_controller_trajectory
+import wbog.tasks.pnp_lunchbox.controller as flow
+from wbog.runtime.sim.trajectory_source import DecodedSourcePath
+from wbog.tasks.pnp_lunchbox.controller import run_controller_trajectory
 
 
 class _Object:
@@ -79,7 +80,7 @@ def _source(count=7, release_step=5):
     """构造一条右手目标始终偏离实测 1 m 的源路径。"""
     targets = np.repeat(np.eye(4)[None, None], count, axis=0).repeat(2, axis=1)
     targets[:, 1, 0, 3] = 1.0
-    return PnpSourcePath(
+    return DecodedSourcePath(
         actions=np.zeros((count, 23)),
         targets=targets,
         targets_before=targets.copy(),

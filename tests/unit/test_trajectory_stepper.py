@@ -331,7 +331,7 @@ class CompatEntryTest(unittest.TestCase):
 
     def _run(self, use_config: bool, directory: str) -> dict:
         """按指定风格调用入口，返回 record。"""
-        from wbog.tasks.pnp_lunchbox.execution import controller
+        from wbog.tasks.pnp_lunchbox import controller
 
         runtime = _Runtime()
         source = _Source([[0.5, 0.5]] * 3)
@@ -359,7 +359,7 @@ class CompatEntryTest(unittest.TestCase):
         first = tempfile.mkdtemp()
         second = tempfile.mkdtemp()
         record_kwargs = self._run(False, first)
-        from wbog.tasks.pnp_lunchbox.execution import controller
+        from wbog.tasks.pnp_lunchbox import controller
         runtime = _Runtime()
         source = _Source([[0.5, 0.5]] * 3)
         env = types.SimpleNamespace(scene=types.SimpleNamespace(
