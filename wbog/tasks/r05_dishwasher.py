@@ -532,6 +532,10 @@ def run_suite(
                 f"源落点 {reference_xy.tolist()} 不在 {COUNTER_NAME} 台面内，"
                 "该资产换了录制或台面，需要重新实测 SOURCE_LANDING_XY")
         summary["reference_object_xy"] = [float(v) for v in reference_xy]
+        # 落点高度取目标台面顶端加半个盘厚（1.2 cm）：源落点 z 无法从全零 object_pose 反推，
+        # 台面顶端是唯一可实测的落点高度来源，误差指标因此三维可比。
+        goal_z = float(counter_high[2]) + 0.012
+        summary["goal_z_m"] = goal_z
         summary["counter_box_xy"] = [[float(counter_low[0]), float(counter_low[1])],
                                      [float(counter_high[0]), float(counter_high[1])]]
         execution, obstacles = build_execution_config(
@@ -555,10 +559,12 @@ def run_suite(
             record["place_delta_scale"] = float(scale)
             record["reference_object_xy"] = [float(v) for v in reference_xy]
             targets = candidate_targets(source, applied_delta)
-            goal_xy = np.asarray([reference_xy[0], reference_xy[1], 0.0]) + applied_delta
+            goal_xy = np.asarray([reference_xy[0], reference_xy[1], goal_z]) + applied_delta
             record["goal_object_pos"] = goal_xy.tolist()
             record["place_target_margin_m"] = place_target_margin(env, goal_xy[:2])
-            if float(np.linalg.norm(applied_delta)) <= 1e-6:
+            # base_only 组的意图就是“不挪落点”，零增量合法；只有请求了偏移却收成零才算无空间。
+            requested = float(np.linalg.norm(np.asarray(item.place_delta_m, dtype=np.float64)[:2]))
+            if requested > 1e-6 and float(np.linalg.norm(applied_delta[:2])) <= 1e-6:
                 record.update(status="NO_ROOM_FOR_PLACE_DELTA", wbc=None)
                 write_json(os.path.join(track_dir, "record.json"), record)
                 summary["tracks"].append(record)
@@ -568,8 +574,10 @@ def run_suite(
                 None, execution_config=execution)
             wbc = record["wbc"]
             if wbc.get("final_object_pos") is not None:
-                record["final_error_vs_goal_m"] = float(np.linalg.norm(
-                    np.asarray(wbc["final_object_pos"], dtype=np.float64) - goal_xy))
+                final_pos = np.asarray(wbc["final_object_pos"], dtype=np.float64)
+                record["final_error_vs_goal_m"] = float(np.linalg.norm(final_pos - goal_xy))
+                record["final_xy_error_vs_goal_m"] = float(
+                    np.linalg.norm(final_pos[:2] - goal_xy[:2]))
             record["status"] = "EXECUTED"
             write_json(os.path.join(track_dir, "record.json"), record)
             summary["tracks"].append(record)

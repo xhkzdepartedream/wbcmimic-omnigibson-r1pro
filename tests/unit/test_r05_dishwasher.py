@@ -176,6 +176,23 @@ class PlaceDeltaFitTest(unittest.TestCase):
             r05.fit_place_delta((0.1, 0.0), (6.0, 12.0), (5.0, 10.0), (7.0, 14.0))
 
 
+class FitPlaceDeltaTest(unittest.TestCase):
+    """确认落点偏移按台面余量收缩，零偏移是合法输入。"""
+
+    def test_zero_delta_is_legal(self) -> None:
+        """base_only 组不挪落点，零增量必须原样通过而不是判成无空间。"""
+        applied, scale = r05.fit_place_delta((0.0, 0.0, 0.0), (5.2, 10.8), (5.0, 10.6), (5.6, 11.2))
+        self.assertEqual(scale, 1.0)
+        self.assertAlmostEqual(float(applied[0]), 0.0)
+        self.assertAlmostEqual(float(applied[1]), 0.0)
+
+    def test_delta_shrinks_to_room(self) -> None:
+        """落点顶到台面边缘时按可用余量等比收缩，且收缩后仍在边距内。"""
+        applied, scale = r05.fit_place_delta((0.5, 0.0, 0.0), (5.5, 10.8), (5.0, 10.6), (5.6, 11.2))
+        self.assertLess(scale, 1.0)
+        self.assertAlmostEqual(float(applied[0]), 0.05, places=6)
+
+
 class ApplyBasePerturbationTest(unittest.TestCase):
     """校验“实测偏差”是目标与实测之间的夹角，而不是目标姿态相对世界的绝对角。"""
 
