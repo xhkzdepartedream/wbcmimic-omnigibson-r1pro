@@ -1,8 +1,14 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-03T06:56:19Z",
+  "updated_at": "2026-12-03T07:00:59Z",
   "files": {
+    "README.md": {
+      "role": "index",
+      "sha256": "cca927642ce67e56a59aa5c1f418384d0ffe6d8adaaa429ddc9d0bade5ba44c8",
+      "size": 24727,
+      "normalized_sha256": "cca927642ce67e56a59aa5c1f418384d0ffe6d8adaaa429ddc9d0bade5ba44c8"
+    },
     "aoci.code.txt": {
       "role": "index",
       "sha256": "13445667792fca58e3de6bff9b36a125938caf2d93402a180abc447d7f551295",

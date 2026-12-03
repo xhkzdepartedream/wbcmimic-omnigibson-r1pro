@@ -4,7 +4,7 @@
 用公开示范生成带底盘运动的 L3 增广数据。
 
 实验进展、验收数字与当前状态由本地 benchmark 资料库维护（`waypoint/00_当前状态.md` 为入口，技术依据在 `raw_materials/`），
-本 README 只保留工程入口，不重复叙述进展。验收单位是关抽屉子任务；完整 Halloween 长任务的 `success` 不是验收目标。
+本 README 只保留工程入口，不重复叙述进展。验收单位是 PnP 午餐盒（`pnp_lunchbox_v1`）的 L2 位姿增广与离线几何判定；完整 Halloween 长任务的 `success` 不是验收目标。
 
 运行：`ssh robotsakura`（frp），Python `/home/binjie/anaconda3/envs/behavior/bin/python`
 （OmniGibson 3.9.3 / Isaac Sim 6.0.1，物理 1/120 s、控制 30 Hz）。
@@ -23,8 +23,9 @@ wbcmimic_og/
 │   └── tools/                   export_video.py：任务无关满帧 MP4 导出与 md5 摘要
 │      （scripts/ 只放任务无关入口，不出现单任务实体名或专属参数；
 │        单任务实现放 wbog/tasks/<任务名>/，入口在此薄壳分派）
-├── deprecated/                  历史归档：房间级实验、早期 A/B/C 组台架自检，以及第一代
-│                                close_drawer 管道（legacy_close_drawer_pipeline_20261127/）
+├── deprecated/                  历史归档：房间级实验、早期 A/B/C 组台架自检，以及两批关抽屉实现
+│                                （legacy_close_drawer_pipeline_20261127/：第一代 flows 管道 + 2026-12-03
+│                                 归档的插件、场景恢复、初态更新与两道离线门）
 ├── configs/                     platform／seeds／tasks／sweeps
 ├── tests/                       unit/（纯逻辑、注入假运行时）、pipeline/（起子进程）、fixtures/
 ├── data/behavior/              原始输入：ep543、ep577、meta（不复制、不重建）
@@ -76,6 +77,11 @@ $P -m unittest discover -s tests
 [`deprecated/legacy_close_drawer_pipeline_20261127/`](deprecated/legacy_close_drawer_pipeline_20261127/README.md)，
 命令原文与回退方式见该归档 README；新分层上的通用入口见「离线评估与 CLI 入口」一节。
 
+2026-12-03 该纵切的剩余部分一并归档：`wbog/tasks/close_drawer/`、`wbog/runtime/sim/` 的
+场景访问／场景恢复／初态更新／PhysX 重启、两道离线门（`trajectory_integrity`、`run_acceptance`）、
+`configs/tasks/close_drawer_*.yaml` 与 `configs/seeds/{ep543,ep577,test_alternate_scene}.yaml`。
+归档后 `wbog/tasks/` 只注册 PnP 午餐盒执行／评估适配器，主干不再有 `close_drawer_*` 任务类型。
+
 启动器把配置、stdout、launcher 日志、PID 和 `exit_code` 写在 `outputs/runs/<name>/`，并用 `run_reservation.json`
 里的令牌原子预留运行目录；同名运行的再次调用会被拒绝，已有目录既不复用也不覆写。
 `COMPLETED`／退出码 0 表示动作执行完成，质量判定另做（归档入口同样遵守这一分工）。
@@ -89,11 +95,12 @@ $P -m unittest discover -s tests
 
 ## 位置扫描
 
-`configs/sweeps/ep543_position_sweep.json` 列 8 个候选，逐点走
-生成 → 离线检查 → 独立回放 → 综合验收，状态机在 `wbog/flows/batch/position_sweep.py`。
-该状态机与驱动它的 `scripts.batch.sweep_positions` 已于 2026-11-27 归档到
+`deprecated/legacy_close_drawer_pipeline_20261127/configs/sweeps/ep543_position_sweep.json` 曾列 8 个候选，逐点走
+生成 → 离线检查 → 独立回放 → 综合验收，状态机在归档目录下的 `wbog/flows/batch/position_sweep.py`。
+该状态机、驱动它的 `scripts.batch.sweep_positions` 与该 sweep 清单本身已于 2026-12-03 一并归档到
 [`deprecated/legacy_close_drawer_pipeline_20261127/`](deprecated/legacy_close_drawer_pipeline_20261127/README.md)，
-本轮不重跑；历史口径（初态被拒的点不计入生成成功率分母、`--rebuild` 只读已有产物重建汇总）见归档 README。
+主干不再保留位置扫描入口；历史口径（初态被拒的点不计入生成成功率分母、`--rebuild` 只读已有产物重建汇总）见归档 README。
+仍留在主干的 `configs/sweeps/ep543_random_initial_states/*.json` 是初态请求样例，供归档管道恢复时使用。
 
 ## 已通过成果
 
@@ -104,59 +111,57 @@ $P -m unittest discover -s tests
 
 `data/behavior/` 是下载的公开示范（LeRobot v3.0，30 Hz，action 23 维、state 61 维），
 不复制、不重建：`ep543/`（关抽屉源种子）、`ep577/`（实例 241，含 depth）、
-`meta/meta/episodes/`（100 个 episodes 分片）。
-`wbog/data/config/seed_manifest.py` 按 episode 选择 parquet、实例和环境配置；
-旧文件名 `hf_ep543`／`hf_ep577`／`hf_meta` 已删除，路径常量在 `wbog/data/config/project_paths.py`。
+`meta/meta/episodes/`（100 个 episodes 分片）。路径常量在 `wbog/data/config/project_paths.py`；
+按 episode 选择 parquet 与环境配置的 `seed_manifest.py` 已随关抽屉纵切归档。
 
-场景快照 `sim_states.npz` 支持等长二维 `states` 与变长扁平数组加 `state_offsets` 两种格式，
-统一用 `wbog.data.storage.scene_snapshots.read_scene_snapshot()` 取帧、`count_scene_snapshots()` 计帧；NPZ 字段数不代表帧数。
+现役任务读 BEHAVIOR HDF5 episode：`wbog/data/storage/behavior_hdf5_demonstrations.py` 抽出帧区间的
+23 维源动作与起始序列化状态（自带 config / scene_file），前摇缓存在 `wbog/data/storage/prefix_cache.py`。
 
 ## 代码分层与逐文件职责清单
 
 依赖方向单向：`core → data → runtime → evaluation / tasks / scripts`；`evaluation/` 与 `tasks/` 只消费 `core/`、`data/`、`runtime/`，`scripts/` 是入口薄壳，不承载业务逻辑。
 `wbog/flows/`（第一代主管道与批处理状态机）已于 2026-11-27 归档，活跃代码不得再 import 它，该约束由 `tests/unit/test_repo_hygiene.py` 守卫。
 任务级实验实现放在 `wbog/tasks/<任务名>/`，通用化后升入 `wbog/runtime/` 或 `wbog/evaluation/`，再由 `scripts/` 薄壳调用。
+任务包内部保持平铺（不再划分子包）：执行角色文件 = `controller.py`／`orchestration.py`／`run_augmented.py`，评估角色文件 = `collision.py`，
+该角色划分由 `tests/unit/test_repo_hygiene.py` 守卫。
 
-任务与初态初始化由配置驱动：任务清单绑定资产角色与帧（`configs/tasks/`），
-初态策略族为 `identity`、`explicit_object_translation`、`explicit_task_poses`、`random_task_poses`；
-未实现的策略在改动场景之前抛 `UnsupportedInitializationStrategy`，不静默回退。
-房间级米级搬运（`random_room_task_poses`、`ranked_room_task_poses`、`constrained_room_task_poses`）
-已退役，实现归档在 [`deprecated/`](deprecated/README.md)，不再注册为可选策略。
+现役任务 PnP 午餐盒由 `configs/tasks/pnp_lunchbox_v1.yaml` 提供机位与验收参数，执行策略统一由
+`wbog/runtime/sim/trajectory_stepper.py::ExecutionConfig` 承载，QP 覆盖项由 `controller.QpRequest` 承载，
+跨任务开关只在 `wbog/tasks/task_registry.py::SHARED_EXECUTION_OPTIONS` 声明一次。
+任务清单视图、初态策略族（`identity`／`explicit_object_translation`／`explicit_task_poses`／`random_task_poses`）
+与房间级米级搬运策略均已随关抽屉纵切归档，主干不再有 `TaskManifestView` 与 `UnsupportedInitializationStrategy`。
 
 ### 1. 配置解析与数据存储（`wbog/data/config/`、`wbog/data/storage/`）
 
 | 所属子文件夹 | 脚本路径 | 职责与用途 | 日常是否需修改 |
 |---|---|---|---|
 | `wbog/data/config/` | `wbog/data/config/project_paths.py` | 集中定义工程根目录、`data/`、`configs/`、`outputs/` 等路径常量与运行目录构造。 | 不用改 |
-| `wbog/data/config/` | `wbog/data/config/seed_manifest.py` | 读取 `configs/seeds/*.yaml`，解析 TRO 场景状态文件路径，并装配 OmniGibson 环境启动字典（含 250 kg 配重、头相机孔径 40.0）。 | 不用改（平时只改 yaml） |
-| `wbog/data/config/` | `wbog/data/config/task_manifest.py` | 读取 `configs/tasks/*.yaml`，校验 `roles`、`frames`、`initialization`、`acceptance_config` 等必填块结构。 | 不用改（平时只改 yaml） |
-| `wbog/data/config/` | `wbog/data/config/initialization_request.py` | 解析命令行传入的 `--translation` 或 `--initialization-request xxx.json`，打包成统一的 `InitializationRequest`。 | 不用改 |
-| `wbog/data/storage/` | `wbog/data/storage/behavior_r1pro_demonstrations.py` | 读取官方 `.parquet` 表格，抽出 `(N, 23)` 源动作与 `(N, 61)` 源状态，校验帧连续性与 `1/30 s` 采样间隔。 | 接入新遥操作格式时才看 |
+| `wbog/data/config/` | `wbog/data/config/batch_manifest.py` | 加载并校验批清单：一次冷启动跑多组配置，把任务特有键（`candidates_json`／`tags`／`all`／`skip_baseline`）与跨任务执行覆盖键分开。 | 不用改（平时只改清单 yaml） |
+| `wbog/data/config/` | `wbog/data/config/qp_config_loader.py` | 解析 `--qp-preset` 与 `--qp-config` YAML：白名单覆盖、冻结自由度与预设叠加，未知键在加载阶段立即报错。 | 调 QP 参数时改 `configs/control/*.yaml` |
 | `wbog/data/storage/` | `wbog/data/storage/behavior_hdf5_demonstrations.py` | 读取 BEHAVIOR HDF5 episode 的帧区间：23 维源动作与起始序列化状态（自带 config / scene_file）。 | 接入新 HDF5 数据源时才看 |
-| `wbog/data/storage/` | `wbog/data/storage/scene_snapshots.py` | 读写 `sim_states.npz` 里的 3D 场景物理快照（兼容固定长度二维 `states` 与变长扁平数组 + `state_offsets`）。 | 不用改 |
-| `wbog/data/storage/` | `wbog/data/storage/trajectory_arrays.py` | 轨迹记录器：在仿真每走一步时追加动作（$N$ 步）与状态（$N+1$ 帧），落盘为 `trajectory.npz`。 | 不用改 |
+| `wbog/data/storage/` | `wbog/data/storage/prefix_cache.py` | 前摇缓存：`source_path.npz`／`source_path.json` 的指纹、读写与命中判定，命中时跳过前缀恢复与源路径回放。 | 不用改 |
 | `wbog/data/storage/` | `wbog/data/storage/json_files.py` | 把含 NumPy 数值的字典安全序列化写入 `.json` 报告文件。 | 不用改 |
-| `wbog/data/storage/` | `wbog/data/storage/source_video.py` | 按 episode 起始时间戳从官方源示范 MP4 视频解码首帧 RGB 图像，供首帧恢复对照使用。 | 不用改 |
+| `wbog/data/processing/` | `wbog/data/processing/trajectory_compaction.py` | 通用源轨迹紧凑化：裁掉连续静止段并给出步序重映射，保证首末帧、夹爪变化窗口与全部活跃帧不丢。 | 不用改 |
 
 ### 2. 抽象契约、3D 仿真引擎适配与任务插件（`wbog/core/contracts/`、`wbog/runtime/sim/`、`wbog/tasks/`）
 
 | 所属子文件夹 | 脚本路径 | 职责与用途 | 日常是否需修改 |
 |---|---|---|---|
-| `wbog/core/contracts/` | `wbog/core/contracts/scene_entities.py` | 定义 `SceneAccess` 场景访问接口（读位姿、写位姿、读关节、查接触/重叠、判谓词）及资产绑定数据结构。 | 除非给场景接口加新能力，否则不改 |
-| `wbog/core/contracts/` | `wbog/core/contracts/task_configuration.py` | 定义任务清单 YAML 读入内存后的标准只读视图（`TaskManifestView`）。 | 不用改 |
-| `wbog/core/contracts/` | `wbog/core/contracts/task_hooks.py` | 定义任务插件必须提供的 4 个标准组件接口（`TaskRuntime`、`TaskInitializer`、`TaskEvaluator`、`TaskArtifactLayout`）。 | 不用改 |
-| `wbog/core/contracts/` | `wbog/core/contracts/trajectory_records.py` | 定义机器人单帧状态 `RobotState`（底盘 `4×4`、受控关节 18 维、双手末端 `4×4`）和轨迹数组契约。 | 不用改 |
-| `wbog/runtime/sim/` | `wbog/runtime/sim/omnigibson_session.py` | 管理 OmniGibson `Environment` 的创建、单步推进（`step`）、快照导入/导出（`save_state`/`load_state`）与关闭。 | 不用改 |
-| `wbog/runtime/sim/` | `wbog/runtime/sim/omnigibson_scene_access.py` | `SceneAccess` 接口的 OmniGibson 后端实现：将通用场景查询与位姿写入翻译为 OmniGibson / PhysX 底层调用。 | 不用改 |
-| `wbog/runtime/sim/` | `wbog/runtime/sim/behavior_scene_restore.py` | “三合一拼装第 0 帧”：在实例 0 场景模板上恢复指定实例的 `tro_state` 与首帧机器人关节角。 | 不用改 |
-| `wbog/runtime/sim/` | `wbog/runtime/sim/initial_state_updates.py` | 初态更新与体检总调度：按固定顺序执行“写位姿 → 清零残留速度 → 静置前查外部穿模 → 锁死空转 6 步 → 静置后体检”。 | 不用改 |
-| `wbog/runtime/sim/` | `wbog/runtime/sim/physx_geometry_restart.py` | 大位移搬移物体或机器人后，暂停并重播 PhysX 物理视图以强制刷新碰撞几何缓存。 | 不用改 |
+| `wbog/core/contracts/` | `wbog/core/contracts/trajectory_records.py` | 定义机器人单帧状态 `RobotState`（底盘 `4×4`、受控关节 18 维、双手末端 `4×4`）、轨迹数组契约、任务样本/评估记录类型与轨迹写入器接口。 | 除非给执行轨迹加新字段，否则不改 |
+| `wbog/runtime/sim/` | `wbog/runtime/sim/environment.py` | 环境装配与会话生命周期：`SimulationSession`（建环境、单步推进、快照导入/导出、渲染管道 flush、幂等关闭）、两条活数据源构造器（BEHAVIOR HDF5 示范装配、L3 录制内嵌场景装配）、相机与会话的对外门面。 | 改数据源或仿真启动方式时修改 |
+| `wbog/runtime/sim/` | `wbog/runtime/sim/camera_specs.py` | 相机规格：解析任务 YAML 机位块（单机位与多机位列表），把 local/world 姿态换算成 OmniGibson 外部传感器配置；含审阅相机的朝向四元数求法。 | 新增机位类型时才看 |
+| `wbog/runtime/sim/` | `wbog/runtime/sim/scene_probe.py` | 只读场景探针：2D/3D 障碍提取（按高度带与包围盒过滤）与 PhysX 只读接触采样，统一提供局部避障输入。 | 调避障几何口径时修改 |
+| `wbog/runtime/sim/` | `wbog/runtime/sim/trajectory_source.py` | 源路径解码与回放：从 HDF5 帧区间或前摇缓存解出 `DecodedSourcePath`（起始步骤、双手目标、底盘位姿），含 `D(k)` 剖面。 | 接入新源数据格式时才看 |
+| `wbog/runtime/sim/` | `wbog/runtime/sim/trajectory_stepper.py` | 执行内核：`ExecutionConfig`（唯一执行策略载体）、逐步解 QP → 映射动作 → 推进环境 → 写帧与轨迹，支持注入 `frame_sink` 与纯内存单测。 | **调执行策略（等待步数、避障开关）时修改** |
 | `wbog/runtime/sim/` | `wbog/runtime/sim/r1pro_robot_runtime.py` | R1Pro 机器人运行时：从仿真读取真实关节角与底盘位姿，并将 23 维动作送入控制器。 | 不用改 |
-| `wbog/tasks/` | `wbog/tasks/task_registry.py` | 任务显式注册表：按 YAML 中的 `task_type`（如 `close_drawer_contact_following`）查表装配对应的任务组件。 | **新增子任务时登记 1 行** |
-| `wbog/tasks/` | `wbog/tasks/close_drawer/scene_binding.py` | 关抽屉插件第 1 块：按角色绑定柜体与左抽屉，每步采集抽屉开度 `cabinet_q`、位姿、谓词与手部接触事件，并编码输出字典。 | **新增子任务时仿照编写** |
-| `wbog/tasks/` | `wbog/tasks/close_drawer/initialization.py` | 关抽屉插件第 2 块：采集挪动前基线、生成“单移柜体”或“柜体+柜内成员+机器人整组搬移”计划、执行撞墙与 2 mm 静置体检。 | **调整初态采样与体检逻辑时修改** |
-| `wbog/tasks/` | `wbog/tasks/close_drawer/trajectory_assessment.py` | 关抽屉插件第 3 块：纯 CPU 离线裁判，按 R05 的“5 项过程指标 + 1 项终点指标”搜索连续接触合格窗口。 | **修改任务业务合格判据时修改** |
-| `wbog/tasks/` | `wbog/tasks/pnp_lunchbox/` | PnP 初始位姿增广任务包（实验实现，已登记执行／评估适配器，`TaskHooks` 角色清单仍未接）：环境与相机、源路径解码、`D(k)` 剖面、候选初态检查、QP 执行、几何筛查。可直接跑 `python -m wbog.tasks.pnp_lunchbox.execution.run_augmented`，也可经通用入口 `python -m scripts.pipeline.run_task --task pnp_lunchbox`／`python -m scripts.eval.assess_run --task pnp_lunchbox`；说明见包内 `README.md`。 | **只在改 PnP 实验时修改** |
+| `wbog/tasks/` | `wbog/tasks/task_registry.py` | 任务显式注册表 + 跨任务执行开关的单一事实来源（`SHARED_EXECUTION_OPTIONS`）；按 `--task` 分派执行／评估适配器。 | **新增子任务时登记 1 行** |
+| `wbog/tasks/pnp_lunchbox/` | `run_augmented.py` | PnP 增广命令行入口：参数解析、相机选择、组循环与产物汇总（对外 CLI 契约）。 | **只在改 PnP 实验入口时修改** |
+| `wbog/tasks/pnp_lunchbox/` | `orchestration.py` | 单次增广编排：源路径解码 → 基线执行 → 候选初态检查 → 候选执行 → `comparison.json` 汇总（接受 `ExecutionConfig` + `QpRequest`）。 | **调实验流程时修改** |
+| `wbog/tasks/pnp_lunchbox/` | `controller.py` | 单次执行适配：`QpRequest`（QP 覆盖项 + 旧字段记录）与 `run_controller_trajectory` 薄层，把策略交给执行内核。 | 新增 QP 覆盖项时修改 |
+| `wbog/tasks/pnp_lunchbox/` | `settle_check.py` | 候选初态静置检查：按落点稳定性筛除不可行初始位姿。 | 调初态可行性口径时修改 |
+| `wbog/tasks/pnp_lunchbox/` | `screen.py` | 离线几何筛查命令行：批量判定候选落点是否可达、是否与台面/障碍冲突。 | 调筛查阈值时修改 |
+| `wbog/tasks/pnp_lunchbox/` | `countertop_random.py` | 台面随机落点采样：在可达域内生成候选初始位姿。 | 调采样域时修改 |
+| `wbog/tasks/pnp_lunchbox/` | `collision.py` | 离线几何评估：两阶段接触语义判定与可达性检查，输出 `collision_assessment.json`。 | **修改任务合格判据时修改** |
 
 ### 3. 数学控制内核与媒体导出（`wbog/core/geometry/`、`wbog/core/control/`、`wbog/runtime/robots/`、`wbog/data/media/`）
 
@@ -171,29 +176,31 @@ $P -m unittest discover -s tests
 | `wbog/runtime/robots/` | `wbog/runtime/robots/r1pro_action_mapping.py` | 21 维全身速度 → 23 维环境动作映射：底盘按 `±[0.75, 0.75, 1.0]` 归一化，上身 18 关节基于当前实测关节角做单步积分 $q + \dot{q}\Delta t$，拼入 2 维夹爪。 | 不用改 |
 | `wbog/core/control/` | `wbog/core/control/whole_body_velocity_qp.py` | 33 变量速度级全身 QP 求解器：按当前位置误差计算动态松弛权重 $k = \min(1/\max(e_t, 0.001)^4, \text{cap})$，组装 $P, q, A, l, u$ 并调用 OSQP。 | **调整 QP 目标权重、动态 $k$ 公式或约束时修改** |
 | 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/flows/pipelines/` | 第一代四条主管道（WBC 增广生成、源示范回放、新进程独立回放、单会话初态批筛）及其配套支撑，2026-11-27 整体移出主干，只读参考，不参与运行与默认测试。 | 不修改；重建时迁回新分层 |
-| `wbog/data/media/` | `wbog/data/media/review_camera.py`<br/>`wbog/data/media/rgb_video_export.py` | 计算外部审阅相机朝向四元数、保存单帧 PNG 并构造 FFmpeg 命令合成 30 fps 的 `contact_rollout.mp4`；`build_rgb_video_export_command` 可显式传 `input_pattern`，缺省按首帧位数推导 `%05d`／`%08d`。 | 不用改 |
+| `wbog/data/media/` | `wbog/data/media/rgb_video_export.py` | 帧写入与视频导出口：`AsyncFrameSink`（带写线程的帧接收器，执行内核可注入它或自己的 sink）、单帧 PNG 保存与 FFmpeg 合帧；`build_rgb_video_export_command` 可显式传 `input_pattern`，缺省按首帧位数推导 `%05d`／`%08d`。 | 不用改 |
 
 ### 4. 离线评估与 CLI 入口（`wbog/evaluation/`、`scripts/`）
 
 | 所属子文件夹 | 脚本路径 | 职责与用途 |
 |---|---|---|
-| `wbog/evaluation/` | `wbog/evaluation/trajectory_integrity.py` | **离线第一道门（结构与映射安检）**：校验 $N$ 个动作配 $N+1$ 个状态、无非有限值，并验算 21→23 维动作单步积分无偏差。 |
-| `wbog/evaluation/` | `wbog/evaluation/run_acceptance.py` | **离线第三道门（生成+回放综合验收）**：汇总生成完成态、第一道门结构检查、第二道门 R05 接触打分及独立回放末帧跟踪误差，写出 `acceptance.json`。 |
+| `wbog/evaluation/` | `wbog/evaluation/contact_semantics.py` | **离线两阶段接触裁判**：区分「活动夹爪合法贴合」与「非活动部位撞物」，只消费执行记录里的逐帧接触标志与接触对明细。 |
+| 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/evaluation/` | 第一代两道离线门（`trajectory_integrity.py` 结构与映射安检、`run_acceptance.py` 生成+回放综合验收）已于 2026-12-03 随关抽屉纵切归档；当前主干的离线判定走 `wbog/evaluation/contact_semantics.py` 与任务包的 `collision.py`。 |
 | 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/flows/batch/`<br/>`deprecated/legacy_close_drawer_pipeline_20261127/scripts/` | 第一代位置扫描状态机与全部旧 CLI（启动器、四条主管道薄壳、离线三道门、扫描入口）。2026-11-27 移出主干；`scripts/` 主干只留 `pipeline/`、`eval/`、`tools/` 三个包与阶段 2 重建的三个薄入口。 |
 | `scripts/pipeline/` | `scripts/pipeline/run_task.py` | **通用执行入口**：按 `--task` 经 `wbog/tasks/task_registry.py` 分派到任务 runner，顶层只暴露跨任务通用参数（QP 预设、后端、权重、底盘封顶、避障、录帧）；QP 选项除 `--base-radius` 外缺省都是 `None` 且不转发，由 `--qp-preset` 或 `WholeBodyQpConfig` 默认值决定，避免 CLI 缺省静默覆盖预设。任务专属参数写在 `--` 之后。 |
 | `scripts/eval/` | `scripts/eval/assess_run.py` | **通用离线评估入口**：按 `--task` 经同一注册表分派到任务评估适配器，退出码 0／1 表通过与不通过，`--` 之后透传任务参数（如 `--geom`、`--out`）。 |
 | `scripts/tools/` | `scripts/tools/export_video.py` | **视频导出入口**：`source` 可为 run 目录（自动识别 `frames/<cam>/`，多相机需 `--camera`）或纯帧目录；帧率取 `--fps` → `camera.json::encode_fps` → `video_capture.json` → 30.0；已有输出默认拒绝覆盖（`--overwrite`），打印 `path/frame_count/fps/md5/bytes/camera`。 |
+| `scripts/tools/` | `scripts/tools/summarize_run.py` | **运行结果汇总**：只读标准 run 目录的 `comparison.json`／`record.json`／`posture.json`／`frames/<camera>/`，输出扁平 `report_summary.json` 与 Markdown 汇总表，可串联视频导出与 `.tar.gz` 打包。 |
+| `scripts/tools/` | `scripts/tools/probe_l3_recording.py` | **L3 录制单次实跑探针**：一段录制只跑一次仿真，回答内嵌场景能否建环境、状态能否跳帧恢复、核心运动段解码与时间轴、平面／空间障碍预览，落盘一个 JSON。 |
 
 ### 5. 常见开发与实验改码速查表
 
 | 实验或开发需求 | 需要打开 / 修改的文件 | 修改位置说明 |
 |---|---|---|
-| **调整静置容差或 R05 5+1 验收阈值** | `configs/tasks/close_drawer_r05.yaml`（或 `close_drawer_random_placement.yaml`） | 无需改 `.py`；直接修改 YAML 中的 `initialization.parameters` 或 `acceptance_config`。 |
-| **固定家具、改变机器人或物体初始位姿** | `configs/tasks/close_drawer_random_placement.yaml` + `configs/sweeps/ep543_random_initial_states/*.json` | 无需改 `.py`；在请求 JSON 中配置 `explicit_task_poses` 或 `random_task_poses` 的平移与偏航角范围。批量体检入口 `screen_room_candidates` 已归档，需重跑时从归档目录恢复。 |
-| **接入新遥操作/公开示范种子** | `configs/seeds/<新种子>.yaml` | 无需改 `.py`；参照 `ep543.yaml` 填写 `.parquet`、`instance_id` 与起止帧，再跑源回放导出场景快照（归档入口 `scripts.tools.launch_source_replay`）。 |
+| **调整静置容差或 R05 5+1 验收阈值** | `deprecated/legacy_close_drawer_pipeline_20261127/configs/tasks/close_drawer_r05.yaml` | 关抽屉整条纵切已归档；重跑时无需改 `.py`，直接修改归档 YAML 的 `initialization.parameters` 或 `acceptance_config`。现役任务的验收参数在 `configs/tasks/pnp_lunchbox_v1.yaml`。 |
+| **固定家具、改变机器人或物体初始位姿** | `deprecated/legacy_close_drawer_pipeline_20261127/configs/tasks/close_drawer_random_placement.yaml` + `configs/sweeps/ep543_random_initial_states/*.json` | 任务 YAML 已归档，初态请求样例仍在主干；在请求 JSON 中配置平移与偏航角范围。批量体检入口 `screen_room_candidates` 已归档，需重跑时从归档目录恢复。 |
+| **接入新遥操作/公开示范种子** | `configs/seeds/lunchbox_120020.yaml` | 无需改 `.py`；参照该 YAML 填写 HDF5 路径、demo 与帧区间，再跑 L3 探针探路（`python -m scripts.tools.probe_l3_recording`）。 |
 | **修改 QP 目标权重、动态权重 $k$ 或约束** | `wbog/core/control/whole_body_velocity_qp.py` | 修改 `WholeBodyQpConfig` 默认权重（平铺字段）、`solve_whole_body_velocity` 中的动态松弛权重 $k$ 公式或 OSQP 矩阵组装；四项 Pink T11 策略（分层阻尼、inward 越限恢复、肘部余量、姿态回归）与 `pink_t11_inspired` 预设也在此文件，改实验用预设加开关，不改默认值。 |
 | **修改双层循环追点或起点路点裁剪逻辑** | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/flows/pipelines/trajectory_generation.py` | 旧实现只读参考；需要在 `transformed` 目标计算后的路点预处理、或 `solve_waypoints` 阶段的外层/内层追点循环做改动时，按新分层重建后再改，不直接修改归档文件。 |
-| **新增全新操作子任务（如关冰箱门）** | 1. `configs/tasks/<新任务>.yaml`<br/>2. `wbog/tasks/<新任务>/` 四段骨架<br/>3. `wbog/tasks/task_registry.py` | 通用层（`runtime/sim/`、`core/control/`、`runtime/robots/`、`data/storage/`）无需改动，仅编写任务插件并在 `task_registry.py` 登记一行；现有插件可参照 `wbog/tasks/close_drawer/`。 |
+| **新增全新操作子任务（如关冰箱门）** | 1. `configs/tasks/<新任务>.yaml`<br/>2. `wbog/tasks/<新任务>/` 平铺模块（执行角色 `controller.py`／`orchestration.py`／`run_augmented.py`，评估角色 `collision.py`）<br/>3. `wbog/tasks/task_registry.py` | 通用层（`runtime/sim/`、`core/control/`、`runtime/robots/`、`data/storage/`）无需改动；跨任务开关只需在 `SHARED_EXECUTION_OPTIONS` 声明一次。现役任务可参照 `wbog/tasks/pnp_lunchbox/`。 |
 
 ## 必须记住的语义约束
 
