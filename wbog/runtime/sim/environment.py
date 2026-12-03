@@ -612,12 +612,19 @@ def build_l3_environment_config(
     if not keep_scene_robots:
         config["robots"] = [dict(item) for item in config.get("robots") or []]
     if camera_specs is not None:
-        config["camera_specs"] = [dict(item) for item in camera_specs]
-        if not camera_specs:
-            # 空序列即「完全关相机」：同时清掉配置里声明过的外部传感器，避免仍去建 RTX 传感器。
-            env_cfg = dict(config.get("env") or {})
-            env_cfg["external_sensors"] = []
-            config["env"] = env_cfg
+        env_cfg = dict(config.get("env") or {})
+        # 与 HDF5 装配分支同口径：项目 YAML 的相机写进 env.external_sensors，
+        # 并解析 /base_link/ 挂载路径；空序列即「完全关相机」（RTX 传感器一个都不建）。
+        cameras = [dict(spec) for spec in camera_specs]
+        for spec in cameras:
+            relative = str(spec.get("relative_prim_path") or "")
+            if relative.startswith("/base_link/"):
+                spec["relative_prim_path"] = _resolve_mount_prim_path(
+                    config.get("robots") or [], "base_link", relative.split("/")[-1])
+            if not spec.get("modalities"):
+                spec["modalities"] = ["rgb"]
+        env_cfg["external_sensors"] = cameras
+        config["env"] = env_cfg
     return config
 
 
