@@ -34,7 +34,11 @@ from wbog.runtime.sim.environment import (
     safe_simulation_shutdown,
 )
 from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
-from wbog.runtime.sim.scene_probe import extract_planar_obstacles, extract_spatial_obstacles
+from wbog.runtime.sim.scene_probe import (
+    aabb_min_max,
+    extract_planar_obstacles,
+    extract_spatial_obstacles,
+)
 from wbog.runtime.sim.trajectory_source import DecodedSourcePath, load_source_path_npz
 
 if TYPE_CHECKING:  # 仅作类型注解：导入它会拉 osqp，离线环境不能承担。
@@ -248,8 +252,11 @@ def install_rack(og: Any, env: Any, plate: Any) -> dict[str, Any]:
     """
     from omnigibson.objects.primitive_object import PrimitiveObject
 
-    aabb = np.asarray(plate.aabb, dtype=np.float64).reshape(2, 3)
-    plate_min_z = float(aabb[0][2])
+    box = aabb_min_max(plate.aabb)
+    if box is None:
+        raise ValueError("盘子包围盒不可读，无法定位搁架")
+    low, _high = box
+    plate_min_z = float(low[2])
     center = np.asarray(plate.get_position(), dtype=np.float64).reshape(-1)[:2]
     top_z = plate_min_z - RACK_GAP_M
     half = RACK_THICKNESS_M / 2.0
@@ -400,9 +407,10 @@ def place_target_margin(env: Any, goal_xy: Sequence[float], counter_name: str = 
     输出: 余量，单位 m；落点在台面内时为正值。
     失败行为: 台面缺失时抛 ``ValueError``。
     """
-    aabb = np.asarray(_object(env, counter_name).aabb, dtype=np.float64).reshape(2, 3)
-    low = aabb[0]
-    high = aabb[1]
+    box = aabb_min_max(_object(env, counter_name).aabb)
+    if box is None:
+        raise ValueError(f"{counter_name} 包围盒不可读")
+    low, high = box
     point = np.asarray(goal_xy, dtype=np.float64)[:2]
     return float(np.min(np.concatenate([point - low[:2], high[:2] - point])))
 
