@@ -368,6 +368,7 @@ def build_execution_config(
     qp_config: str = DEFAULT_QP_CONFIG,
     active_arm: str = "left",
     save_all_frames: bool = False,
+    record_sim_states: bool = False,
 ) -> tuple[ExecutionConfig, dict[str, Any]]:
     """按实证安全栈口径装配 R06 左臂执行配置与避障几何（薄转发到 trajectory_stepper）。"""
     from wbog.runtime.sim.trajectory_stepper import build_safe_stack_execution_config
@@ -381,6 +382,7 @@ def build_execution_config(
         spatial_exclude=(CUP_NAME, TRAY_NAME),
         active_arm_exempt_names=(CUP_COUNTER_NAME, TRAY_COUNTER_NAME, TRAY_NAME),
         save_all_frames=bool(save_all_frames),
+        record_sim_states=bool(record_sim_states),
         qp_config_label=qp_config,
     )
 
@@ -557,6 +559,7 @@ def run_suite(
     with_baseline: bool = True,
     camera: str = "none",
     save_all_frames: bool = False,
+    record_sim_states: bool = False,
     dry_run: bool = False,
     mode: str = "suite",
     count: int = DEFAULT_RANDOM_COUNT,
@@ -688,7 +691,7 @@ def run_suite(
 
         execution, obstacles = build_execution_config(
             env, runtime, source, qp_config=qp_config, active_arm=active_arm,
-            save_all_frames=save_all_frames)
+            save_all_frames=save_all_frames, record_sim_states=record_sim_states)
         summary["obstacles"] = obstacles
         summary["tray_box_xy"] = [[float(tray_low[0]), float(tray_low[1])],
                                   [float(tray_high[0]), float(tray_high[1])]]
@@ -893,6 +896,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         with_baseline=with_baseline,
         camera=args.camera,
         save_all_frames=bool(args.save_all_frames),
+        record_sim_states=bool(args.record_sim_states),
         dry_run=args.dry_run,
         mode=mode,
         count=int(args.count),

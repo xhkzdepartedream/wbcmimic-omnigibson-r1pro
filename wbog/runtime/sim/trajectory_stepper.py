@@ -82,6 +82,7 @@ class ExecutionConfig:
     wait_steps: int = 500
     start_index: int = 0
     save_all_frames: bool = False
+    record_sim_states: bool = False
     approach_replay: bool = False
     active_arm: str = "right"
     decouple_idle_arm: bool = False
@@ -119,6 +120,7 @@ def build_safe_stack_execution_config(
     spatial_exclude: Sequence[str] = (),
     active_arm_exempt_names: Sequence[str] = (),
     save_all_frames: bool = False,
+    record_sim_states: bool = False,
     gate_wait_steps: int = 30,
     qp_config_label: str | None = None,
     min_top_z_m: float | None = 0.05,
@@ -135,7 +137,8 @@ def build_safe_stack_execution_config(
       · active_arm: 活动臂名，同时决定豁免球体的前缀。
       · planar_exclude/spatial_exclude: 不参与底盘层/手臂层避障的操作对象名。
       · active_arm_exempt_names: 对活动臂球体全窗豁免的实体名。
-      · save_all_frames: 是否逐帧存图；gate_wait_steps: 门控等待步。
+      · save_all_frames: 是否逐帧存图；record_sim_states: 是否逐帧落序列化仿真状态；
+        gate_wait_steps: 门控等待步。
       · qp_config_label: 仅用于汇总字段回写（不参与装配）。
       · min_top_z_m: 丢弃顶面低于该高度的 3D 盒子（纯地面碰撞块）。
     输出: ``(ExecutionConfig, 障碍摘要)``；摘要含障碍计数、球体与豁免表、门控帧与配置名。
@@ -163,6 +166,7 @@ def build_safe_stack_execution_config(
         active_arm=str(active_arm),
         decouple_idle_arm=True,
         save_all_frames=bool(save_all_frames),
+        record_sim_states=bool(record_sim_states),
         base_obstacles=planar["obstacles"],
         base_radius_m=0.4,
         base_obstacle_margin_m=0.03,
@@ -184,6 +188,7 @@ def build_safe_stack_execution_config(
         "skipped_links": sorted(set(skipped)),
         "exempt": {name: list(spec["spheres"]) for name, spec in exempt.items()},
         "gate_steps": list(config.gate_steps),
+        "record_sim_states": bool(config.record_sim_states),
         "qp_config": qp_config_label,
     }
     return config, summary
@@ -216,6 +221,56 @@ def _peak_to_peak(q: np.ndarray, cols: tuple[int, ...]) -> float:
         return 0.0
     block = q[:, list(cols)]
     return float(np.sum(block.max(axis=0) - block.min(axis=0)))
+
+
+def write_sim_states_artifacts(
+    run_dir: str,
+    states: Sequence[np.ndarray],
+    actions: Any,
+    q21: Any,
+    source_index: Any,
+) -> str | None:
+    """把逐帧序列化仿真状态落盘成 ``sim_states.npz``（离线分视角重渲染的唯一输入）。
+
+    算法与依据:
+      · 序列化状态是**变长**的一维 float32 向量（录制里 1930/1949 两种维度都出现过），
+        因此按本轮最大长度右侧补零成一个二维数组，真实长度另存 ``state_size``；
+      · 逐帧动作与关节角一并落盘，导出端无需再回读 ``trajectory.npz``/``posture.npz``；
+      · 零帧时不写文件，避免把空数组当成「已渲染完毕」的合法输入。
+    输入:
+      · run_dir: 本轨输出目录。
+      · states: 逐帧序列化状态（一维数组，长度可不同）。
+      · actions: ``(T, action_dim)`` 逐帧动文（与状态逐帧对齐）。
+      · q21: ``(T, 21)`` 关节角。
+      · source_index: ``(T,)`` 源帧号。
+    输出: 写出的文件路径；零帧时返回 ``None`` 且不落盘。
+    失败行为: 状态不是一维或动作帧数与状态帧数不等时抛 ``ValueError``。
+    """
+    frames = len(states)
+    if frames == 0:
+        return None
+    sizes = np.asarray([int(np.asarray(item).reshape(-1).size) for item in states], dtype=np.int64)
+    width = int(sizes.max())
+    padded = np.zeros((frames, width), dtype=np.float32)
+    for row, item in enumerate(states):
+        vector = np.asarray(item, dtype=np.float32).reshape(-1)
+        padded[row, :vector.size] = vector
+    action_array = np.asarray(actions, dtype=np.float32)
+    if action_array.ndim == 1:
+        action_array = action_array.reshape(frames, -1)
+    if action_array.shape[0] != frames:
+        raise ValueError(
+            f"动作帧数 {action_array.shape[0]} 与状态帧数 {frames} 不一致")
+    path = os.path.join(run_dir, "sim_states.npz")
+    np.savez_compressed(
+        path,
+        state=padded,
+        state_size=sizes,
+        action=action_array,
+        q21=np.asarray(q21, dtype=np.float64),
+        source_index=np.asarray(source_index, dtype=np.int64),
+    )
+    return path
 
 
 def write_posture_artifacts(run_dir: str, q21: Any, base_pose: Any, source_index: Any) -> None:
@@ -310,6 +365,7 @@ class TrajectoryStepper:
         frame_fn: Callable[..., list[str]] | None = None,
         frame_sink: Any | None = None,
         step_observer: Callable[[int, Any], None] | None = None,
+        state_dumper: Callable[[], np.ndarray] | None = None,
     ) -> None:
         self.config = config or ExecutionConfig()
         by_name = {obj.name: obj for obj in env.scene.objects}
@@ -336,6 +392,10 @@ class TrajectoryStepper:
         # 每步观测回调（执行步号, runtime.read() 结果）：调用方可据此采集机器人相机，
         # 执行内核不感知采集逻辑；默认 None 时零开销。
         self.step_observer = step_observer
+        # 序列化状态取样器：``record_sim_states`` 为真时每步在 ``act`` 之前调用一次。
+        # 缺省从 ``runtime.og.sim.dump_state(serialized=True)`` 取；离线单测可注入假函数。
+        self.state_dumper = state_dumper
+        self.sim_states: list[np.ndarray] = []
         # 帧写入端可整体注入（sink 只需 submit/finish 两个动作）：执行内核不再关心
         # PNG 编码与写盘线程的生命周期，离线测试可用纯内存假 sink 验证帧序。
         if frame_sink is not None:
@@ -352,6 +412,7 @@ class TrajectoryStepper:
             "contact_probe_available": [],
             "base_obstacle_active": [],
             "arm_obstacle_active": [],
+            "action": [],
         }
         self.contact_events: list[dict[str, Any]] = []
         self.capture_errors: list[str] = []
@@ -482,6 +543,21 @@ class TrajectoryStepper:
         return (matrix, lows, highs), int(matrix.shape[0])
 
     # ------------------------------------------------------------------ 单步推进
+    def capture_sim_state(self) -> np.ndarray:
+        """取一次序列化仿真状态（一维 float32）。
+
+        输入: 无（取样器来自构造参数 ``state_dumper``，缺省读 OmniGibson 序列化状态）。
+        输出: 一维 float32 数组，长度等于本轮环境状态维度。
+        失败行为: 环境不接受 ``dump_state(serialized=True)`` 且未注入取样器时抛 ``ValueError``。
+        """
+        if self.state_dumper is not None:
+            return np.asarray(self.state_dumper(), dtype=np.float32).reshape(-1)
+        sim = getattr(getattr(self.runtime, "og", None), "sim", None)
+        if sim is None or not hasattr(sim, "dump_state"):
+            raise ValueError(
+                "record_sim_states=True 需要 runtime.og.sim.dump_state 或显式传入 state_dumper")
+        return np.asarray(to_numpy(sim.dump_state(serialized=True)), dtype=np.float32).reshape(-1)
+
     def step_once(self, left_target: np.ndarray, right_target: np.ndarray,
                   gripper_values: Sequence[float],
                   source_index: int) -> tuple[float, float] | None:
@@ -536,6 +612,11 @@ class TrajectoryStepper:
         action = self.action_fn(
             state, solution["u"], self.runtime.controller_contract, config.control_dt,
             commands)
+        self.buffers["action"].append(np.asarray(action, dtype=np.float32).reshape(-1))
+        # 状态必须在 ``act`` 之前取样：写盘的是「本步动作施加时的状态」，
+        # 离线重渲染按帧号回灌即可逐帧复现该步画面。
+        if config.record_sim_states:
+            self.sim_states.append(self.capture_sim_state())
         goals_array = arm_targets(goals)
         self.buffers["targets"].append(goals_array)
         self.buffers["base_pose"].append(state.base_pose_world)
@@ -698,6 +779,7 @@ class TrajectoryStepper:
             "gripper": ((0, 2), np.float64),
             "source_index": ((0,), np.int64),
             "q21": ((0, 21), np.float64),
+            "action": ((0,), np.float32),
             "base_obstacle_active": ((0,), np.int64),
             "arm_obstacle_active": ((0,), np.int64),
         }
@@ -818,6 +900,7 @@ class TrajectoryStepper:
             base_pose=base_pose,
             position_error_m=positions, rotation_error_rad=rotations,
             gripper=arrays["gripper"], source_index=arrays["source_index"],
+            action=arrays["action"],
             base_obstacle_active=arrays["base_obstacle_active"],
             arm_obstacle_active=arrays["arm_obstacle_active"],
             **contact_flags,
@@ -829,6 +912,11 @@ class TrajectoryStepper:
                 "events": self.contact_events,
             }, handle, ensure_ascii=False, indent=2)
         write_posture_artifacts(self.run_dir, q21, base_pose, arrays["source_index"])
+        if config.record_sim_states:
+            record["sim_states_path"] = write_sim_states_artifacts(
+                self.run_dir, self.sim_states, arrays["action"], q21,
+                arrays["source_index"])
+            record["sim_states_frames"] = len(self.sim_states)
         return record
 
 
@@ -838,4 +926,5 @@ __all__ = [
     "ExecutionConfig",
     "TrajectoryStepper",
     "write_posture_artifacts",
+    "write_sim_states_artifacts",
 ]

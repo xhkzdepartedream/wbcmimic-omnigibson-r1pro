@@ -113,6 +113,8 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="源目标解码方式：replay（默认开环重放）或 hdf5_states（逐帧真值零漂移解码）")
     parser.add_argument("--save-all-frames", action="store_true",
                         help="每步保存外部相机帧，用于导出连续视频")
+    parser.add_argument("--record-sim-states", action="store_true",
+                        help="逐帧落序列化仿真状态到 sim_states.npz，供离线分视角重渲染")
     parser.add_argument("--approach-replay", action="store_true",
                         help="逐帧重放接近段(0..close_start)，不做单目标伺服")
     parser.add_argument("--no-track-left", action="store_true",
@@ -396,6 +398,7 @@ def _run_group(args: argparse.Namespace, effective: argparse.Namespace, env: Any
     execution = ExecutionConfig(
         wait_steps=args.wait_steps,
         save_all_frames=effective.save_all_frames,
+        record_sim_states=bool(getattr(args, "record_sim_states", False)),
         approach_replay=args.approach_replay,
         active_arm=args.active_arm,
         decouple_idle_arm=effective.decouple_idle_arm,

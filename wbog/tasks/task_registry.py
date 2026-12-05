@@ -104,6 +104,9 @@ SHARED_EXECUTION_OPTIONS: tuple[ExecutionOption, ...] = (
                     "底盘三轴速度锁死为 0，仅求解手臂", task_default=False),
     ExecutionOption("save_all_frames", "--save-all-frames", "flag",
                     "每步保存外部相机帧，便于导出连续视频", task_default=False, batch=True),
+    ExecutionOption("record_sim_states", "--record-sim-states", "flag",
+                    "逐帧落序列化仿真状态到 sim_states.npz，供离线分视角重渲染；默认关闭",
+                    task_default=False),
 )
 
 #: 允许写进批清单的执行覆盖键（执行开关子集；``qp_config`` 属 QP 配置，同样按批清单覆盖）。

@@ -278,11 +278,12 @@ def build_execution_config(
     *,
     qp_config: str = DEFAULT_QP_CONFIG,
     active_arm: str = "right",
+    record_sim_states: bool = False,
 ) -> tuple[ExecutionConfig, dict[str, Any]]:
     """按 E-2B 实证口径装配执行配置与避障几何。
 
     输入: env/runtime/source 为已就绪的会话与被解码的源路径；qp_config 为 QP YAML；
-        active_arm: 活动臂（默认右臂）。
+        active_arm: 活动臂（默认右臂）；record_sim_states: 是否逐帧落序列化仿真状态。
     输出: ``(ExecutionConfig, 障碍摘要)``；安全栈 13 个参数与豁免窗由通用层固定，
         本函数只传实体名与已装配的 QP 配置包。
     失败行为: 障碍提取失败或球体规格缺字段时异常原样抛出。
@@ -297,6 +298,7 @@ def build_execution_config(
         planar_exclude=(PLATE_NAME, RACK_NAME),
         spatial_exclude=(PLATE_NAME, RACK_NAME),
         active_arm_exempt_names=(DISHWASHER_NAME, COUNTER_NAME, RACK_NAME),
+        record_sim_states=bool(record_sim_states),
         qp_config_label=qp_config,
     )
 
@@ -362,6 +364,7 @@ def run_suite(
     source_npz: str = DEFAULT_SOURCE_NPZ,
     qp_config: str = DEFAULT_QP_CONFIG,
     active_arm: str = "right",
+    record_sim_states: bool = False,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """在 L3 场景里逐条执行扰动方案并落盘每轨 ``record.json``。
@@ -425,7 +428,8 @@ def run_suite(
         summary["counter_box_xy"] = [[float(counter_low[0]), float(counter_low[1])],
                                      [float(counter_high[0]), float(counter_high[1])]]
         execution, obstacles = build_execution_config(
-            env, runtime, source, qp_config=qp_config, active_arm=active_arm)
+            env, runtime, source, qp_config=qp_config, active_arm=active_arm,
+            record_sim_states=record_sim_states)
         summary["obstacles"] = obstacles
         for item in suite:
             track_dir = os.path.join(out_dir, item.tag)
@@ -544,7 +548,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         suite = suite[:1]
     result = run_suite(
         suite, out_dir=args.out, recording=args.recording, source_npz=args.source_npz,
-        qp_config=args.qp_config, active_arm=args.active_arm, dry_run=args.dry_run)
+        qp_config=args.qp_config, active_arm=args.active_arm,
+        record_sim_states=bool(args.record_sim_states), dry_run=args.dry_run)
     print(json.dumps({"out": args.out, "tracks": len(result["tracks"]),
                       "dry_run": bool(result.get("dry_run"))}, ensure_ascii=False))
     return 0

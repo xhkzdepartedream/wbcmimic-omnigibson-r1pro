@@ -1,0 +1,424 @@
+"""任务无关的两阶段数据集导出入口：状态流回放 → 分视角重渲染 → 标准 HDF5。
+
+本脚本只消费运行目录里已经存在的 ``sim_states.npz``（阶段一落盘的序列化物理状态），
+在同一个仿真会话里逐帧 ``load_state`` 后重渲染指定视角并写成标准数据集：
+
+  1. 候选筛选（``visibility_assessment.json`` 通过 / 抓取成功 / 断点续跑）纯逻辑完成，
+     ``--dry-run`` 时绝不导入 ``omnigibson``；
+  2. 真渲染时整段包在 ``safe_simulation_shutdown`` 内，退出前写 ``export_manifest.json``。
+
+复用既有通道而不是新造：会话与相机配置走 ``wbog/runtime/sim/environment.py`` 的
+``build_l3_environment_config`` + ``create_omnigibson_session``，预算红线、相机绑定、帧清洗与
+HDF5 写入走 ``wbog/data/storage/vla_dataset_export.py``。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any, Sequence
+
+DEFAULT_VIEWS = ("head", "left_wrist", "right_wrist")
+STATES_FILENAME = "sim_states.npz"
+VISIBILITY_FILENAME = "visibility_assessment.json"
+RECORD_FILENAME = "record.json"
+MANIFEST_FILENAME = "export_manifest.json"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """构造导出入口的命令行解析器。"""
+    parser = argparse.ArgumentParser(
+        prog="rerender_export_dataset",
+        description="把已落盘的物理状态流重渲染成标准 VLA 数据集（离线可分视角执行）")
+    parser.add_argument("--run-root", required=True,
+                        help="扫描根目录；其下含 sim_states.npz 的子目录视为一条候选")
+    parser.add_argument("--recording", required=True,
+                        help="L3 录制 HDF5 路径，用于建立重渲染所需的场景配置")
+    parser.add_argument("--out-hdf5", required=True,
+                        help="导出的标准数据集路径（不存在则新建，已存在则追加）")
+    parser.add_argument("--views", default=",".join(DEFAULT_VIEWS),
+                        help="逗号分隔的视角名，缺省 head,left_wrist,right_wrist")
+    parser.add_argument("--width", type=int, default=160, help="重渲染宽度（像素）")
+    parser.add_argument("--height", type=int, default=90, help="重渲染高度（像素）")
+    parser.add_argument("--stride", type=int, default=1, help="每 stride 帧重渲染一帧")
+    parser.add_argument("--filter-visibility", action="store_true",
+                        help="只导出 visibility_assessment.json 中 passed 为真的目录")
+    parser.add_argument("--require-grasp", action="store_true",
+                        help="跳过 record.json 中 grasp_triggered 为假的失败目录")
+    parser.add_argument("--resume", action="store_true",
+                        help="跳过导出文件里已完整写出的同标签候选")
+    parser.add_argument("--max-episodes", type=int, default=0,
+                        help="最多导出多少条（0 表示不限制）")
+    parser.add_argument("--device", default="cuda:0", help="仿真渲染设备，缺省 cuda:0")
+    parser.add_argument("--manifest-out", default="",
+                        help="清单输出路径，缺省与 --out-hdf5 同目录的 export_manifest.json")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="只做筛选、断点跳过与预算预检并输出计划，不导入仿真依赖")
+    return parser
+
+
+def parse_views(text: str) -> tuple[str, ...]:
+    """把逗号分隔的视角串解析成去重且保序的元组。
+
+    输入: text: ``"head,left_wrist"`` 形式。
+    输出: 视角名元组；空串抛 ``ValueError``。
+    失败行为: 全部为空时抛 ``ValueError``。
+    """
+    views: list[str] = []
+    for item in str(text).split(","):
+        name = item.strip()
+        if name and name not in views:
+            views.append(name)
+    if not views:
+        raise ValueError("至少需要一个视角")
+    return tuple(views)
+
+
+def discover_run_dirs(run_root: str | Path) -> list[Path]:
+    """列出根目录下含 ``sim_states.npz`` 的子目录（按名字排序）。
+
+    输入: run_root: 扫描根目录。
+    输出: 候选运行目录列表；根目录不存在时为空列表。
+    失败行为: 根目录不是目录时抛 ``NotADirectoryError``。
+    """
+    root = Path(run_root)
+    if not root.exists():
+        return []
+    if not root.is_dir():
+        raise NotADirectoryError(str(root))
+    return sorted(
+        (item for item in root.iterdir()
+         if item.is_dir() and (item / STATES_FILENAME).is_file()),
+        key=lambda item: item.name)
+
+
+def read_json_if_present(path: Path) -> dict[str, Any]:
+    """读取 JSON 文件，缺失或损坏时返回空字典（筛选逻辑按「缺失即不满足」处理）。"""
+    if not path.is_file():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def read_candidate(run_dir: Path) -> dict[str, Any]:
+    """汇总一条候选的运行目录事实（帧数、抓取成功、可见性结论）。
+
+    输入: run_dir: 含 ``sim_states.npz`` 的运行目录。
+    输出: 含 tag/frames/grasp_triggered/visibility_passed/transition_steps 等字段的字典。
+    失败行为: ``sim_states.npz`` 缺少必需数组时抛 ``KeyError``。
+     """
+    import numpy as np
+
+    record = read_json_if_present(run_dir / RECORD_FILENAME)
+    visibility = read_json_if_present(run_dir / VISIBILITY_FILENAME)
+    with np.load(run_dir / STATES_FILENAME) as payload:
+        frames = int(np.asarray(payload["action"]).shape[0])
+        state_width = int(np.asarray(payload["state"]).shape[1])
+    wbc = record.get("wbc") or {}
+    grasp = wbc.get("grasp_triggered")
+    return {
+        "tag": run_dir.name,
+        "dir": str(run_dir),
+        "frames": frames,
+        "state_width": state_width,
+        "grasp_triggered": None if grasp is None else bool(grasp),
+        "transition_steps": record.get("transition_steps"),
+        "visibility_passed": None if not visibility else bool(visibility.get("passed")),
+        "any_view_frame_ratio": visibility.get("any_view_frame_ratio"),
+    }
+
+
+def scene_object_count_hint(run_dir: Path) -> tuple[int, str]:
+    """尽力从运行目录残留的 JSON 里取场景物体数，用于离线预算预检。
+
+    输入: run_dir: 运行目录。
+    输出: ``(物体数, 来源说明)``；取不到时返回 ``(0, "unknown")``。
+    失败行为: 无（JSON 缺失或字段缺失都退化为 unknown）。
+    """
+    for name, keys in ((RECORD_FILENAME, ("scene_object_count", "scene_objects")),
+                       ("r06_suite.json", ("scene_object_count",))):
+        payload = read_json_if_present(run_dir / name)
+        for key in keys:
+            value = payload.get(key)
+            if isinstance(value, int):
+                return int(value), f"{name}:{key}"
+            if isinstance(value, (list, tuple, dict)):
+                return len(value), f"{name}:{key}"
+    return 0, "unknown"
+
+
+def filter_candidates(
+    candidates: Sequence[dict[str, Any]],
+    *,
+    require_grasp: bool,
+    filter_visibility: bool,
+    completed_tags: set[str],
+    resume: bool,
+    max_episodes: int = 0,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """按命令行开关筛出可导出的候选，并记录每一条的跳过原因。
+
+    输入:
+      · candidates: ``read_candidate`` 的结果序列。
+      · require_grasp / filter_visibility: 抓取与可见性门禁开关。
+      · completed_tags: 导出文件里已完整写出的标签集合。
+      · resume: 是否启用断点续跑跳过。
+      · max_episodes: 上限（0 表示不限）。
+    输出: ``(选中列表, 跳过列表)``，跳过项含 ``tag`` 与 ``reason``。
+    失败行为: 无（纯筛选）。
+    """
+    selected: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for item in candidates:
+        reason = None
+        if require_grasp and item.get("grasp_triggered") is not True:
+            reason = "grasp_not_triggered"
+        elif filter_visibility and item.get("visibility_passed") is not True:
+            reason = "visibility_not_passed"
+        elif resume and item["tag"] in completed_tags:
+            reason = "already_exported"
+        if reason is not None:
+            skipped.append({"tag": item["tag"], "reason": reason})
+            continue
+        if max_episodes and len(selected) >= int(max_episodes):
+            skipped.append({"tag": item["tag"], "reason": "max_episodes_reached"})
+            continue
+        selected.append(item)
+    return selected, skipped
+
+
+def plan_export(args: argparse.Namespace) -> dict[str, Any]:
+    """离线生成导出计划：候选筛选、断点跳过与渲染预算预检。
+
+    输入: args: ``build_parser`` 解析出的命名空间（``--dry-run`` 路径）。
+    输出: 含 ``selected``/``skipped``/``budget``/``views`` 的计划字典；预算超限时抛
+      ``RenderBudgetError``（不静默降级）。
+    失败行为: 视角为空或预算超限时抛异常。
+    """
+    from wbog.data.storage.vla_dataset_export import (
+        discover_completed_tags,
+        validate_render_budget,
+    )
+
+    views = parse_views(args.views)
+    completed = discover_completed_tags(args.out_hdf5) if args.resume else set()
+    run_dirs = discover_run_dirs(args.run_root)
+    candidates = [read_candidate(item) for item in run_dirs]
+    selected, skipped = filter_candidates(
+        candidates, require_grasp=args.require_grasp,
+        filter_visibility=args.filter_visibility,
+        completed_tags=completed, resume=args.resume,
+        max_episodes=args.max_episodes)
+    object_count, count_source = (0, "unknown")
+    if run_dirs:
+        object_count, count_source = scene_object_count_hint(run_dirs[0])
+    budget = validate_render_budget(
+        scene_object_count=object_count, views=list(views), modalities=["rgb"],
+        width=args.width, height=args.height)
+    budget["scene_object_count_source"] = count_source
+    return {
+        "dry_run": True,
+        "run_root": str(args.run_root),
+        "out_hdf5": str(args.out_hdf5),
+        "recording": str(args.recording),
+        "views": list(views),
+        "width": int(args.width),
+        "height": int(args.height),
+        "stride": int(args.stride),
+        "discovered": len(candidates),
+        "selected": [{"tag": item["tag"], "frames": item["frames"],
+                      "export_frames": len(range(0, item["frames"], max(1, int(args.stride)))),
+                      "grasp_triggered": item["grasp_triggered"],
+                      "visibility_passed": item["visibility_passed"]} for item in selected],
+        "skipped": skipped,
+        "budget": budget,
+    }
+
+
+def _sensor_rgb(sensor: Any) -> Any:
+    """从相机 ``get_obs`` 结果里取 RGB 原始帧（缺 ``rgb`` 键时取第一个模态）。"""
+    observation = sensor.get_obs()
+    payload = observation[0] if isinstance(observation, tuple) else observation
+    if isinstance(payload, dict):
+        if "rgb" in payload:
+            return payload["rgb"]
+        return next(iter(payload.values()))
+    return payload
+
+
+def render_candidates(
+    args: argparse.Namespace,
+    selected: Sequence[dict[str, Any]],
+    skipped: Sequence[dict[str, Any]],
+) -> dict[str, Any]:
+    """在仿真会话里逐轨回放状态流、重渲染并存盘，返回清单内容。
+
+    算法与依据:
+      · 建会话用 ``build_l3_environment_config(..., keep_scene_robots=True, camera_specs=[],
+        robot_obs_modalities=["rgb"], robot_sensor_resolution=(height, width))``——这是 D3 已
+        验证的机载相机通道，不经过 ``TrajectoryStepper``；
+      · 每轨首帧 ``flush_render_pipeline(og, passes=3)`` 清残影，后续每帧 ``og.sim.render()``；
+      · 每条 demo 全部数据集写完后才置 ``complete=True``，因此中途崩溃不会产生脏完成标记。
+    输入: args: 命令行命名空间；selected/skipped: 筛选结果。
+    输出: 导出清单字典（含预算、绑定、逐轨耗时与质检结果）。
+    失败行为: 预算超限抛 ``RenderBudgetError``；单轨异常记入清单后继续下一条。
+    """
+    import numpy as np
+
+    from wbog.data.storage.vla_dataset_export import (
+        inspect_vla_hdf5,
+        resolve_triview_sensor_bindings,
+        sanitize_rgb_frame,
+        validate_render_budget,
+        write_vla_demo_hdf5,
+    )
+    from wbog.runtime.sim.camera_specs import export_robot_sensors_metadata
+    from wbog.runtime.sim.environment import (
+        build_l3_environment_config,
+        create_omnigibson_session,
+        flush_render_pipeline,
+        missing_object_classes,
+        read_l3_recording_scene,
+        safe_simulation_shutdown,
+    )
+
+    views = parse_views(args.views)
+    stride = max(1, int(args.stride))
+    out_path = Path(args.out_hdf5)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path = Path(args.manifest_out) if args.manifest_out else out_path.parent / MANIFEST_FILENAME
+    manifest: dict[str, Any] = {
+        "out_hdf5": str(out_path),
+        "recording": str(args.recording),
+        "views": list(views),
+        "width": int(args.width),
+        "height": int(args.height),
+        "stride": stride,
+        "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "dry_run": False,
+        "episodes": [],
+        "failed": [],
+        "skipped": list(skipped),
+    }
+    scene = read_l3_recording_scene(args.recording)
+    missing = missing_object_classes(scene)
+    config = build_l3_environment_config(
+        scene,
+        keep_scene_robots=True,
+        camera_specs=[],
+        substitute_missing_classes=bool(missing),
+        robot_obs_modalities=["rgb"],
+        robot_sensor_resolution=(int(args.height), int(args.width)))
+    session = create_omnigibson_session(config)
+    try:
+        with safe_simulation_shutdown(session.og):
+            budget = validate_render_budget(
+                scene_object_count=len(session.env.scene.objects),
+                views=list(views), modalities=["rgb"],
+                width=int(args.width), height=int(args.height))
+            bindings = resolve_triview_sensor_bindings(session.env.sensors, views)
+            manifest["budget"] = budget
+            manifest["sensor_bindings"] = {view: name for view, (name, _) in bindings.items()}
+            manifest["sensors_meta"] = export_robot_sensors_metadata(session.robot)
+            for item in selected:
+                started = time.time()
+                run_dir = Path(item["dir"])
+                try:
+                    with np.load(run_dir / STATES_FILENAME) as payload:
+                        states = np.asarray(payload["state"])
+                        sizes = np.asarray(payload["state_size"])
+                        actions = np.asarray(payload["action"])
+                        q21 = np.asarray(payload["q21"])
+                    indices = list(range(0, int(states.shape[0]), stride))
+                    frames_by_view: dict[str, list[Any]] = {view: [] for view in views}
+                    for position, index in enumerate(indices):
+                        flat = states[index][:int(sizes[index])]
+                        session.og.sim.load_state(
+                            session.torch.tensor(flat.tolist(), dtype=session.torch.float32),
+                            serialized=True)
+                        if position == 0:
+                            flush_render_pipeline(session.og, passes=3)
+                        else:
+                            session.og.sim.render()
+                        for view, (_, sensor) in bindings.items():
+                            frames_by_view[view].append(sanitize_rgb_frame(_sensor_rgb(sensor)))
+                    write_vla_demo_hdf5(
+                        out_path,
+                        source_tag=item["tag"],
+                        actions=actions[indices],
+                        q21=q21[indices],
+                        states=states[indices],
+                        state_sizes=sizes[indices],
+                        obs_rgb_by_view=frames_by_view,
+                        metadata={"run_dir": str(run_dir), "frames": len(indices),
+                                  "stride": stride, "source_frames": int(states.shape[0])},
+                        sensors_meta=manifest["sensors_meta"])
+                    manifest["episodes"].append({
+                        "tag": item["tag"],
+                        "exported_frames": len(indices),
+                        "source_frames": int(states.shape[0]),
+                        "seconds": round(time.time() - started, 2),
+                    })
+                except Exception as error:  # noqa: BLE001 - 单轨失败不拖垮整批
+                    manifest["failed"].append({
+                        "tag": item["tag"], "error": f"{type(error).__name__}: {error}"})
+            manifest["inspection"] = inspect_vla_hdf5(out_path)
+            manifest["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            manifest_path.write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    except BaseException:
+        manifest["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        raise
+    return manifest
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """入口：``--dry-run`` 输出计划 JSON，否则真渲染并写清单。
+
+    输入: argv: 命令行参数；None 时取 ``sys.argv[1:]``。
+    输出: 进程退出码（0 成功；2 参数错误；1 有候选全部失败）。
+    失败行为: 参数错误由 argparse 抛 ``SystemExit``；预算超限抛 ``RenderBudgetError``。
+    """
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    if args.stride < 1:
+        parser.error("--stride 必须 >= 1")
+    if args.width <= 0 or args.height <= 0:
+        parser.error("--width/--height 必须为正")
+    if args.dry_run:
+        plan = plan_export(args)
+        print(json.dumps(plan, ensure_ascii=False, indent=2))
+        return 0
+    from wbog.data.storage.vla_dataset_export import discover_completed_tags
+
+    completed = discover_completed_tags(args.out_hdf5) if args.resume else set()
+    run_dirs = discover_run_dirs(args.run_root)
+    candidates = [read_candidate(item) for item in run_dirs]
+    selected, skipped = filter_candidates(
+        candidates, require_grasp=args.require_grasp,
+        filter_visibility=args.filter_visibility,
+        completed_tags=completed, resume=args.resume,
+        max_episodes=args.max_episodes)
+    if not selected:
+        print(json.dumps({"dry_run": False, "selected": [], "skipped": skipped},
+                         ensure_ascii=False, indent=2))
+        return 0
+    manifest = render_candidates(args, selected, skipped)
+    print(json.dumps({
+        "out_hdf5": manifest["out_hdf5"],
+        "episodes": len(manifest["episodes"]),
+        "failed": len(manifest["failed"]),
+        "manifest": str(Path(args.manifest_out) if args.manifest_out
+                        else Path(args.out_hdf5).parent / MANIFEST_FILENAME),
+    }, ensure_ascii=False, indent=2))
+    return 0 if manifest["episodes"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
