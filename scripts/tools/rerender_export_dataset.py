@@ -259,7 +259,7 @@ def render_candidates(
 
     算法与依据:
       · 建会话用 ``build_l3_environment_config(..., keep_scene_robots=True, camera_specs=[],
-        robot_obs_modalities=["rgb"], robot_sensor_resolution=(height, width))``——这是 D3 已
+        robot_obs_modalities=["rgb"], robot_sensor_resolution=(width, height))``——这是 D3 已
         验证的机载相机通道，不经过 ``TrajectoryStepper``；
       · 每轨首帧 ``flush_render_pipeline(og, passes=3)`` 清残影，后续每帧 ``og.sim.render()``；
       · 每条 demo 全部数据集写完后才置 ``complete=True``，因此中途崩溃不会产生脏完成标记。
@@ -312,7 +312,7 @@ def render_candidates(
         camera_specs=[],
         substitute_missing_classes=bool(missing),
         robot_obs_modalities=["rgb"],
-        robot_sensor_resolution=(int(args.height), int(args.width)))
+        robot_sensor_resolution=(int(args.width), int(args.height)))
     session = create_omnigibson_session(config)
     try:
         with safe_simulation_shutdown(session.og):
@@ -349,7 +349,9 @@ def render_candidates(
                         else:
                             session.og.sim.render()
                         for view, (_, sensor) in bindings.items():
-                            frames_by_view[view].append(sanitize_rgb_frame(_sensor_rgb(sensor)))
+                            frames_by_view[view].append(sanitize_rgb_frame(
+                                _sensor_rgb(sensor),
+                                expected_hw=(int(args.height), int(args.width))))
                     write_vla_demo_hdf5(
                         out_path,
                         source_tag=item["tag"],
@@ -370,7 +372,7 @@ def render_candidates(
                 except Exception as error:  # noqa: BLE001 - 单轨失败不拖垮整批
                     manifest["failed"].append({
                         "tag": item["tag"], "error": f"{type(error).__name__}: {error}"})
-            manifest["inspection"] = inspect_vla_hdf5(out_path)
+            manifest["inspection"] = inspect_vla_hdf5(out_path) if out_path.is_file() else None
             manifest["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
             manifest_path.write_text(
                 json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")

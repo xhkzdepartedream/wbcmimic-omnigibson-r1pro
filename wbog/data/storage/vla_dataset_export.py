@@ -181,16 +181,22 @@ def resolve_triview_sensor_bindings(
     return bindings
 
 
-def sanitize_rgb_frame(raw_frame: Any) -> np.ndarray:
+def sanitize_rgb_frame(
+    raw_frame: Any,
+    *,
+    expected_hw: tuple[int, int] | None = None,
+) -> np.ndarray:
     """把一帧原始观测清洗成 ``(H, W, 3) uint8`` 的标准 RGB 图。
 
     算法与依据:
       · 观测可能带批次维 ``(1, H, W, 3)``、可能是 torch 张量、可能是 ``(H, W, 4)`` 的 RGBA；
       · Alpha 通道一律剥离（导出数据集只存 RGB，不做透明度混合）；
-      · 浮点帧按值域判定：最大值 <= 1.001 视为 ``[0, 1]`` 归一化float，乘 255 后转 uint8。
-    输入: raw_frame: ``np.ndarray``/torch 张量，形状 ``(H, W, C)`` 或 ``(1, H, W, C)``。
+      · 浮点帧按值域判定：最大值 <= 1.001 视为 ``[0, 1]`` 归一化float，乘 255 后转 uint8；
+      · 指定 ``expected_hw=(H, W)`` 时做硬校验，防止宽高写反时把竖屏帧静默落进 HDF5。
+    输入: raw_frame: ``np.ndarray``/torch 张量，形状 ``(H, W, C)`` 或 ``(1, H, W, C)``；
+        expected_hw: 可选的期望 ``(height, width)``。
     输出: 连续内存的 ``(H, W, 3) uint8`` 数组（新副本）。
-    失败行为: 维度不在 2..4、通道数不在 1/3/4、或尺寸非正时抛 ``ValueError``。
+    失败行为: 维度不在 2..4、通道数不在 1/3/4、尺寸非正或与 ``expected_hw`` 不符时抛 ``ValueError``。
     """
     array = raw_frame.detach().cpu().numpy() if hasattr(raw_frame, "detach") else np.asarray(raw_frame)
     while array.ndim > 3:
@@ -202,6 +208,11 @@ def sanitize_rgb_frame(raw_frame: Any) -> np.ndarray:
     height, width, channels = array.shape
     if height <= 0 or width <= 0:
         raise ValueError(f"帧尺寸必须为正，收到 {array.shape}")
+    if expected_hw is not None:
+        exp_h, exp_w = int(expected_hw[0]), int(expected_hw[1])
+        if (height, width) != (exp_h, exp_w):
+            raise ValueError(
+                f"帧尺寸不符：期望 (H, W)={(exp_h, exp_w)}，实得 {(height, width)}")
     if channels == 4:
         array = array[..., :3]
     elif channels not in (1, 3):

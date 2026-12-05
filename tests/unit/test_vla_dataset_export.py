@@ -209,6 +209,14 @@ class FrameSanitizeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             sanitize_rgb_frame(np.zeros((4,), dtype=np.uint8))
 
+    def test_expected_hw_guards_swapped_dimensions(self):
+        """``expected_hw`` 拦住宽高颠倒的竖屏帧，匹配尺寸正常放行。"""
+        landscape = np.zeros((90, 160, 3), dtype=np.uint8)
+        portrait = np.zeros((160, 90, 3), dtype=np.uint8)
+        self.assertEqual(sanitize_rgb_frame(landscape, expected_hw=(90, 160)).shape, (90, 160, 3))
+        with self.assertRaises(ValueError):
+            sanitize_rgb_frame(portrait, expected_hw=(90, 160))
+
 
 class VlaHdf5Test(unittest.TestCase):
     """写入、完成标记、断点续跑与离线质检。"""
@@ -406,6 +414,84 @@ class ExportDryRunTest(unittest.TestCase):
         """视角串全空时抛 ``ValueError``（不允许静默导出零视角）。"""
         with self.assertRaises(ValueError):
             exporter.parse_views(" , ,")
+
+    def test_render_candidates_passes_width_height_and_checks_frame_shape(self):
+        """重渲染按 ``(width, height)`` 建环境，且帧尺寸与 ``(height, width)`` 不符时记入失败。"""
+        import contextlib
+        from unittest import mock
+        from wbog.runtime.sim import camera_specs as cam_mod
+        from wbog.runtime.sim import environment as env_mod
+
+        run_dir = self._make_run("rand_00")
+        args = exporter.build_parser().parse_args([
+            "--run-root", str(self.root), "--recording", "dummy.hdf5",
+            "--out-hdf5", str(self.out), "--views", "head",
+            "--width", "160", "--height", "90", "--stride", "2",
+        ])
+        captured: dict[str, object] = {}
+
+        class _FakeSensor:
+            """最小机载相机替身：按指定 ``(H, W, 3)`` 返回一帧。"""
+
+            def __init__(self, hw: tuple[int, int]) -> None:
+                self.prim_path = "/World/r1pro/zed_link/Camera"
+                self._hw = hw
+
+            def get_obs(self):
+                return {"rgb": np.full((*self._hw, 3), 12, dtype=np.uint8)}, {}
+
+        def _fake_session(hw: tuple[int, int]):
+            og = types.SimpleNamespace(sim=types.SimpleNamespace(
+                load_state=lambda *a, **k: None, render=lambda: None))
+            torch_stub = types.SimpleNamespace(
+                float32="f32", tensor=lambda values, dtype=None: values)
+            return types.SimpleNamespace(
+                og=og, torch=torch_stub,
+                env=types.SimpleNamespace(scene=types.SimpleNamespace(objects=[1, 2])),
+                robot=types.SimpleNamespace(sensors={"r1pro:zed_link:Camera:0": _FakeSensor(hw)}),
+            )
+
+        def _fake_build(scene, **kwargs):
+            captured["resolution"] = kwargs["robot_sensor_resolution"]
+            return {}
+
+        selected = [{"tag": "rand_00", "dir": str(run_dir)}]
+        with mock.patch.object(env_mod, "read_l3_recording_scene",
+                               lambda _: types.SimpleNamespace(scene={})), \
+                mock.patch.object(env_mod, "missing_object_classes", lambda _: []), \
+                mock.patch.object(env_mod, "build_l3_environment_config", _fake_build), \
+                mock.patch.object(env_mod, "create_omnigibson_session",
+                                  lambda _: _fake_session((90, 160))), \
+                mock.patch.object(env_mod, "safe_simulation_shutdown",
+                                  lambda _: contextlib.nullcontext()), \
+                mock.patch.object(env_mod, "flush_render_pipeline", lambda *a, **k: None), \
+                mock.patch.object(cam_mod, "export_robot_sensors_metadata", lambda _: {}):
+            manifest = exporter.render_candidates(args, selected, [])
+        self.assertEqual(captured["resolution"], (160, 90))
+        self.assertEqual(manifest["failed"], [])
+        self.assertEqual(manifest["inspection"]["episodes"][0]["views"]["head"]["shape"],
+                         [2, 90, 160, 3])
+        # 若仿真器意外吐出竖屏 (160, 90, 3)，硬校验必须拦截而非静默写进 HDF5
+        out_bad = self.root / "bad.hdf5"
+        args_bad = exporter.build_parser().parse_args([
+            "--run-root", str(self.root), "--recording", "dummy.hdf5",
+            "--out-hdf5", str(out_bad), "--views", "head",
+            "--width", "160", "--height", "90", "--stride", "2",
+        ])
+        with mock.patch.object(env_mod, "read_l3_recording_scene",
+                               lambda _: types.SimpleNamespace(scene={})), \
+                mock.patch.object(env_mod, "missing_object_classes", lambda _: []), \
+                mock.patch.object(env_mod, "build_l3_environment_config", _fake_build), \
+                mock.patch.object(env_mod, "create_omnigibson_session",
+                                  lambda _: _fake_session((160, 90))), \
+                mock.patch.object(env_mod, "safe_simulation_shutdown",
+                                  lambda _: contextlib.nullcontext()), \
+                mock.patch.object(env_mod, "flush_render_pipeline", lambda *a, **k: None), \
+                mock.patch.object(cam_mod, "export_robot_sensors_metadata", lambda _: {}):
+            manifest_bad = exporter.render_candidates(args_bad, selected, [])
+        self.assertEqual(manifest_bad["episodes"], [])
+        self.assertEqual(len(manifest_bad["failed"]), 1)
+        self.assertIn("帧尺寸不符", manifest_bad["failed"][0]["error"])
 
 
 @unittest.skipUnless(importlib.util.find_spec("osqp") is not None,
