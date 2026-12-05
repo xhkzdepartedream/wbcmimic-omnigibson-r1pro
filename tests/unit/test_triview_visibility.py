@@ -114,7 +114,63 @@ class TriviewFrustumTest(unittest.TestCase):
         poses = self._poses(3)
         targets = np.tile(np.array([0.0, 0.0, -2.0]), (3, 1))
         report = evaluate_triview_frustum_visibility(poses, targets, target_half_extents=np.array([0.02, 0.02, 0.02]))
+        self.assertEqual(report["mode"], "center_union_corners")
         self.assertAlmostEqual(report["per_view"]["head"]["corner_ratio"], 1.0)
+        self.assertAlmostEqual(report["per_view"]["head"]["any_corner_in_frame_ratio"], 1.0)
+
+    def test_center_union_corners_catches_peripheral_and_closeup(self):
+        """D3 正式口径：边缘大物体（中心出框、角点在框）与超近距（8 角点全出框、中心在框）均须判可见。"""
+        poses = {"head": np.repeat(np.eye(4)[None, ...], 2, axis=0)}
+        # 帧 0：中心在画幅右侧外（x=1.4, z=-2.0 → u=341 > 320），但半宽 0.30 让左角点落在 u=302.5 < 320
+        # 帧 1：超近距贴脸（x=0, z=-0.12），半宽 0.15 让 8 角点全顶出画幅，但中心正好落在 (cx, cy)
+        targets = np.array([[1.4, 0.0, -2.0], [0.0, 0.0, -0.12]])
+        half_ext = np.array([0.30, 0.30, 0.02])
+        union_report = evaluate_triview_frustum_visibility(poses, targets, target_half_extents=half_ext)
+        center_only = evaluate_triview_frustum_visibility(
+            poses, targets, target_half_extents=half_ext, include_corners=False)
+        self.assertEqual(union_report["mode"], "center_union_corners")
+        self.assertAlmostEqual(union_report["any_view_frame_ratio"], 1.0)
+        self.assertAlmostEqual(union_report["center_any_view_frame_ratio"], 0.5)
+        self.assertEqual(center_only["mode"], "center_only")
+        self.assertAlmostEqual(center_only["any_view_frame_ratio"], 0.5)
+
+    def test_assess_run_visibility_reads_directory_and_windows(self):
+        """目录级离线评估：读 trajectory/posture/record/sensors 并切出 pre_grasp 与 carry 窗口。"""
+        import json
+        import tempfile
+        from pathlib import Path
+        from wbog.evaluation.visibility import assess_run_visibility
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            frames = 6
+            bases = np.repeat(np.eye(4)[None, ...], frames, axis=0)
+            objs = np.repeat(np.eye(4)[None, ...], frames, axis=0)
+            objs[:3, :3, 3] = [0.0, 0.0, -1.5]
+            objs[3:, :3, 3] = [10.0, 0.0, -1.5]
+            np.savez(run_dir / "trajectory.npz", base_pose=bases, object_pose=objs)
+            np.savez(run_dir / "posture.npz", q21=np.zeros((frames, 21)))
+            (run_dir / "record.json").write_text(
+                json.dumps({"wbc": {"grasp_step": 3, "release_step": 6}}), encoding="utf-8")
+            write_sensors_json(str(run_dir / "sensors.json"), {
+                "sensors": {
+                    "r1pro:zed_link:Camera:0": {
+                        "parent_link": "zed_link",
+                        "width": 320,
+                        "height": 180,
+                        "intrinsics_matrix": [[259.109297, 0.0, 160.0], [0.0, 259.109297, 90.0], [0.0, 0.0, 1.0]],
+                    }
+                }
+            })
+            provider = lambda b, q: {"head": np.repeat(np.eye(4)[None, ...], len(b), axis=0)}
+            report = assess_run_visibility(
+                str(run_dir), pose_provider=provider,
+                target_half_extents=(0.05, 0.05, 0.05), min_any_view_ratio=0.5)
+        self.assertEqual(report["intrinsics_source"], "sensors.json")
+        self.assertEqual(report["mode"], "center_union_corners")
+        self.assertAlmostEqual(report["windows"]["pre_grasp"]["any_view_ratio"], 1.0)
+        self.assertAlmostEqual(report["windows"]["carry"]["any_view_ratio"], 0.0)
+        self.assertTrue(report["passed"])
 
     def test_shape_mismatch_raises(self):
         poses = self._poses(3)

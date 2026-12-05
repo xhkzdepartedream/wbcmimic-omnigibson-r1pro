@@ -149,6 +149,7 @@ class CollisionVerdictLinkageTest(unittest.TestCase):
             legacy = self._summarize(run_dir)
         self.assertIsNone(legacy["collision_passed"])
         self.assertIsNone(legacy["collision_first_reason"])
+        self.assertIsNone(legacy["visibility_passed"])
         self.assertEqual(legacy["verdict"], "passed")
 
     def test_malformed_collision_file_is_ignored(self):
@@ -159,6 +160,45 @@ class CollisionVerdictLinkageTest(unittest.TestCase):
             (run_dir / "collision_assessment.json").write_text("{not json", encoding="utf-8")
             row = self._summarize(run_dir)
         self.assertIsNone(row["collision_passed"])
+        self.assertEqual(row["verdict"], "passed")
+
+
+class VisibilityVerdictLinkageTest(unittest.TestCase):
+    """汇总口径必须与三视角可见性评估联动：visibility_assessment.json 失败时翻 failed。"""
+
+    def test_visibility_failure_overrides_clean_metrics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "c0"
+            _write_mock_run(run_dir, tag="c0", collision={"passed": True})
+            (run_dir / "visibility_assessment.json").write_text(
+                json.dumps({"passed": False, "any_view_frame_ratio": 0.25}), encoding="utf-8")
+            row = sr.summarize_single_run("c0", run_dir)
+        self.assertIs(row["visibility_passed"], False)
+        self.assertAlmostEqual(row["visibility_any_view_ratio"], 0.25)
+        self.assertEqual(row["verdict"], "failed")
+
+    def test_visibility_pass_adds_column_in_markdown_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "c0"
+            _write_mock_run(run_dir, tag="c0", collision={"passed": True})
+            (run_dir / "visibility_assessment.json").write_text(
+                json.dumps({"passed": True, "any_view_frame_ratio": 0.9978}), encoding="utf-8")
+            row = sr.summarize_single_run("c0", run_dir)
+            table = sr.format_markdown_table([row])
+        self.assertIs(row["visibility_passed"], True)
+        self.assertEqual(row["verdict"], "passed")
+        self.assertIn("vis(%)", table)
+        self.assertIn("99.8", table)
+
+    def test_malformed_visibility_file_is_ignored(self):
+        """可见性 JSON 损坏时按缺失处理，不中断汇总。"""
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "c0"
+            _write_mock_run(run_dir, tag="c0")
+            (run_dir / "visibility_assessment.json").write_text("{broken", encoding="utf-8")
+            row = sr.summarize_single_run("c0", run_dir)
+        self.assertIsNone(row["visibility_passed"])
+        self.assertIsNone(row["visibility_any_view_ratio"])
         self.assertEqual(row["verdict"], "passed")
 
 

@@ -69,6 +69,8 @@ def classify_run_verdict(
         return "failed"
     if row.get("collision_passed") is False:
         return "failed"
+    if row.get("visibility_passed") is False:
+        return "failed"
     executed = row.get("executed_actions")
     if executed is not None and int(executed) <= 0:
         return "failed"

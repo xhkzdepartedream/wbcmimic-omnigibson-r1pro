@@ -110,6 +110,26 @@ def _read_collision_verdict(run_dir: Path) -> tuple[bool | None, str | None]:
     return passed, (None if reason is None else str(reason))
 
 
+def _read_visibility_verdict(run_dir: Path) -> tuple[bool | None, float | None]:
+    """读取同目录可选的可见性评估 JSON，返回（是否通过, 三视角联合在框率）。
+
+    输入: run_dir: 运行子目录。
+    输出: (``visibility_passed``, ``visibility_any_view_ratio``)；文件缺失或字段不全时对应值为 None。
+    失败行为: 文件不可解析时按缺失处理，不中断汇总。
+    """
+    try:
+        payload = _read_json(run_dir / "visibility_assessment.json")
+    except (OSError, ValueError):
+        return None, None
+    if not isinstance(payload, Mapping):
+        return None, None
+    passed = payload.get("passed")
+    passed = passed if isinstance(passed, bool) else None
+    raw_ratio = payload.get("any_view_frame_ratio")
+    ratio = None if raw_ratio is None else round(float(raw_ratio), 4)
+    return passed, ratio
+
+
 def summarize_single_run(
     tag: str,
     run_dir: Path,
@@ -128,6 +148,7 @@ def summarize_single_run(
     waist_joints = ((posture.get("groups") or {}).get("waist") or {}).get("joints") if isinstance(posture, Mapping) else None
     t2_stats = waist_joints.get("torso_joint2") if isinstance(waist_joints, Mapping) else None
     collision_passed, collision_first_reason = _read_collision_verdict(run_dir)
+    visibility_passed, visibility_any_view_ratio = _read_visibility_verdict(run_dir)
 
     row: dict[str, Any] = {
         "tag": tag,
@@ -155,6 +176,8 @@ def summarize_single_run(
         "p2p_arm_right": _group_p2p_sum(posture, "arm_right"),
         "collision_passed": collision_passed,
         "collision_first_reason": collision_first_reason,
+        "visibility_passed": visibility_passed,
+        "visibility_any_view_ratio": visibility_any_view_ratio,
     }
     row["verdict"] = _classify_row(
         row, error_threshold_m=error_threshold_m, tilt_threshold_deg=tilt_threshold_deg)
@@ -187,10 +210,13 @@ def select_video_tags(rows: Sequence[Mapping[str, Any]], mode: str, max_success_
 
 def format_markdown_table(rows: Sequence[Mapping[str, Any]]) -> str:
     """把汇总行格式化为紧凑的 GitHub 风格 Markdown 表格。"""
+    show_vis = any(row.get("visibility_any_view_ratio") is not None for row in rows)
     headers = [
         "tag", "verdict", "steps", "grasp/release", "obj_disp(m)",
         "goal_err(cm)", "pitch min/max/end(°)", "tilt(°)", "p2p W/L/R",
     ]
+    if show_vis:
+        headers.append("vis(%)")
     lines = ["| " + " | ".join(headers) + " |", "|" + "|".join(["---"] * len(headers)) + "|"]
     for row in rows:
         grasp = "-" if row.get("grasp_step") is None else str(row["grasp_step"])
@@ -208,10 +234,12 @@ def format_markdown_table(rows: Sequence[Mapping[str, Any]]) -> str:
             for k in ("p2p_waist", "p2p_arm_left", "p2p_arm_right")
         )
         steps = "-" if row.get("executed_actions") is None else str(row["executed_actions"])
-        lines.append(
-            f"| {row['tag']} | {row['verdict']} | {steps} | {grasp}/{release} | "
-            f"{disp} | {err} | {pitch_txt} | {tilt} | {p2p} |"
-        )
+        cols = [str(row["tag"]), str(row["verdict"]), steps, f"{grasp}/{release}",
+                disp, err, pitch_txt, tilt, p2p]
+        if show_vis:
+            vis = row.get("visibility_any_view_ratio")
+            cols.append("-" if vis is None else f"{float(vis) * 100:.1f}")
+        lines.append("| " + " | ".join(cols) + " |")
     return "\n".join(lines)
 
 

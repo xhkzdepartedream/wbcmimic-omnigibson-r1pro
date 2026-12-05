@@ -111,6 +111,49 @@ class GenericScriptsCliTests(unittest.TestCase):
             self.assertEqual(
                 assess_run.main(["--task", "nope", directory]), 2)
 
+    def test_assess_run_visibility_gate_combines_verdict(self):
+        """--visibility 串联纯 CPU 三视角门禁：碰撞与可见性双通过返 0，可见性失败返 1。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_dir = root / "run"
+            geom = root / "geom.json"
+            write_synthetic_run(run_dir, geom, frames=3)
+            # 合成轨迹添加 base_pose 与 posture.npz，并将物体放在光轴前方 z=-1.5 m
+            with np.load(run_dir / "trajectory.npz") as existing:
+                payload = {k: existing[k] for k in existing.files}
+            payload["base_pose"] = np.repeat(np.eye(4)[None, ...], 3, axis=0)
+            payload["object_pose"] = np.repeat(assert_poses([0.0, 0.0, -1.5])[None, ...], 3, axis=0)
+            np.savez(run_dir / "trajectory.npz", **payload)
+            np.savez(run_dir / "posture.npz", q21=np.zeros((3, 21)))
+            provider = lambda bases, q21: {"head": np.repeat(np.eye(4)[None, ...], len(bases), axis=0)}
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc_ok = assess_run.main(
+                    ["--task", TASK_ID, str(run_dir), "--visibility",
+                     "--target-half-extents", "0.05,0.05,0.05",
+                     "--", "--geom", str(geom)],
+                    pose_provider=provider,
+                )
+            self.assertEqual(rc_ok, 0)
+            parsed = json.loads(buf.getvalue())
+            self.assertTrue(parsed["passed"])
+            self.assertEqual(parsed["visibility"]["mode"], "center_union_corners")
+            self.assertTrue((run_dir / "visibility_assessment.json").is_file())
+            # 物体移到镜后 → 可见性失败，联合判定应返回 1
+            payload["object_pose"] = np.repeat(assert_poses([0.0, 0.0, 2.0])[None, ...], 3, axis=0)
+            np.savez(run_dir / "trajectory.npz", **payload)
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc_fail = assess_run.main(
+                    ["--task", TASK_ID, str(run_dir), "--visibility",
+                     "--", "--geom", str(geom)],
+                    pose_provider=provider,
+                )
+            self.assertEqual(rc_fail, 1)
+            parsed2 = json.loads(buf2.getvalue())
+            self.assertFalse(parsed2["passed"])
+            self.assertFalse(parsed2["visibility"]["passed"])
+
     def test_run_task_qp_defaults_defer_to_task_layer(self):
         """通用入口的 QP 选项缺省全为 None，任务层用旧 PnP 等价默认值回落。
 
