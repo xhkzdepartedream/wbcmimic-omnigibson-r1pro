@@ -3,6 +3,8 @@
 本模块只读场景对象的 AABB、类别与当前物理步的接触对，不修改仿真状态、不做合法性判定；
 接触语义（允许部位、阶段阈值）归 ``wbog.evaluation`` 层，机器人部位与物体角色由调用方传入。
 放在仿真接入层而不是评估层，是为了让任务执行器能直接采样接触而无需依赖评估层。
+除障碍提取外，本模块也提供两个与场景绑定的薄助手：``scene_object_by_name``（按名字取物体）
+与 ``apply_base_perturbation``（写底盘初态并核对实测偏差）；套件定义仍属任务层。
 
 筛选口径:
   · 只保留固定基座（``fixed_base``）且类别不在 ``category_exclude`` 的对象，
@@ -19,6 +21,12 @@ from typing import Any, Iterable, Mapping, Sequence
 import numpy as np
 
 from wbog.core.geometry.planar_clearance import PlanarObstacle2D
+from wbog.core.geometry.rigid_transforms import (
+    perturbed_base_pose,
+    quaternion_wxyz_to_matrix,
+    quaternion_xyzw_to_wxyz,
+    rotation_angle_between,
+)
 from wbog.core.geometry.spatial_clearance import BoxObstacle3D, make_box_obstacle
 
 DEFAULT_HEIGHT_BAND_M = (0.05, 0.90)
@@ -27,6 +35,65 @@ DEFAULT_ENCLOSING_EXTENT_M = 2.0
 """判定「整房大壳子」的水平尺度阈值（米）。"""
 DEFAULT_CATEGORY_EXCLUDE = ("agent", "ground", "floor", "ceiling")
 """默认排除的类别：机器人自身与地面/天花板类碰撞体。"""
+DEFAULT_BASE_INIT_TOL_M = 0.05
+"""底盘初态写入后允许的位置偏差（米）。"""
+DEFAULT_BASE_INIT_TOL_DEG = 2.0
+"""底盘初态写入后允许的航向偏差（度）。"""
+
+
+def scene_object_by_name(env: Any, name: str) -> Any:
+    """按名字取场景物体，缺失时抛出可操作的错误。
+
+    输入: env: 带 ``scene.objects`` 的环境；name: 物体名。
+    输出: 首个同名的场景物体。
+    失败行为: 场景里没有该名字时抛 ``ValueError``，消息包含缺失的物体名。
+    """
+    for obj in env.scene.objects:
+        if obj.name == name:
+            return obj
+    raise ValueError(f"场景缺少物体 {name}")
+
+
+def apply_base_perturbation(
+    runtime: Any,
+    source_base_pose: np.ndarray,
+    delta: Any,
+    *,
+    tol_m: float = DEFAULT_BASE_INIT_TOL_M,
+    tol_deg: float = DEFAULT_BASE_INIT_TOL_DEG,
+) -> dict[str, Any]:
+    """把底盘初态写到扰动后的位姿并核对实测偏差。
+
+    偏移是零时不动仿真，直接返回 ``applied=False``。偏差用“目标姿态与实测姿态之间”的
+    夹角，不是目标姿态相对世界原点的绕 z 角；OmniGibson 的 ``get_position_orientation``
+    给 xyzw，本模块内部工具用 wxyz，必须先换序再比。
+
+    输入: runtime: 机器人运行时（需 ``set_base_pose_world`` 与 ``robot``）；
+        source_base_pose: 源第 0 帧底盘位姿 (4, 4)；delta: ``(dx, dy, dyaw_deg)``；
+        tol_m/tol_deg: 通过判定的位置与航向容差。
+    输出: 含 ``applied``、目标/实测位姿、位置与角度偏差、``passed`` 的字典。
+    失败行为: 位姿非法时由 ``perturbed_base_pose`` 抛 ``ValueError``。
+    """
+    target = perturbed_base_pose(np.asarray(source_base_pose, dtype=np.float64), delta)
+    if not np.any(np.asarray(delta, dtype=np.float64)):
+        return {"applied": False, "target_pos": target[:3, 3].tolist(),
+                "deviation_m": 0.0, "deviation_deg": 0.0, "passed": True}
+    runtime.set_base_pose_world(target)
+    position, quat = runtime.robot.get_position_orientation()
+    achieved = np.asarray(position, dtype=np.float64).reshape(-1)[:3]
+    deviation_m = float(np.linalg.norm(achieved - target[:3, 3]))
+    achieved_rotation = quaternion_wxyz_to_matrix(
+        quaternion_xyzw_to_wxyz(np.asarray(quat, dtype=np.float64).reshape(-1)[:4]))
+    deviation_deg = float(np.rad2deg(rotation_angle_between(target[:3, :3], achieved_rotation)))
+    return {
+        "applied": True,
+        "target_pos": target[:3, 3].tolist(),
+        "achieved_pos": achieved.tolist(),
+        "achieved_quat_xyzw": [float(v) for v in np.asarray(quat, dtype=np.float64).reshape(-1)[:4]],
+        "deviation_m": deviation_m,
+        "deviation_deg": deviation_deg,
+        "passed": bool(deviation_m <= float(tol_m) and deviation_deg <= float(tol_deg)),
+    }
 
 
 def aabb_min_max(value: Any) -> tuple[np.ndarray, np.ndarray] | None:

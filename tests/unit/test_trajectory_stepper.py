@@ -427,5 +427,72 @@ class EntryAndSinkTest(unittest.TestCase):
         self.assertFalse(os.path.isdir(os.path.join(directory, "frames")))
 
 
+class _FixedSceneObject:
+    """假场景物体：只暴露障碍提取需要的名字、类别、固定基座与 AABB。"""
+
+    def __init__(self, name, aabb, *, fixed_base=True, category=""):
+        self.name = name
+        self.category = category
+        self.fixed_base = fixed_base
+        self.aabb = np.asarray(aabb, dtype=np.float64)
+
+
+class _ChainModel:
+    """假运动学模型：只回答 ``link_chain``，用于过滤守卫球体规格。"""
+
+    def __init__(self, known_prefixes=("left_", "right_")):
+        self.known_prefixes = known_prefixes
+
+    def link_chain(self, link):
+        if str(link).startswith(self.known_prefixes):
+            return [str(link)]
+        raise KeyError(link)
+
+
+class SafeStackConfigTest(unittest.TestCase):
+    """校验安全栈装配器：障碍分层、活动臂豁免与硬编码参数不回退。"""
+
+    def _env(self, objects):
+        robot = types.SimpleNamespace(name="robot", get_position=lambda: np.zeros(3))
+        return types.SimpleNamespace(scene=types.SimpleNamespace(objects=objects, robots=[robot]))
+
+    def test_obstacle_split_exemption_and_frozen_defaults(self):
+        env = self._env([
+            _FixedSceneObject("cup", (0.2, 0.2, 0.7, 0.3, 0.3, 0.9), fixed_base=False),
+            _FixedSceneObject("plate", (0.4, -0.2, 0.7, 0.6, 0.0, 0.75), fixed_base=False),
+            _FixedSceneObject("cup_counter", (-0.8, -0.8, 0.0, 0.8, 0.8, 0.9)),
+            _FixedSceneObject("wall", (1.5, 1.5, 0.0, 2.5, 2.5, 2.0)),
+        ])
+        runtime = types.SimpleNamespace(kinematic_model=_ChainModel())
+        config, summary = stepper_mod.build_safe_stack_execution_config(
+            env, runtime, _Source([1.0] * 10, release_step=6), qp_bundle=_bundle(),
+            active_arm="left", planar_exclude=("cup",), spatial_exclude=("cup",),
+            active_arm_exempt_names=("cup_counter", "wall"))
+        self.assertEqual(config.active_arm, "left")
+        self.assertEqual(config.gate_steps, (5,))
+        self.assertEqual(summary["gate_steps"], [5])
+        self.assertEqual(summary["planar_count"], 2)
+        self.assertEqual(summary["spatial_count"], 3)
+        self.assertEqual(set(summary["exempt"]), {"cup_counter", "wall"})
+        self.assertTrue(all(n.startswith("left_") for n in summary["exempt"]["wall"]))
+        self.assertEqual(config.base_obstacle_gain, 3.0)
+        self.assertEqual(config.base_obstacle_influence_m, 0.25)
+        self.assertEqual(config.base_radius_m, 0.4)
+        self.assertEqual(config.arm_obstacle_gain, 1.0)
+        self.assertEqual(config.arm_obstacle_influence_m, 0.12)
+        self.assertEqual(config.gate_wait_steps, 30)
+        self.assertFalse(config.save_all_frames)
+        self.assertTrue(config.decouple_idle_arm)
+
+    def test_exemption_needs_active_arm_spheres(self):
+        env = self._env([_FixedSceneObject("cup_counter", (-0.8, -0.8, 0.0, 0.8, 0.8, 0.9))])
+        runtime = types.SimpleNamespace(kinematic_model=_ChainModel(known_prefixes=("left_",)))
+        config, summary = stepper_mod.build_safe_stack_execution_config(
+            env, runtime, _Source([1.0] * 4, release_step=3), qp_bundle=_bundle(),
+            active_arm="right", active_arm_exempt_names=("cup_counter",))
+        self.assertEqual(summary["exempt"], {})
+        self.assertEqual(config.arm_obstacle_exempt, {})
+
+
 if __name__ == "__main__":
     unittest.main()

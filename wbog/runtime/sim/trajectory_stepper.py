@@ -29,13 +29,23 @@ from wbog.core.geometry.spatial_clearance import build_spatial_clearance_inequal
 from wbog.data.config.qp_config_loader import QpConfigBundle, qp_bundle_snapshot
 from wbog.data.media.rgb_video_export import AsyncFrameSink, save_camera_frames_async
 from wbog.runtime.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
-from wbog.runtime.robots.r1pro_kinematics import Q21_NAMES
+from wbog.runtime.robots.r1pro_kinematics import (
+    Q21_NAMES,
+    default_guard_spheres,
+    resolve_guard_spheres,
+)
 from wbog.runtime.robots.r1pro_state import capture_robot_state
-from wbog.runtime.sim.scene_probe import link_object_map, sample_body_contacts
+from wbog.runtime.sim.scene_probe import (
+    extract_planar_obstacles,
+    extract_spatial_obstacles,
+    link_object_map,
+    sample_body_contacts,
+)
 from wbog.runtime.sim.trajectory_source import (
     ARMS,
     GraspEdgeTracker,
     arm_targets,
+    gate_steps_for,
     to_numpy,
 )
 
@@ -54,6 +64,9 @@ _CONTACT_FLAGS = (
     "contact_object_box",
     "contact_probe_available",
 )
+
+SAFE_STACK_WINDOW = ((0, 10**6),)
+"""安全栈豁免时间窗（全域）：豁免在整个轨迹生效，与旧任务层 ``FULL_WINDOW`` 等价。"""
 
 
 @dataclass
@@ -93,6 +106,87 @@ class ExecutionConfig:
     def active_index(self) -> int:
         """活动臂在 ``ARMS`` 中的列号：左 0，右 1。"""
         return 0 if str(self.active_arm).strip().lower() == "left" else 1
+
+
+def build_safe_stack_execution_config(
+    env: Any,
+    runtime: Any,
+    source: Any,
+    *,
+    qp_bundle: Any,
+    active_arm: str = "right",
+    planar_exclude: Sequence[str] = (),
+    spatial_exclude: Sequence[str] = (),
+    active_arm_exempt_names: Sequence[str] = (),
+    save_all_frames: bool = False,
+    gate_wait_steps: int = 30,
+    qp_config_label: str | None = None,
+    min_top_z_m: float | None = 0.05,
+) -> tuple[ExecutionConfig, dict[str, Any]]:
+    """按实测安全栈口径装配执行配置与避障几何（任务层只传实体名与配置包）。
+
+    收口旧任务层两份逐字重复的硬编码：底盘/手臂避障权重与影响半径、豁免窗、门控等待步
+    都固定在本函数内，任务层无法隐式改默认值。活动臂自身的避障球体全窗豁免三个指定物体，
+    避免手臂贴靠台面/橱柜/搁架时被自己的球体判成碰。
+
+    输入:
+      · env/runtime/source: 已就绪会话、机器人运行时与已解码源路径（取门控帧）。
+      · qp_bundle: 调用方装配好的 QP 配置包（本函数不构建，也不推断）。
+      · active_arm: 活动臂名，同时决定豁免球体的前缀。
+      · planar_exclude/spatial_exclude: 不参与底盘层/手臂层避障的操作对象名。
+      · active_arm_exempt_names: 对活动臂球体全窗豁免的实体名。
+      · save_all_frames: 是否逐帧存图；gate_wait_steps: 门控等待步。
+      · qp_config_label: 仅用于汇总字段回写（不参与装配）。
+      · min_top_z_m: 丢弃顶面低于该高度的 3D 盒子（纯地面碰撞块）。
+    输出: ``(ExecutionConfig, 障碍摘要)``；摘要含障碍计数、球体与豁免表、门控帧与配置名。
+    失败行为: 障碍提取失败或球体规格缺字段时异常原样抛出。
+    """
+    robot = env.scene.robots[0]
+    planar = extract_planar_obstacles(
+        env, robot=robot, exclude_names=tuple(planar_exclude))
+    spatial = extract_spatial_obstacles(
+        env, robot=robot, exclude_names=tuple(spatial_exclude),
+        fixed_only=False, min_top_z_m=min_top_z_m)
+    spheres, skipped = resolve_guard_spheres(
+        runtime.kinematic_model, default_guard_spheres(), radius_scale=1.0)
+    arm_prefix = f"{str(active_arm).strip().lower()}_"
+    active_spheres = tuple(
+        str(spec["name"]) for spec in spheres if str(spec["name"]).startswith(arm_prefix))
+    exempt = {
+        name: {"windows": SAFE_STACK_WINDOW, "spheres": active_spheres}
+        for name in tuple(active_arm_exempt_names)
+        if name and active_spheres
+    }
+    config = ExecutionConfig(
+        wait_steps=0,
+        approach_replay=True,
+        active_arm=str(active_arm),
+        decouple_idle_arm=True,
+        save_all_frames=bool(save_all_frames),
+        base_obstacles=planar["obstacles"],
+        base_radius_m=0.4,
+        base_obstacle_margin_m=0.03,
+        base_obstacle_influence_m=0.25,
+        base_obstacle_gain=3.0,
+        arm_obstacles=spatial["obstacles"],
+        arm_guard_spheres=spheres,
+        arm_obstacle_influence_m=0.12,
+        arm_obstacle_gain=1.0,
+        arm_obstacle_exempt=exempt,
+        gate_steps=gate_steps_for(source),
+        gate_wait_steps=int(gate_wait_steps),
+        qp_bundle=qp_bundle,
+    )
+    summary = {
+        "planar_count": len(planar["obstacles"]),
+        "spatial_count": len(spatial["obstacles"]),
+        "spheres": [str(spec["name"]) for spec in spheres],
+        "skipped_links": sorted(set(skipped)),
+        "exempt": {name: list(spec["spheres"]) for name, spec in exempt.items()},
+        "gate_steps": list(config.gate_steps),
+        "qp_config": qp_config_label,
+    }
+    return config, summary
 
 
 def _joint_block_summary(q: np.ndarray, cols: tuple[int, ...]) -> dict[str, dict[str, float]]:

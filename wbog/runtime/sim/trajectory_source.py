@@ -134,6 +134,20 @@ class DecodedSourcePath:
     release_start: int | None = None
 
 
+def gate_steps_for(source: DecodedSourcePath) -> tuple[int, ...]:
+    """给出闭爪前与开爪前的两个门控帧。
+
+    输入: source: 已解码源路径（读 ``close_start`` 与 ``release_step``）。
+    输出: 去重排序后的门控帧号元组；阶段步为 None 或首帧时自动跳过。
+    失败行为: 本函数不做 I/O，正常路径不抛异常。
+    """
+    candidates = [
+        (source.close_start or 0) - 1,
+        (source.release_step if source.release_step is not None else 0) - 1,
+    ]
+    return tuple(sorted({int(step) for step in candidates if step > 0}))
+
+
 def save_source_path_npz(run_dir: str, path: DecodedSourcePath) -> str:
     """把源路径逐帧数组落盘为 ``source_path.npz``。
 

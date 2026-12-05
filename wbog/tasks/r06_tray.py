@@ -27,13 +27,17 @@ from typing import TYPE_CHECKING, Any, Sequence
 import numpy as np
 
 from wbog.core.geometry.rigid_transforms import (
+    aabb_xy_margin,
+    fit_delta_in_box as fit_delta_in_box_common,
+    perturbed_base_pose,
     pose_to_matrix_xyzw,
     quaternion_wxyz_to_matrix,
     quaternion_xyzw_to_wxyz,
     rotation_angle_between,
+    rotation_z,
+    upright_tilt_deg,
 )
 from wbog.data.storage.json_files import write_json
-from wbog.runtime.robots.r1pro_kinematics import default_guard_spheres, resolve_guard_spheres
 from wbog.runtime.sim.environment import (
     build_l3_environment_config,
     create_omnigibson_session,
@@ -44,11 +48,12 @@ from wbog.runtime.sim.environment import (
 from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
 from wbog.runtime.sim.scene_probe import (
     aabb_min_max,
-    extract_planar_obstacles,
-    extract_spatial_obstacles,
+    apply_base_perturbation as _apply_base_perturbation_common,
+    scene_object_by_name,
 )
 from wbog.runtime.sim.trajectory_source import (
     DecodedSourcePath,
+    gate_steps_for,
     load_source_path_npz,
     record_source_path_from_hdf5_states,
     to_numpy,
@@ -192,44 +197,10 @@ def validate_r06_perturbation_suite(suite: Sequence[R06Perturbation]) -> None:
             raise ValueError(f"分组 {group} 应为 4 条，实际 {count}")
 
 
-def rotation_z(degrees: float) -> np.ndarray:
-    """返回绕世界 z 轴旋转的 3x3 矩阵。"""
-    angle = float(np.deg2rad(degrees))
-    if not np.isfinite(angle):
-        raise ValueError("旋转角必须有限")
-    cos, sin = float(np.cos(angle)), float(np.sin(angle))
-    return np.array([[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]])
-
-
-def perturbed_base_pose(source_base_pose: np.ndarray, delta: Sequence[float]) -> np.ndarray:
-    """把底盘初态按 (dx, dy, dyaw_deg) 平移并绕世界 z 轴旋转。"""
-    pose = np.asarray(source_base_pose, dtype=np.float64)
-    if pose.shape != (4, 4) or not np.all(np.isfinite(pose)):
-        raise ValueError("底盘位姿必须是有限 (4, 4) 矩阵")
-    dx, dy, dyaw = (float(v) for v in delta)
-    out = np.eye(4, dtype=np.float64)
-    out[:3, :3] = rotation_z(dyaw) @ pose[:3, :3]
-    out[:3, 3] = pose[:3, 3] + np.array([dx, dy, 0.0], dtype=np.float64)
-    return out
-
-
-def upright_tilt_deg(quat_xyzw: Sequence[float]) -> float:
-    """由物体世界系 xyzw 四元数计算相对世界 +Z 轴的直立倾角（度，0° 为完全正立）。"""
-    q = np.asarray(quat_xyzw, dtype=np.float64).reshape(-1)[:4]
-    norm = float(np.linalg.norm(q))
-    if not np.all(np.isfinite(q)) or norm < 1e-12:
-        raise ValueError(f"非法四元数: {quat_xyzw!r}")
-    rot = quaternion_wxyz_to_matrix(quaternion_xyzw_to_wxyz(q / norm))
-    return float(np.degrees(np.arccos(np.clip(rot[2, 2], -1.0, 1.0))))
-
-
 def tray_footprint_margin(point_xy: Sequence[float], tray_low_xy: Sequence[float],
                           tray_high_xy: Sequence[float]) -> float:
     """计算二维点到托盘 XY 包围盒边界的最小有向余量（正值表示落在托盘内）。"""
-    pt = np.asarray(point_xy, dtype=np.float64)[:2]
-    lo = np.asarray(tray_low_xy, dtype=np.float64)[:2]
-    hi = np.asarray(tray_high_xy, dtype=np.float64)[:2]
-    return float(np.min(np.concatenate([pt - lo, hi - pt])))
+    return aabb_xy_margin(point_xy, tray_low_xy, tray_high_xy)
 
 
 def fit_delta_in_box(
@@ -240,25 +211,9 @@ def fit_delta_in_box(
     *,
     keep_margin_m: float = TRAY_MARGIN_M,
 ) -> tuple[np.ndarray, float]:
-    """把三维偏移按目标区域 XY 边界等比收缩，保证目标中心留足边距。"""
-    vec = np.asarray(delta, dtype=np.float64)
-    if vec.shape != (3,):
-        raise ValueError("delta 必须是形状 (3,) 的平移向量")
-    ref = np.asarray(reference_xy, dtype=np.float64)[:2]
-    lo = np.asarray(low_xy, dtype=np.float64)[:2]
-    hi = np.asarray(high_xy, dtype=np.float64)[:2]
-    scale = 1.0
-    for axis in range(2):
-        want = float(vec[axis])
-        if want == 0.0:
-            continue
-        room = (hi[axis] - ref[axis] - keep_margin_m) if want > 0 else (ref[axis] - lo[axis] - keep_margin_m)
-        room = max(0.0, float(room))
-        if abs(want) > room:
-            scale = min(scale, room / abs(want))
-    applied = vec.copy()
-    applied[:2] *= scale
-    return applied, float(scale)
+    """把三维偏移按目标区域 XY 边界等比收缩（薄转发到 rigid_transforms）。"""
+    return fit_delta_in_box_common(
+        delta, reference_xy, low_xy, high_xy, keep_margin_m=keep_margin_m)
 
 
 def slice_recording_states(
@@ -283,22 +238,6 @@ def slice_recording_states(
             length = min(length, int(scene_len))
         out.append(arr[idx, :length].copy())
     return out
-
-
-def gate_steps_for(source: DecodedSourcePath) -> tuple[int, ...]:
-    """给出左臂闭爪前与释放前的两个空间到位门控帧。"""
-    candidates = [
-        (source.close_start or 0) - 1,
-        (source.release_step if source.release_step is not None else 0) - 1,
-    ]
-    return tuple(sorted({int(step) for step in candidates if step > 0}))
-
-
-def _object(env: Any, name: str) -> Any:
-    for obj in env.scene.objects:
-        if obj.name == name:
-            return obj
-    raise ValueError(f"场景缺少物体 {name}")
 
 
 def _load_window_arrays(recording: str, start: int, end: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -371,28 +310,22 @@ def _apply_cup_pick_perturbation(
     }
 
 
-def _apply_base_perturbation(runtime: Any, source: DecodedSourcePath,
-                             delta: Sequence[float]) -> dict[str, Any]:
-    """把机器人底盘初态写到扰动位姿并核对实际偏差。"""
-    target = perturbed_base_pose(np.asarray(source.base_pose, dtype=np.float64)[0], delta)
-    if not np.any(np.asarray(delta, dtype=np.float64)):
-        return {"applied": False, "target_pos": target[:3, 3].tolist(),
-                "deviation_m": 0.0, "deviation_deg": 0.0, "passed": True}
-    runtime.set_base_pose_world(target)
-    position, quat = runtime.robot.get_position_orientation()
-    achieved = np.asarray(position, dtype=np.float64).reshape(-1)[:3]
-    deviation_m = float(np.linalg.norm(achieved - target[:3, 3]))
-    achieved_rot = quaternion_wxyz_to_matrix(
-        quaternion_xyzw_to_wxyz(np.asarray(quat, dtype=np.float64).reshape(-1)[:4]))
-    deviation_deg = float(np.rad2deg(rotation_angle_between(target[:3, :3], achieved_rot)))
-    return {
-        "applied": True,
-        "target_pos": target[:3, 3].tolist(),
-        "achieved_pos": achieved.tolist(),
-        "deviation_m": deviation_m,
-        "deviation_deg": deviation_deg,
-        "passed": bool(deviation_m <= BASE_INIT_TOL_M and deviation_deg <= BASE_INIT_TOL_DEG),
-    }
+def apply_base_perturbation(
+    runtime: Any,
+    source: DecodedSourcePath,
+    delta: Sequence[float],
+    *,
+    tol_m: float = BASE_INIT_TOL_M,
+    tol_deg: float = BASE_INIT_TOL_DEG,
+) -> dict[str, Any]:
+    """把机器人底盘初态写到扰动位姿并核对实际偏差（薄转发到 scene_probe）。"""
+    return _apply_base_perturbation_common(
+        runtime, np.asarray(source.base_pose, dtype=np.float64)[0], delta,
+        tol_m=tol_m, tol_deg=tol_deg)
+
+
+#: 旧私有名保留，避免既有调用点失效。
+_apply_base_perturbation = apply_base_perturbation
 
 
 def build_execution_config(
@@ -404,56 +337,20 @@ def build_execution_config(
     active_arm: str = "left",
     save_all_frames: bool = False,
 ) -> tuple[ExecutionConfig, dict[str, Any]]:
-    """按实证安全栈口径装配 R06 左臂执行配置与避障几何。"""
-    robot = env.scene.robots[0]
-    from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
+    """按实证安全栈口径装配 R06 左臂执行配置与避障几何（薄转发到 trajectory_stepper）。"""
+    from wbog.runtime.sim.trajectory_stepper import build_safe_stack_execution_config
     from wbog.tasks.pnp_lunchbox.controller import build_qp_bundle
 
-    planar = extract_planar_obstacles(
-        env, robot=robot, exclude_names=(CUP_NAME, OTHER_CUP_NAME, TRAY_NAME))
-    spatial = extract_spatial_obstacles(
-        env, robot=robot, exclude_names=(CUP_NAME, TRAY_NAME),
-        fixed_only=False, min_top_z_m=0.05)
-    spheres, skipped = resolve_guard_spheres(
-        runtime.kinematic_model, default_guard_spheres(), radius_scale=1.0)
-    arm_prefix = f"{str(active_arm).strip().lower()}_"
-    active_spheres = tuple(
-        str(spec["name"]) for spec in spheres if str(spec["name"]).startswith(arm_prefix))
-    exempt = {
-        name: {"windows": FULL_WINDOW, "spheres": active_spheres}
-        for name in (CUP_COUNTER_NAME, TRAY_COUNTER_NAME, TRAY_NAME)
-        if name and active_spheres
-    }
-    config = ExecutionConfig(
-        wait_steps=0,
-        approach_replay=True,
-        active_arm=str(active_arm),
-        decouple_idle_arm=True,
-        save_all_frames=bool(save_all_frames),
-        base_obstacles=planar["obstacles"],
-        base_radius_m=0.40,
-        base_obstacle_margin_m=0.03,
-        base_obstacle_influence_m=0.25,
-        base_obstacle_gain=3.0,
-        arm_obstacles=spatial["obstacles"],
-        arm_guard_spheres=spheres,
-        arm_obstacle_influence_m=0.12,
-        arm_obstacle_gain=1.0,
-        arm_obstacle_exempt=exempt,
-        gate_steps=gate_steps_for(source),
-        gate_wait_steps=30,
+    return build_safe_stack_execution_config(
+        env, runtime, source,
         qp_bundle=build_qp_bundle(1.0 / 30.0, qp_config_path=qp_config),
+        active_arm=str(active_arm),
+        planar_exclude=(CUP_NAME, OTHER_CUP_NAME, TRAY_NAME),
+        spatial_exclude=(CUP_NAME, TRAY_NAME),
+        active_arm_exempt_names=(CUP_COUNTER_NAME, TRAY_COUNTER_NAME, TRAY_NAME),
+        save_all_frames=bool(save_all_frames),
+        qp_config_label=qp_config,
     )
-    summary = {
-        "planar_count": len(planar["obstacles"]),
-        "spatial_count": len(spatial["obstacles"]),
-        "spheres": [str(spec["name"]) for spec in spheres],
-        "skipped_links": sorted(set(skipped)),
-        "exempt": {name: list(spec["spheres"]) for name, spec in exempt.items()},
-        "gate_steps": list(config.gate_steps),
-        "qp_config": qp_config,
-    }
-    return config, summary
 
 
 def _measure_post_run_metrics(
@@ -609,10 +506,10 @@ def run_suite(
 
         # 回到洁净首帧采样障碍与边界真值。
         session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
-        cup = _object(env, CUP_NAME)
-        other_cup = _object(env, OTHER_CUP_NAME)
-        tray = _object(env, TRAY_NAME)
-        cup_counter_box = aabb_min_max(_object(env, CUP_COUNTER_NAME).aabb)
+        cup = scene_object_by_name(env, CUP_NAME)
+        other_cup = scene_object_by_name(env, OTHER_CUP_NAME)
+        tray = scene_object_by_name(env, TRAY_NAME)
+        cup_counter_box = aabb_min_max(scene_object_by_name(env, CUP_COUNTER_NAME).aabb)
         tray_box = aabb_min_max(tray.aabb)
         if cup_counter_box is None or tray_box is None:
             raise RuntimeError("无法读取备餐台或托盘包围盒")

@@ -8,6 +8,11 @@ from pathlib import Path
 
 import numpy as np
 
+from wbog.core.geometry.rigid_transforms import (
+    aabb_xy_margin,
+    fit_delta_in_box as fit_delta_in_box_shared,
+    upright_tilt_deg as upright_tilt_deg_shared,
+)
 from wbog.tasks import r06_tray
 from wbog.tasks.task_registry import registered_assess_tasks, registered_run_tasks
 
@@ -104,6 +109,30 @@ class R06RegistrationAndCliTest(unittest.TestCase):
             np.savez(root / "source_path.npz", close_start=np.array(311))
             rec_with_src = _load_record(str(track_dir), None)
             self.assertEqual(rec_with_src["close_start"], 311)
+
+
+class SharedGeometrySinkTest(unittest.TestCase):
+    """校验 r06 的几何符号已下沉通用层，且公开名沿用同实现。"""
+
+    def test_upright_tilt_matches_shared_implementation(self):
+        orn = [0.0, 0.0, 0.0, 1.0]
+        self.assertAlmostEqual(r06_tray.upright_tilt_deg(orn), upright_tilt_deg_shared(orn), places=9)
+
+    def test_tray_footprint_margin_matches_shared_aabb(self):
+        lo, hi = [-2.336, 5.792], [-2.029, 6.229]
+        self.assertAlmostEqual(
+            r06_tray.tray_footprint_margin([-2.15, 6.00], lo, hi),
+            aabb_xy_margin([-2.15, 6.00], lo, hi), places=9)
+
+    def test_fit_delta_in_box_matches_shared_fit(self):
+        args = ([0.0, 0.50, 0.0], [-2.15, 5.95], [-2.336, 5.792], [-2.029, 6.229])
+        applied, scale = r06_tray.fit_delta_in_box(*args)
+        shared_applied, shared_scale = fit_delta_in_box_shared(*args)
+        self.assertTrue(np.allclose(applied, shared_applied))
+        self.assertAlmostEqual(scale, shared_scale, places=9)
+
+    def test_public_base_perturbation_alias_keeps_private_name(self):
+        self.assertIs(r06_tray._apply_base_perturbation, r06_tray.apply_base_perturbation)
 
 
 if __name__ == "__main__":

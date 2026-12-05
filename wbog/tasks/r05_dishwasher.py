@@ -3,6 +3,8 @@
 本模块只承载 R05 真正独有的三块薄逻辑，其余能力一律复用通用深模块：
 ``wbog.runtime.sim.environment`` 负责 L3 场景装配与会话，``scene_probe`` 负责障碍提取，
 ``trajectory_source`` 负责源路径读写，``trajectory_stepper`` 负责 QP 步进，
+底盘扰动/倾角/余量缩放等纯几何下沉在 ``wbog.core.geometry.rigid_transforms`` 与
+``wbog.runtime.sim.scene_probe``，本模块只保留实体名与套件定义。
 PnP 包的 ``controller``/``orchestration`` 提供纯几何的增量剖面与 QP 装配。
 
 三块独有逻辑：
@@ -25,12 +27,12 @@ from typing import TYPE_CHECKING, Any, Sequence
 import numpy as np
 
 from wbog.core.geometry.rigid_transforms import (
-    quaternion_wxyz_to_matrix,
-    quaternion_xyzw_to_wxyz,
-    rotation_angle_between,
+    aabb_xy_margin,
+    fit_delta_in_box,
+    perturbed_base_pose,
+    rotation_z,
 )
 from wbog.data.storage.json_files import write_json
-from wbog.runtime.robots.r1pro_kinematics import default_guard_spheres, resolve_guard_spheres
 from wbog.runtime.sim.environment import (
     build_l3_environment_config,
     create_omnigibson_session,
@@ -41,10 +43,14 @@ from wbog.runtime.sim.environment import (
 from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
 from wbog.runtime.sim.scene_probe import (
     aabb_min_max,
-    extract_planar_obstacles,
-    extract_spatial_obstacles,
+    apply_base_perturbation as _apply_base_perturbation_common,
+    scene_object_by_name,
 )
-from wbog.runtime.sim.trajectory_source import DecodedSourcePath, load_source_path_npz
+from wbog.runtime.sim.trajectory_source import (
+    DecodedSourcePath,
+    gate_steps_for,
+    load_source_path_npz,
+)
 
 if TYPE_CHECKING:  # 仅作类型注解：导入它会拉 osqp，离线环境不能承担。
     from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
@@ -172,37 +178,6 @@ def validate_perturbation_suite(suite: Sequence[Perturbation]) -> None:
             raise ValueError(f"分组 {group} 应为 4 条，实际 {count}")
 
 
-def rotation_z(degrees: float) -> np.ndarray:
-    """返回绕世界 z 轴旋转的 3x3 矩阵。
-
-    输入: degrees: 旋转角，单位度。
-    输出: 形状 (3, 3) 的正交旋转矩阵。
-    失败行为: 非有限角度抛 ``ValueError``。
-    """
-    angle = float(np.deg2rad(degrees))
-    if not np.isfinite(angle):
-        raise ValueError("旋转角必须有限")
-    cos, sin = float(np.cos(angle)), float(np.sin(angle))
-    return np.array([[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]])
-
-
-def perturbed_base_pose(source_base_pose: np.ndarray, delta: Sequence[float]) -> np.ndarray:
-    """把底盘初态按 (dx, dy, dyaw) 平移并绕世界 z 轴旋转。
-
-    输入: source_base_pose: 源第 0 帧底盘位姿 (4, 4)；delta: ``(dx, dy, dyaw_deg)``。
-    输出: 形状 (4, 4) 的扰动后世界位姿。
-    失败行为: 位姿形状非法或含非有限值时抛 ``ValueError``。
-    """
-    pose = np.array(source_base_pose, dtype=np.float64)
-    if pose.shape != (4, 4) or not np.all(np.isfinite(pose)):
-        raise ValueError("底盘位姿必须是有限的 (4, 4) 矩阵")
-    dx, dy, dyaw = (float(v) for v in delta)
-    out = np.eye(4, dtype=np.float64)
-    out[:3, :3] = rotation_z(dyaw) @ pose[:3, :3]
-    out[:3, 3] = pose[:3, 3] + np.array([dx, dy, 0.0], dtype=np.float64)
-    return out
-
-
 def candidate_targets(source: DecodedSourcePath, place_delta: Sequence[float]) -> np.ndarray:
     """按落点偏移叠加增量剖面，构造本轨的双臂世界目标。
 
@@ -225,28 +200,6 @@ def candidate_targets(source: DecodedSourcePath, place_delta: Sequence[float]) -
         source.object_pose[0], source.object_pose[0], int(source.grasp_step),
         source.release_step, len(source.actions), place_delta=delta)
     return build_candidate_targets(np.asarray(source.targets, dtype=np.float64), transforms)
-
-
-def gate_steps_for(source: DecodedSourcePath) -> tuple[int, ...]:
-    """给出闭爪前与开爪前的两个门控帧。
-
-    输入: source: 已解码源路径。
-    输出: 去重排序后的门控帧号元组（阶段步缺失时自动跳过）。
-    失败行为: 本函数不做 I/O，正常路径不抛异常。
-    """
-    candidates = [
-        (source.close_start or 0) - 1,
-        (source.release_step if source.release_step is not None else 0) - 1,
-    ]
-    return tuple(sorted({int(step) for step in candidates if step > 0}))
-
-
-def _object(env: Any, name: str) -> Any:
-    """按名字取场景物体，缺失时抛出可操作的错误。"""
-    for obj in env.scene.objects:
-        if obj.name == name:
-            return obj
-    raise ValueError(f"场景缺少物体 {name}")
 
 
 def _object_z(obj: Any) -> float:
@@ -330,88 +283,42 @@ def build_execution_config(
 
     输入: env/runtime/source 为已就绪的会话与被解码的源路径；qp_config 为 QP YAML；
         active_arm: 活动臂（默认右臂）。
-    输出: ``(ExecutionConfig, 障碍摘要)``；摘要含平面/空间障碍数量、球体与豁免表。
+    输出: ``(ExecutionConfig, 障碍摘要)``；安全栈 13 个参数与豁免窗由通用层固定，
+        本函数只传实体名与已装配的 QP 配置包。
     失败行为: 障碍提取失败或球体规格缺字段时异常原样抛出。
     """
-    robot = env.scene.robots[0]
-    from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
+    from wbog.runtime.sim.trajectory_stepper import build_safe_stack_execution_config
     from wbog.tasks.pnp_lunchbox.controller import build_qp_bundle
 
-    planar = extract_planar_obstacles(
-        env, robot=robot, exclude_names=(PLATE_NAME, RACK_NAME))
-    spatial = extract_spatial_obstacles(
-        env, robot=robot, exclude_names=(PLATE_NAME, RACK_NAME),
-        fixed_only=False, min_top_z_m=0.05)
-    spheres, skipped = resolve_guard_spheres(
-        runtime.kinematic_model, default_guard_spheres(), radius_scale=1.0)
-    arm_prefix = f"{str(active_arm).strip().lower()}_"
-    active_spheres = tuple(
-        str(spec["name"]) for spec in spheres if str(spec["name"]).startswith(arm_prefix))
-    exempt = {
-        name: {"windows": FULL_WINDOW, "spheres": active_spheres}
-        for name in (DISHWASHER_NAME, COUNTER_NAME, RACK_NAME)
-        if name and active_spheres
-    }
-    config = ExecutionConfig(
-        wait_steps=0,
-        approach_replay=True,
-        active_arm=str(active_arm),
-        decouple_idle_arm=True,
-        base_obstacles=planar["obstacles"],
-        base_radius_m=0.4,
-        base_obstacle_margin_m=0.03,
-        base_obstacle_influence_m=0.25,
-        base_obstacle_gain=3.0,
-        arm_obstacles=spatial["obstacles"],
-        arm_guard_spheres=spheres,
-        arm_obstacle_influence_m=0.12,
-        arm_obstacle_gain=1.0,
-        arm_obstacle_exempt=exempt,
-        gate_steps=gate_steps_for(source),
-        gate_wait_steps=30,
+    return build_safe_stack_execution_config(
+        env, runtime, source,
         qp_bundle=build_qp_bundle(1.0 / 30.0, qp_config_path=qp_config),
+        active_arm=str(active_arm),
+        planar_exclude=(PLATE_NAME, RACK_NAME),
+        spatial_exclude=(PLATE_NAME, RACK_NAME),
+        active_arm_exempt_names=(DISHWASHER_NAME, COUNTER_NAME, RACK_NAME),
+        qp_config_label=qp_config,
     )
-    summary = {
-        "planar_count": len(planar["obstacles"]),
-        "spatial_count": len(spatial["obstacles"]),
-        "spheres": [str(spec["name"]) for spec in spheres],
-        "skipped_links": sorted(set(skipped)),
-        "exempt": {name: list(spec["spheres"]) for name, spec in exempt.items()},
-        "gate_steps": list(config.gate_steps),
-        "qp_config": qp_config,
-    }
-    return config, summary
 
 
-def apply_base_perturbation(runtime: Any, source: DecodedSourcePath, delta: Sequence[float]) -> dict[str, Any]:
-    """把底盘初态写到扰动后的位姿并核对实际落点。
+def apply_base_perturbation(
+    runtime: Any,
+    source: DecodedSourcePath,
+    delta: Sequence[float],
+    *,
+    tol_m: float = BASE_INIT_TOL_M,
+    tol_deg: float = BASE_INIT_TOL_DEG,
+) -> dict[str, Any]:
+    """把底盘初态写到扰动后的位姿并核对实际落点（薄转发到 scene_probe）。
 
-    输入: runtime: 机器人运行时；source: 已解码源路径（取第 0 帧底盘位姿）；delta: 偏移。
+    输入: runtime: 机器人运行时；source: 已解码源路径（取第 0 帧底盘位姿）；delta: 偏移；
+        tol_m/tol_deg: 通过判定的容差。
     输出: 含目标位姿、实测偏差与是否通过的字典。
-    失败行为: 位姿非法时 ``perturbed_base_pose`` 抛 ``ValueError``。
+    失败行为: 位姿非法时由 ``perturbed_base_pose`` 抛 ``ValueError``。
     """
-    target = perturbed_base_pose(np.asarray(source.base_pose, dtype=np.float64)[0], delta)
-    if not np.any(np.asarray(delta, dtype=np.float64)):
-        return {"applied": False, "target_pos": target[:3, 3].tolist(),
-                "deviation_m": 0.0, "deviation_deg": 0.0, "passed": True}
-    runtime.set_base_pose_world(target)
-    position, quat = runtime.robot.get_position_orientation()
-    achieved = np.asarray(position, dtype=np.float64).reshape(-1)[:3]
-    deviation_m = float(np.linalg.norm(achieved - target[:3, 3]))
-    # 偏差是“目标姿态与实测姿态之间”的夹角，不是目标姿态相对世界原点的绝对角。
-    # OmniGibson 的 get_position_orientation 给的是 xyzw，内部工具用 wxyz，必须先换序。
-    achieved_wxyz = quaternion_xyzw_to_wxyz(np.asarray(quat, dtype=np.float64).reshape(-1)[:4])
-    achieved_rotation = quaternion_wxyz_to_matrix(achieved_wxyz)
-    deviation_deg = float(np.rad2deg(rotation_angle_between(target[:3, :3], achieved_rotation)))
-    return {
-        "applied": True,
-        "target_pos": target[:3, 3].tolist(),
-        "achieved_pos": achieved.tolist(),
-        "achieved_quat_xyzw": [float(v) for v in np.asarray(quat, dtype=np.float64).reshape(-1)[:4]],
-        "deviation_m": deviation_m,
-        "deviation_deg": deviation_deg,
-        "passed": bool(deviation_m <= BASE_INIT_TOL_M and deviation_deg <= BASE_INIT_TOL_DEG),
-    }
+    return _apply_base_perturbation_common(
+        runtime, np.asarray(source.base_pose, dtype=np.float64)[0], delta,
+        tol_m=tol_m, tol_deg=tol_deg)
 
 
 def place_target_margin(env: Any, goal_xy: Sequence[float], counter_name: str = COUNTER_NAME) -> float:
@@ -421,12 +328,11 @@ def place_target_margin(env: Any, goal_xy: Sequence[float], counter_name: str = 
     输出: 余量，单位 m；落点在台面内时为正值。
     失败行为: 台面缺失时抛 ``ValueError``。
     """
-    box = aabb_min_max(_object(env, counter_name).aabb)
+    box = aabb_min_max(scene_object_by_name(env, counter_name).aabb)
     if box is None:
         raise ValueError(f"{counter_name} 包围盒不可读")
     low, high = box
-    point = np.asarray(goal_xy, dtype=np.float64)[:2]
-    return float(np.min(np.concatenate([point - low[:2], high[:2] - point])))
+    return aabb_xy_margin(goal_xy, low[:2], high[:2])
 
 
 def fit_place_delta(
@@ -437,35 +343,15 @@ def fit_place_delta(
     *,
     keep_margin_m: float = 0.05,
 ) -> tuple[np.ndarray, float]:
-    """把期望落点偏移按台面余量等比收缩，保证落点留在台面内并留足边距。
-
-    录制里的 ``object_pose`` 在该资产上是全零（C2 流水线未记录物体位姿），因此“落点”只能以
-    场景里盘子的实数位置为参照；台面尺寸又随家具变化，故不硬编码偏移量，而是按可用余量缩放。
+    """把期望落点偏移按台面余量等比收缩（薄转发到 rigid_transforms）。
 
     输入: delta: 期望偏移 (dx, dy, dz)；reference_xy: 参照点（盘子实测 xy）；
         low_xy/high_xy: 台面 AABB 的 xy 边界；keep_margin_m: 收缩后要保留的最小边距。
     输出: ``(applied_delta, scale)``，``scale`` 为实际缩放比例（1.0 表示未收缩）。
     失败行为: delta 形状非法时抛 ``ValueError``。
     """
-    vector = np.asarray(delta, dtype=np.float64)
-    if vector.shape != (3,):
-        raise ValueError("place_delta 必须是形状 (3,) 的平移向量")
-    ref = np.asarray(reference_xy, dtype=np.float64)[:2]
-    low = np.asarray(low_xy, dtype=np.float64)[:2]
-    high = np.asarray(high_xy, dtype=np.float64)[:2]
-    scale = 1.0
-    for axis in range(2):
-        want = float(vector[axis])
-        if want == 0.0:
-            continue
-        room = (high[axis] - ref[axis] - keep_margin_m) if want > 0 else \
-            (ref[axis] - low[axis] - keep_margin_m)
-        room = max(0.0, float(room))
-        if abs(want) > room:
-            scale = min(scale, room / abs(want))
-    applied = vector.copy()
-    applied[:2] *= scale
-    return applied, scale
+    return fit_delta_in_box(
+        delta, reference_xy, low_xy, high_xy, keep_margin_m=keep_margin_m)
 
 
 def run_suite(
@@ -514,14 +400,14 @@ def run_suite(
         load_info = load_recording_frame(session, recording, CLEAN_STATE_INDEX)
         summary["state_load"] = load_info
         clean_state = session.og.sim.dump_state(serialized=False)
-        plate = _object(env, PLATE_NAME)
+        plate = scene_object_by_name(env, PLATE_NAME)
         rack = install_rack(session.og, env, plate)
         rack_check = check_rack(session.og, plate)
         summary["rack"] = {**rack, "check": rack_check}
         if not rack_check["passed"]:
             raise RuntimeError(f"搁架校验失败: dz={rack_check['dz_m']:.5f} m")
         session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
-        counter_box = aabb_min_max(_object(env, COUNTER_NAME).aabb)
+        counter_box = aabb_min_max(scene_object_by_name(env, COUNTER_NAME).aabb)
         if counter_box is None:
             raise ValueError(f"{COUNTER_NAME} 包围盒不可读")
         counter_low, counter_high = counter_box
