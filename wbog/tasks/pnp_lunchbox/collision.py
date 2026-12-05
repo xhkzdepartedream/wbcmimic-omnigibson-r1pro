@@ -592,13 +592,40 @@ def _add_assess_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--box-name", default=None, help="支撑盒名，与 --object-name 同名即视为同一刚体")
     parser.add_argument("--same-body", dest="same_body", action="store_true", default=None,
                         help="显式声明目标物与支撑盒是同一刚体；缺省时按名字或轨迹位姿自动识别")
+    parser.add_argument("--active-arm", choices=("left", "right"), default=None,
+                        help="本次执行负责抓取的手臂（决定合法夹爪白名单）；缺省按 record.json 或 right 判定")
+    parser.add_argument("--stage1-obj-disp-tol", type=float, default=None,
+                        help="覆盖阶段一目标物位移硬容差（米）；缺省沿用通用常量 STAGE1_OBJECT_DISP_TOL_M")
+
+
+def _resolve_active_gripper_parts(run_dir: str, active_arm: str | None) -> tuple[str, ...]:
+    """按显式参数或 record.json 解析阶段一允许贴合目标物的活动夹爪部位名。"""
+    arm = active_arm
+    if arm is None:
+        rec_path = os.path.join(run_dir, "record.json")
+        if os.path.isfile(rec_path):
+            try:
+                with open(rec_path, encoding="utf-8") as handle:
+                    rec = json.load(handle)
+                if isinstance(rec, Mapping):
+                    raw = rec.get("active_arm")
+                    if raw is None and isinstance(rec.get("wbc"), Mapping):
+                        raw = rec["wbc"].get("active_arm")
+                    if isinstance(raw, str) and raw.strip().lower() in ("left", "right"):
+                        arm = raw.strip().lower()
+            except (OSError, ValueError):
+                pass
+    if str(arm or "right").strip().lower() == "left":
+        return ("left_gripper",)
+    return ("right_gripper",)
 
 
 def _assess_from_args(run_dir: str, args: argparse.Namespace) -> AssessmentOutcome:
     """按已解析参数执行一次两阶段碰撞判定并落盘。
 
     输入: run_dir: 运行目录；args: 含 ``geom`` / ``close_start`` / ``grasp_step`` /
-      ``release_step`` / ``object_name`` / ``box_name`` / ``same_body`` / ``out`` 的解析结果。
+      ``release_step`` / ``object_name`` / ``box_name`` / ``same_body`` / ``active_arm`` /
+      ``stage1_obj_disp_tol`` / ``out`` 的解析结果。
     输出: 返回含判定字典、落盘路径与是否通过的 ``AssessmentOutcome``。
     失败行为: 几何文件不可读、缺几何且无接触记录、轨迹字段缺失时抛 ``OSError`` / ``ValueError``。
     """
@@ -606,13 +633,21 @@ def _assess_from_args(run_dir: str, args: argparse.Namespace) -> AssessmentOutco
     if args.geom:
         with open(args.geom, encoding="utf-8") as handle:
             geometry = json.load(handle)
-    result = assess_run_collisions(
-        run_dir, geometry=geometry,
-        close_start=args.close_start, grasp_step=args.grasp_step,
-        release_step=args.release_step,
-        object_name=getattr(args, "object_name", None),
-        box_name=getattr(args, "box_name", None),
-        same_body=getattr(args, "same_body", None))
+    kwargs: dict[str, Any] = {
+        "geometry": geometry,
+        "close_start": args.close_start,
+        "grasp_step": args.grasp_step,
+        "release_step": args.release_step,
+        "object_name": getattr(args, "object_name", None),
+        "box_name": getattr(args, "box_name", None),
+        "same_body": getattr(args, "same_body", None),
+        "active_gripper_parts": _resolve_active_gripper_parts(
+            run_dir, getattr(args, "active_arm", None)),
+    }
+    obj_disp_tol = getattr(args, "stage1_obj_disp_tol", None)
+    if obj_disp_tol is not None:
+        kwargs["stage1_obj_disp_tol_m"] = float(obj_disp_tol)
+    result = assess_run_collisions(run_dir, **kwargs)
     out_path = args.out or f"{run_dir.rstrip('/')}/collision_assessment.json"
     write_json(out_path, result)
     return AssessmentOutcome(payload=result, out_path=out_path, passed=bool(result["passed"]))

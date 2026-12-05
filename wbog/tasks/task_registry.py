@@ -262,3 +262,32 @@ def _r05_dishwasher_run_entry(argv: Sequence[str]) -> int:
 
 
 register_task_cli("r05_dishwasher", run=_r05_dishwasher_run_entry)
+
+
+def _r06_tray_run_entry(argv: Sequence[str]) -> int:
+    """延迟导入并执行 R06 双杯托盘左手装杯增广入口。"""
+    from wbog.tasks.r06_tray import main as run_main
+
+    return int(run_main(argv) or 0)
+
+
+def _r06_tray_assess_entry(run_dir: str, argv: Sequence[str]) -> AssessmentOutcome:
+    """延迟导入并执行 R06 离线碰撞判定，默认绑定左臂与杯/托盘角色名。"""
+    from wbog.tasks.pnp_lunchbox.collision import assess_with_overrides
+    from wbog.tasks.r06_tray import CUP_NAME, TRAY_NAME
+
+    forwarded = list(argv)
+    if "--active-arm" not in forwarded:
+        forwarded += ["--active-arm", "left"]
+    if "--object-name" not in forwarded:
+        forwarded += ["--object-name", CUP_NAME]
+    if "--box-name" not in forwarded:
+        forwarded += ["--box-name", TRAY_NAME]
+    return assess_with_overrides(run_dir, forwarded)
+
+
+register_task_cli(
+    "r06_tray",
+    run=_r06_tray_run_entry,
+    assess=_r06_tray_assess_entry,
+)
