@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import types
@@ -32,6 +33,9 @@ from wbog.data.storage.vla_dataset_export import (
     write_vla_demo_hdf5,
 )
 from scripts.tools import rerender_export_dataset as exporter
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+"""仓库根目录（子进程测试的 cwd）。"""
 
 TRIVIEW_SPECS = {
     "head": {"sensor_key": "r1pro:zed_link:Camera:0", "parent_link": "zed_link"},
@@ -322,7 +326,6 @@ class ExportDryRunTest(unittest.TestCase):
         self._make_run("rand_00")
         self._make_run("rand_01", frames=6)
         buffer = io.StringIO()
-        self.assertNotIn("omnigibson", sys.modules)
         with redirect_stdout(buffer):
             code = exporter.main(self.args_base + ["--stride", "2"])
         self.assertEqual(code, 0)
@@ -333,7 +336,19 @@ class ExportDryRunTest(unittest.TestCase):
         self.assertEqual(plan["selected"][1]["export_frames"], 3)
         self.assertTrue(plan["budget"]["ok"])
         self.assertEqual(plan["budget"]["scene_object_count_source"], "unknown")
-        self.assertNotIn("omnigibson", sys.modules)
+
+    def test_dry_run_in_subprocess_does_not_import_simulation(self):
+        """子进程里单独跑干跑：全程不导入 ``omnigibson``（不被全量测试已加载模块干扰）。"""
+        self._make_run("rand_00")
+        argv = self.args_base + ["--stride", "2"]
+        code = (
+            "import sys\n"
+            "from scripts.tools import rerender_export_dataset as exporter\n"
+            f"assert exporter.main({argv!r}) == 0\n"
+            "assert 'omnigibson' not in sys.modules, 'omnigibson 随干跑被导入'\n")
+        completed = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT,
+                                   capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_dry_run_filter_visibility(self):
         """``--filter-visibility`` 只留下可见性通过的目录，其余记入跳过原因。"""
@@ -478,7 +493,9 @@ class SimStatesArtifactTest(unittest.TestCase):
         self.assertEqual(payload["state"].shape, (2, 7))
         self.assertEqual(payload["state"].dtype, np.float32)
         self.assertEqual(payload["state_size"].tolist(), [6, 7])
-        self.assertEqual(payload["state"][0, 5], 0.0)
+        self.assertTrue(np.all(payload["state"][0, :6] == 1.0))
+        self.assertEqual(payload["state"][0, 6], 0.0)
+        self.assertTrue(np.all(payload["state"][1] == 2.0))
         self.assertEqual(payload["action"].shape, (2, 23))
         self.assertEqual(payload["q21"].shape, (2, 21))
         self.assertEqual(payload["source_index"].tolist(), [0, 1])
