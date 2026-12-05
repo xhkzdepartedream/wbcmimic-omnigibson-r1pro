@@ -305,7 +305,7 @@ def render_candidates(
         "skipped": list(skipped),
     }
     scene = read_l3_recording_scene(args.recording)
-    missing = missing_object_classes(scene)
+    missing = missing_object_classes(scene.scene)
     config = build_l3_environment_config(
         scene,
         keep_scene_robots=True,
@@ -320,7 +320,11 @@ def render_candidates(
                 scene_object_count=len(session.env.scene.objects),
                 views=list(views), modalities=["rgb"],
                 width=int(args.width), height=int(args.height))
-            bindings = resolve_triview_sensor_bindings(session.env.sensors, views)
+            robot_sensors = (getattr(session.robot, "sensors", None)
+                             or getattr(session.robot, "_sensors", None)
+                             or getattr(session.env, "sensors", None) or {})
+            bindings = resolve_triview_sensor_bindings(robot_sensors, views)
+            flush_render_pipeline(session.og, passes=2)
             manifest["budget"] = budget
             manifest["sensor_bindings"] = {view: name for view, (name, _) in bindings.items()}
             manifest["sensors_meta"] = export_robot_sensors_metadata(session.robot)
