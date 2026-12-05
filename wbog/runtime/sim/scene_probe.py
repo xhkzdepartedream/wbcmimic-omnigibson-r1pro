@@ -23,9 +23,11 @@ import numpy as np
 from wbog.core.geometry.planar_clearance import PlanarObstacle2D
 from wbog.core.geometry.rigid_transforms import (
     perturbed_base_pose,
+    pose_to_matrix_xyzw,
     quaternion_wxyz_to_matrix,
     quaternion_xyzw_to_wxyz,
     rotation_angle_between,
+    upright_tilt_deg,
 )
 from wbog.core.geometry.spatial_clearance import BoxObstacle3D, make_box_obstacle
 
@@ -109,6 +111,277 @@ def aabb_min_max(value: Any) -> tuple[np.ndarray, np.ndarray] | None:
     if array.size < 6:
         return None
     return array[:3].copy(), array[3:6].copy()
+
+
+def query_aabb_overlaps(target_obj: Any, candidates: Iterable[Any], *, margin_m: float = 1e-3) -> list[str]:
+    """返回与 ``target_obj`` 的三轴 AABB 均重叠超过 ``margin_m`` 的候选物体名。
+
+    算法与依据: 轴对齐包围盒三轴同时重叠即视为穿模候选；``margin_m`` 用于吸收
+    数值抖动，避免刚贴面就误判。物体自身与无法读取 AABB 的候选直接跳过。
+    输入: target_obj: 被检查物体；candidates: 候选物体可迭代对象；
+        margin_m: 判定重叠所需的每轴最小重叠量（米）。
+    输出: 至多每个候选出现一次的物体名列表，顺序与候选顺序一致。
+    失败行为: 目标物 AABB 不可解析时抛 ``ValueError``。
+    """
+    target_box = aabb_min_max(getattr(target_obj, "aabb", None))
+    if target_box is None:
+        raise ValueError(f"物体 {getattr(target_obj, 'name', '?')} 缺少可解析的 AABB")
+    tmin, tmax = target_box
+    threshold = float(margin_m)
+    overlaps: list[str] = []
+    for candidate in candidates:
+        if candidate is target_obj:
+            continue
+        box = aabb_min_max(getattr(candidate, "aabb", None))
+        if box is None:
+            continue
+        omin, omax = box
+        if np.all(np.minimum(tmax, omax) - np.maximum(tmin, omin) > threshold):
+            overlaps.append(str(candidate.name))
+    return overlaps
+
+
+def _robot_signature(robot: Any) -> dict[str, np.ndarray]:
+    """记录机器人基座位姿/速度与关节位置/速度，供落定后恢复校验。"""
+    return {
+        "base_pos": np.asarray(robot.get_position(), dtype=np.float64).reshape(-1),
+        "base_orn": np.asarray(robot.get_orientation(), dtype=np.float64).reshape(-1),
+        "base_lin": np.asarray(robot.get_linear_velocity(), dtype=np.float64).reshape(-1),
+        "base_ang": np.asarray(robot.get_angular_velocity(), dtype=np.float64).reshape(-1),
+        "joint_pos": np.asarray(robot.get_joint_positions(), dtype=np.float64).reshape(-1),
+        "joint_vel": np.asarray(robot.get_joint_velocities(), dtype=np.float64).reshape(-1),
+    }
+
+
+def _robot_field_diffs(robot: Any, reference: Mapping[str, np.ndarray]) -> dict[str, float]:
+    """返回机器人各显式字段与参考值的最大绝对差；形状不一致记为 ``inf``。"""
+    current = _robot_signature(robot)
+    diffs: dict[str, float] = {}
+    for key, expected in reference.items():
+        actual = np.asarray(current.get(key, np.zeros(0)), dtype=np.float64)
+        expected_arr = np.asarray(expected, dtype=np.float64)
+        if actual.shape == expected_arr.shape:
+            diffs[key] = float(np.max(np.abs(actual - expected_arr))) if actual.size else 0.0
+        else:
+            diffs[key] = float("inf")
+    return diffs
+
+
+def contact_objects(env: Any, obj: Any) -> list[str]:
+    """返回与 ``obj`` 接触的其它物体名（读只读 PhysX 接触对）。
+
+    输入: env: 带 ``scene.idx`` 的环境；obj: 目标物体。
+    输出: 去重且排除自身的物体名列表；无 PhysX 或接口异常时返回空列表。
+    失败行为: 不抛异常，接触查询失败退化为「无接触」。
+    """
+    try:
+        from omnigibson.utils.usd_utils import RigidContactAPI
+    except Exception:  # noqa: BLE001 - 纯逻辑环境无 PhysX
+        return []
+    mapping = link_object_map(env)
+    try:
+        pairs = RigidContactAPI.get_contact_pairs(getattr(env.scene, "idx", 0), {obj}, None, True)
+    except Exception:  # noqa: BLE001 - 接触查询失败退化为无接触
+        return []
+    names: list[str] = []
+    for _link, other in pairs:
+        name = object_for_prim(other, mapping)
+        if name and name != getattr(obj, "name", None) and name not in names:
+            names.append(name)
+    return names
+
+
+def settle_object_pose(
+    og: Any,
+    env: Any,
+    obj: Any,
+    target_pos: Any,
+    target_orn_xyzw: Any,
+    *,
+    settle_steps: int = 30,
+    allowed_supports: Sequence[str] = (),
+    required_supports: Sequence[str] = (),
+    max_tilt_deg: float = 15.0,
+    max_slide_m: float = 0.05,
+    overlap_margin_m: float = 1e-3,
+    overlap_radius_m: float = 0.35,
+) -> dict[str, Any]:
+    """把物体瞬移到目标位姿、物理沉降并逐阶段校验初态合法性。
+
+    算法与依据:
+      · 阶段一 ``apply_updates``：写入目标位置与朝向、清零速度并唤醒刚体；
+      · 阶段二 ``before_settling``：对目标 ``overlap_radius_m`` 邻域做 AABB 穿模预检，
+        瞬移最容易引入外部穿模，必须先查再沉降；
+      · 阶段三 ``settling``：推进 ``settle_steps`` 步物理并恢复机器人状态，
+        记录恢复残差；
+      · 阶段四 ``after_settling``：倾角、滑移、支撑面接触三项后验检查。
+    输入:
+      · og: OmniGibson 模块（需 ``sim.step_physics``）；env: 环境；obj: 目标物体。
+      · target_pos: 目标世界位置 (3,)；target_orn_xyzw: 目标世界朝向 (4,)，xyzw 次序。
+      · settle_steps: 沉降物理步数；allowed_supports/required_supports: 允许/必含支撑面。
+      · max_tilt_deg/max_slide_m: 直立与滑移容差。
+      · overlap_margin_m/overlap_radius_m: 穿模预检的重叠余量与邻域半径。
+    输出: 含 ``passed``、``failure_stage``、``checks``、``details`` 以及 ``pose``、
+        ``settled_pos``、``tilt_deg``、``slide_m``、接触与穿模列表的字典；字段与
+        ``InitializationReport`` 语义一致，可直接落盘审计。
+    失败行为: 阶段内异常写成对应 ``failure_stage`` 并返回 ``passed=False``，不向上抛。
+    """
+    position = np.asarray(target_pos, dtype=np.float64).reshape(-1)[:3]
+    orn = np.asarray(target_orn_xyzw, dtype=np.float64).reshape(-1)[:4]
+    if position.shape != (3,) or not np.isfinite(position).all():
+        raise ValueError("target_pos 必须是有限三维向量")
+    if orn.shape != (4,) or not np.isfinite(orn).all():
+        raise ValueError("target_orn_xyzw 必须是有限四维向量")
+
+    robot = env.scene.robots[0] if getattr(env.scene, "robots", None) else None
+    robot_state = robot.dump_state(serialized=False) if robot is not None else None
+    robot_reference = _robot_signature(robot) if robot is not None else {}
+    checks: dict[str, Any] = {}
+    details: dict[str, Any] = {"target_pos": position.tolist(), "target_orn_xyzw": orn.tolist()}
+
+    def _restore_robot() -> float:
+        """把机器人恢复到写入前的状态并返回最大字段残差。"""
+        if robot is None:
+            return 0.0
+        robot.load_state(robot_state, serialized=False)
+        diffs = _robot_field_diffs(robot, robot_reference)
+        return max(diffs.values()) if diffs else 0.0
+
+    def _fail(stage: str) -> dict[str, Any]:
+        """按阶段归因组装失败报告，并保证机器人状态复原。"""
+        details["robot_restore_max_diff"] = _restore_robot()
+        details["failure_stage"] = stage
+        return {
+            "passed": False,
+            "failure_stage": stage,
+            "checks": dict(checks),
+            "details": dict(details),
+            "pose": pose_to_matrix_xyzw(position, orn),
+            "target_pos": position.tolist(),
+            "tilt_deg": float("nan"),
+            "slide_m": float("nan"),
+            "aabb_overlap_objects": list(details.get("aabb_overlap_objects", [])),
+        }
+
+    try:
+        try:
+            import torch  # noqa: F401 - 仿真环境用 torch 张量写位姿
+        except Exception:  # noqa: BLE001 - 纯逻辑假对象环境无 torch
+            torch = None
+        if torch is not None:
+            device = obj.get_position().device
+            obj.set_position_orientation(
+                torch.tensor(position, dtype=torch.float32, device=device),
+                torch.tensor(orn, dtype=torch.float32, device=device),
+            )
+        else:
+            obj.set_position_orientation(
+                np.asarray(position, dtype=np.float32),
+                np.asarray(orn, dtype=np.float32),
+            )
+        try:
+            if torch is not None:
+                device = obj.get_position().device
+                obj.set_linear_velocity(torch.zeros(3, device=device))
+                obj.set_angular_velocity(torch.zeros(3, device=device))
+            else:
+                obj.set_linear_velocity(np.zeros(3, dtype=np.float32))
+                obj.set_angular_velocity(np.zeros(3, dtype=np.float32))
+            obj.wake()
+        except Exception:  # noqa: BLE001 - 部分刚体无显式速度接口
+            pass
+    except Exception as error:  # noqa: BLE001 - 写位姿失败要归因到 apply_updates
+        details["apply_error"] = repr(error)
+        checks["applied"] = False
+        return _fail("apply_updates")
+    checks["applied"] = True
+
+    nearby = [
+        item for item in env.scene.objects
+        if item is not obj
+        and float(np.linalg.norm(np.asarray(item.get_position(), dtype=np.float64).reshape(-1)[:3]
+                                - position)) < float(overlap_radius_m)
+    ]
+    overlaps = query_aabb_overlaps(obj, nearby, margin_m=overlap_margin_m)
+    details["aabb_overlap_objects"] = overlaps
+    checks["no_external_overlap_before_settling"] = not overlaps
+    if overlaps:
+        return _fail("before_settling")
+
+    try:
+        for _ in range(int(settle_steps)):
+            og.sim.step_physics()
+    except Exception as error:  # noqa: BLE001 - 物理步异常归因到 settling
+        details["settling_error"] = repr(error)
+        checks["settled"] = False
+        return _fail("settling")
+    checks["settled"] = True
+    restore_diff = _restore_robot()
+    details["robot_restore_max_diff"] = restore_diff
+
+    settled_pos = np.asarray(obj.get_position(), dtype=np.float64).reshape(-1)[:3]
+    settled_orn = np.asarray(obj.get_orientation(), dtype=np.float64).reshape(-1)[:4]
+    details["settled_pos"] = settled_pos.tolist()
+    details["settled_orn"] = settled_orn.tolist()
+    tilt = upright_tilt_deg(settled_orn)
+    slide = float(np.linalg.norm(settled_pos - position))
+    details["tilt_deg"] = tilt
+    details["slide_m"] = slide
+    contacts = contact_objects(env, obj)
+    allowed = {str(name) for name in allowed_supports if name}
+    required = sorted({str(name) for name in required_supports if name})
+    supports = [name for name in contacts if name in allowed]
+    forbidden = [name for name in contacts if name not in allowed]
+    required_matched = True if not required else any(name in required for name in contacts)
+    details.update(contact_objects=contacts, support_objects=supports,
+                   forbidden_contacts=forbidden, required_supports=required)
+    checks.update(
+        supported=bool(supports) if allowed else True,
+        required_support_matched=bool(required_matched),
+        no_forbidden_contact=not forbidden if allowed else True,
+        upright=bool(tilt <= float(max_tilt_deg)),
+        not_slid=bool(slide <= float(max_slide_m)),
+        robot_restored=bool(restore_diff <= 1e-4),
+    )
+    passed = all(bool(value) for key, value in checks.items() if key != "applied") and bool(checks["applied"])
+    if passed:
+        return {
+            "passed": True,
+            "failure_stage": None,
+            "checks": dict(checks),
+            "details": dict(details),
+            "pose": pose_to_matrix_xyzw(settled_pos, settled_orn),
+            "target_pos": position.tolist(),
+            "settled_pos": settled_pos.tolist(),
+            "settled_orn": settled_orn.tolist(),
+            "tilt_deg": tilt,
+            "slide_m": slide,
+            "contact_objects": contacts,
+            "support_objects": supports,
+            "required_supports": required,
+            "forbidden_contacts": forbidden,
+            "aabb_overlap_objects": overlaps,
+            "robot_restore_max_diff": restore_diff,
+        }
+    failed = {
+        "passed": False,
+        "failure_stage": "after_settling",
+        "checks": dict(checks),
+        "details": dict(details),
+        "pose": pose_to_matrix_xyzw(settled_pos, settled_orn),
+        "target_pos": position.tolist(),
+        "settled_pos": settled_pos.tolist(),
+        "settled_orn": settled_orn.tolist(),
+        "tilt_deg": tilt,
+        "slide_m": slide,
+        "contact_objects": contacts,
+        "support_objects": supports,
+        "required_supports": required,
+        "forbidden_contacts": forbidden,
+        "aabb_overlap_objects": overlaps,
+        "robot_restore_max_diff": restore_diff,
+    }
+    return failed
 
 
 def _contains_point_2d(min_xy: np.ndarray, max_xy: np.ndarray, point_xy: np.ndarray) -> bool:

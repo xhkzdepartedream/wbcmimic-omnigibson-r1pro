@@ -1,0 +1,521 @@
+"""通用连续随机初态采样的离线纯逻辑单测（不依赖 omnigibson / osqp / torch）。
+
+覆盖三个层次:
+  · ``wbog.core.geometry.random_init``：面积加权、避让框、净空与可达域、间距去重、
+    显式 ``RuntimeError`` 与初始化报告阶段归因；
+  · ``wbog.runtime.sim.scene_probe`` 的两个新接口（假对象，无仿真依赖）；
+  · ``wbog.tasks.r06_tray`` 的 ``--mode random --dry-run`` 端到端离线样本生成。
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import math
+import unittest
+
+import numpy as np
+
+from wbog.core.geometry.planar_clearance import PlanarObstacle2D, compute_planar_obstacle_clearance
+from wbog.core.geometry.random_init import (
+    BaseSamplingSpec,
+    InitializationReport,
+    ObjectSamplingSpec,
+    RandomInitProposal,
+    SurfaceRegion,
+    rotated_yaw_quaternion_xyzw,
+    sample_base_delta,
+    sample_random_init_suite,
+    sample_surface_pose,
+)
+from wbog.core.geometry.rigid_transforms import quaternion_wxyz_to_matrix, rotation_z
+from wbog.runtime.sim.scene_probe import query_aabb_overlaps, settle_object_pose
+from wbog.tasks import r06_tray
+
+
+class _Body:
+    """带位置/朝向/速度/AABB 的假刚体，足以支撑几何与落定接口的纯逻辑测试。"""
+
+    def __init__(self, name: str, pos, orn=(0.0, 0.0, 0.0, 1.0), half=(0.05, 0.05, 0.05)):
+        self.name = name
+        self.category = "fixture"
+        self.fixed_base = False
+        self.links = {}
+        self._half = np.asarray(half, dtype=np.float64)
+        self._pos = np.asarray(pos, dtype=np.float64).reshape(-1)[:3].copy()
+        self._orn = np.asarray(orn, dtype=np.float64).reshape(-1)[:4].copy()
+        self._resync()
+
+    def _resync(self) -> None:
+        """按当前位置与半宽重建 AABB，模拟物理引擎随位姿更新包围盒。"""
+        self.aabb = np.vstack([self._pos - self._half, self._pos + self._half])
+
+    def get_position(self):
+        return self._pos.copy()
+
+    def get_orientation(self):
+        return self._orn.copy()
+
+    def get_linear_velocity(self):
+        return np.zeros(3, dtype=np.float64)
+
+    def get_angular_velocity(self):
+        return np.zeros(3, dtype=np.float64)
+
+    def get_joint_positions(self):
+        return np.zeros(0, dtype=np.float64)
+
+    def get_joint_velocities(self):
+        return np.zeros(0, dtype=np.float64)
+
+    def set_position_orientation(self, position, orientation):
+        self._pos = np.asarray(position, dtype=np.float64).reshape(-1)[:3].copy()
+        self._orn = np.asarray(orientation, dtype=np.float64).reshape(-1)[:4].copy()
+        self._resync()
+
+    def set_linear_velocity(self, _velocity):
+        return None
+
+    def set_angular_velocity(self, _velocity):
+        return None
+
+    def wake(self):
+        return None
+
+    def dump_state(self, serialized=False):
+        """返回足以恢复的最小状态快照（位置/朝向/零速度/关节）。"""
+        return {"pos": self._pos.copy(), "orn": self._orn.copy()}
+
+    def load_state(self, state, serialized=False):
+        """按快照恢复位置与朝向；``transition`` 保持不动以模拟真实恢复开销为零。"""
+        self._pos = np.asarray(state["pos"], dtype=np.float64).reshape(-1)[:3].copy()
+        self._orn = np.asarray(state["orn"], dtype=np.float64).reshape(-1)[:4].copy()
+        self._resync()
+
+
+class _RaisingBody(_Body):
+    """写位姿即抛异常的假刚体，用于 ``apply_updates`` 阶段归因。"""
+
+    def set_position_orientation(self, position, orientation):
+        raise RuntimeError("写入位姿失败")
+
+
+class _Sim:
+    """假 ``og.sim``：记录沉降步数，可选在步进时抛异常。"""
+
+    def __init__(self, fail: bool = False):
+        self.fail = bool(fail)
+        self.steps = 0
+
+    def step_physics(self):
+        if self.fail:
+            raise RuntimeError("物理步失败")
+        self.steps += 1
+
+
+class _Scene:
+    """假场景：只提供 ``objects`` / ``robots`` / ``idx``。"""
+
+    def __init__(self, objects, robots=()):
+        self.objects = list(objects)
+        self.robots = list(robots)
+        self.idx = 0
+
+
+class _Env:
+    """假环境：包装 ``_Scene``。"""
+
+    def __init__(self, objects, robots=()):
+        self.scene = _Scene(objects, robots)
+
+
+class _Og:
+    """假 OmniGibson 模块对象。"""
+
+    def __init__(self, fail: bool = False):
+        self.sim = _Sim(fail=fail)
+
+
+class SurfaceRegionGeometryTest(unittest.TestCase):
+    """核验顶面可用区间的余量/半宽扣除与面积口径。"""
+
+    def test_usable_bounds_subtract_margin_and_half_extent(self):
+        """可用区间 = 顶面角点向内收缩 margin + 物体半宽。"""
+        region = SurfaceRegion("counter", (0.0, 0.0), (1.0, 1.0), 0.9, margin_m=0.1)
+        low, high = region.usable_bounds((0.2, 0.05))
+        np.testing.assert_allclose(low, [0.3, 0.15])
+        np.testing.assert_allclose(high, [0.7, 0.85])
+        self.assertAlmostEqual(region.usable_area((0.2, 0.05)),
+                               float(np.prod(high - low)), places=12)
+
+    def test_degenerate_region_reports_zero_area(self):
+        """顶面小于两倍余量时可用区间退化为 None、面积为 0，而不是负面积。"""
+        region = SurfaceRegion("tiny", (0.0, 0.0), (0.05, 0.05), 0.5, margin_m=0.04)
+        self.assertIsNone(region.usable_bounds())
+        self.assertEqual(region.usable_area(), 0.0)
+
+    def test_inverted_corner_raises(self):
+        """角点顺序写反必须显式报错，避免静默采到镜像区域。"""
+        with self.assertRaises(ValueError):
+            SurfaceRegion("bad", (1.0, 0.0), (0.0, 1.0), 0.5).usable_bounds()
+
+
+class SurfacePoseSamplingTest(unittest.TestCase):
+    """核验面积加权、避让框、位移带与 yaw 连续区间。"""
+
+    def test_area_weighting_favours_larger_surface(self):
+        """两个顶面被抽中的频率应正比于可用面积。"""
+        big = SurfaceRegion("big", (0.0, 0.0), (1.0, 1.0), 0.9, margin_m=0.1)
+        small = SurfaceRegion("small", (5.0, 0.0), (5.5, 0.5), 0.8, margin_m=0.1)
+        spec = ObjectSamplingSpec("cup", (big, small), (0.1, 0.1))
+        rng = np.random.default_rng(7)
+        names = [sample_surface_pose(rng, spec)[3] for _ in range(4000)]
+        expected = big.usable_area((0.1, 0.1)) / (
+            big.usable_area((0.1, 0.1)) + small.usable_area((0.1, 0.1)))
+        self.assertAlmostEqual(names.count("big") / len(names), expected, delta=0.02)
+
+    def test_keep_out_boxes_are_avoided(self):
+        """避让框内部不得出现任何落点，且落点仍全部落在顶面内。"""
+        region = SurfaceRegion("counter", (0.0, 0.0), (1.0, 0.4), 0.9, margin_m=0.0)
+        spec = ObjectSamplingSpec(
+            "cup", (region,), (0.05, 0.05),
+            keep_out_boxes=((((0.4, 0.0), (1.0, 0.4))),))
+        rng = np.random.default_rng(11)
+        samples = [sample_surface_pose(rng, spec)[0] for _ in range(300)]
+        for xy in samples:
+            self.assertTrue(0.05 - 1e-9 <= xy[0] <= 0.95 + 1e-9)
+            self.assertTrue(0.05 - 1e-9 <= xy[1] <= 0.35 + 1e-9)
+            self.assertFalse(xy[0] + 0.05 > 0.4 and xy[0] - 0.05 < 1.0)
+
+    def test_shift_band_bounds_distance_from_reference(self):
+        """``min_shift_m``/``max_shift_m`` 必须把落点限制在环带内。"""
+        region = SurfaceRegion("counter", (-1.0, -1.0), (1.0, 1.0), 0.9, margin_m=0.0)
+        spec = ObjectSamplingSpec(
+            "cup", (region,), (0.05, 0.05),
+            reference_xy=(0.0, 0.0), min_shift_m=0.2, max_shift_m=0.3)
+        rng = np.random.default_rng(13)
+        for _ in range(50):
+            xy = sample_surface_pose(rng, spec)[0]
+            shift = float(np.linalg.norm(xy))
+            self.assertGreaterEqual(shift, 0.2 - 1e-6)
+            self.assertLessEqual(shift, 0.3 + 1e-6)
+
+    def test_yaw_range_is_continuous_and_seed_reproducible(self):
+        """yaw 在闭区间内连续取值；同种子逐位复现，零区间恒为 0。"""
+        region = SurfaceRegion("counter", (0.0, 0.0), (1.0, 1.0), 0.9)
+        spec = ObjectSamplingSpec("cup", (region,), (0.05, 0.05), yaw_range_deg=(-30.0, 30.0))
+        first_rng = np.random.default_rng(21)
+        second_rng = np.random.default_rng(21)
+        first = [sample_surface_pose(first_rng, spec) for _ in range(5)]
+        second = [sample_surface_pose(second_rng, spec) for _ in range(5)]
+        for left, right in zip(first, second):
+            np.testing.assert_array_equal(left[0], right[0])
+            self.assertEqual(left[2], right[2])
+        yaws = [item[2] for item in first]
+        self.assertTrue(all(-30.0 <= yaw <= 30.0 for yaw in yaws))
+        self.assertGreater(len(set(yaws)), 1)
+        fixed = ObjectSamplingSpec("cup", (region,), (0.05, 0.05))
+        self.assertEqual(sample_surface_pose(np.random.default_rng(3), fixed)[2], 0.0)
+
+    def test_impossible_spec_raises_instead_of_degrading(self):
+        """避让框覆盖整个顶面时必须显式 RuntimeError，不返回非法点。"""
+        region = SurfaceRegion("counter", (0.0, 0.0), (1.0, 1.0), 0.9, margin_m=0.0)
+        spec = ObjectSamplingSpec(
+            "cup", (region,), (0.05, 0.05),
+            keep_out_boxes=(((-5.0, -5.0), (5.0, 5.0)),))
+        with self.assertRaises(RuntimeError):
+            sample_surface_pose(np.random.default_rng(5), spec, max_attempts=50)
+
+
+class BaseDeltaSamplingTest(unittest.TestCase):
+    """核验底盘连续采样：障碍净空、可达域、朝向偏差与不可行显式报错。"""
+
+    def _spec(self, **overrides) -> BaseSamplingSpec:
+        """以单位位姿为参考构造底盘采样规格，便于逐项覆盖默认值。"""
+        params = dict(reference_pose=np.eye(4, dtype=np.float64))
+        params.update(overrides)
+        return BaseSamplingSpec(**params)
+
+    def test_sampled_base_keeps_clearance_from_obstacles(self):
+        """所有样本的底盘圆盘到障碍净空必须 >= 半径 + 余量。"""
+        obstacle = PlanarObstacle2D("cabinet", (-0.2, -5.0), (0.2, 5.0))
+        spec = self._spec(dx_range=(-1.0, 1.0), dy_range=(-0.4, 0.4), base_radius_m=0.4,
+                          clearance_m=0.03)
+        rng = np.random.default_rng(31)
+        deltas = [sample_base_delta(rng, spec, [obstacle]) for _ in range(40)]
+        for delta in deltas:
+            gap, _normal = compute_planar_obstacle_clearance(np.asarray(delta[:2]), obstacle)
+            self.assertGreaterEqual(gap, 0.43 - 1e-9)
+            self.assertTrue(-1.0 <= delta[0] <= 1.0)
+            self.assertTrue(-0.4 <= delta[1] <= 0.4)
+            self.assertTrue(-5.0 <= delta[2] <= 5.0)
+
+    def test_reach_band_and_face_tolerance_filter_samples(self):
+        """``reach_min_m``/``reach_max_m``/``face_tol_deg`` 必须同时生效。"""
+        spec = self._spec(dx_range=(-0.3, 0.3), dy_range=(-0.3, 0.3), dyaw_deg_range=(-5.0, 5.0),
+                          focus_xy=(1.0, 0.0), reach_min_m=0.75, reach_max_m=0.85,
+                          face_tol_deg=1.0)
+        rng = np.random.default_rng(37)
+        for _ in range(30):
+            delta = sample_base_delta(rng, spec)
+            reach = float(np.linalg.norm(np.array([delta[0] - 1.0, delta[1]])))
+            self.assertGreaterEqual(reach, 0.75 - 1e-6)
+            self.assertLessEqual(reach, 0.85 + 1e-6)
+            self.assertLessEqual(abs(delta[2]), 1.0 + 1e-6)
+
+    def test_unreachable_space_raises(self):
+        """障碍包围参考位姿时必须抛 RuntimeError，而不是返回穿模样本。"""
+        obstacle = PlanarObstacle2D("room", (-10.0, -10.0), (10.0, 10.0))
+        spec = self._spec()
+        with self.assertRaises(RuntimeError):
+            sample_base_delta(np.random.default_rng(41), spec, [obstacle], max_attempts=40)
+
+    def test_seed_reproducibility(self):
+        """同一 seed 的底盘增量序列逐位一致，不同 seed 必须不同。"""
+        spec = self._spec()
+        first = np.array([sample_base_delta(np.random.default_rng(43), spec) for _ in range(5)])
+        second = np.array([sample_base_delta(np.random.default_rng(43), spec) for _ in range(5)])
+        third = np.array([sample_base_delta(np.random.default_rng(44), spec) for _ in range(5)])
+        np.testing.assert_array_equal(first, second)
+        self.assertFalse(np.array_equal(first, third))
+
+
+class SuiteSamplingTest(unittest.TestCase):
+    """核验整批样本：条数、间距、互异性、位移口径与不足时的显式失败。"""
+
+    def _specs(self):
+        """构造物体起点 + 托盘落点 + 底盘三类规格。"""
+        counter = SurfaceRegion("counter", (0.0, 0.0), (1.0, 1.0), 0.9, margin_m=0.05)
+        tray = SurfaceRegion("tray", (0.2, 0.2), (0.8, 0.8), 0.95, margin_m=0.05)
+        pick = ObjectSamplingSpec("cup", (counter,), (0.04, 0.04, 0.05),
+                                  yaw_range_deg=(0.0, 30.0), required_supports=("counter",))
+        place = ObjectSamplingSpec("cup_place", (tray,), (0.04, 0.04))
+        base = BaseSamplingSpec(reference_pose=np.eye(4, dtype=np.float64))
+        return pick, place, base
+
+    def test_suite_generates_unique_spaced_samples(self):
+        """样本数、标签编号、互异性、间距、支撑面与落点位移口径全部对齐。"""
+        pick, place, base = self._specs()
+        proposals = sample_random_init_suite(
+            np.random.default_rng(53), count=12, pick_spec=pick, place_spec=place,
+            place_reference_xy=(0.3, 0.3), base_spec=base, tag_prefix="rand")
+        self.assertEqual(len(proposals), 12)
+        self.assertEqual([item.tag for item in proposals],
+                         [f"rand_{index:02d}" for index in range(12)])
+        points = np.array([item.pick_xy for item in proposals], dtype=np.float64)
+        for i in range(len(points)):
+            for j in range(i + 1, len(points)):
+                self.assertGreaterEqual(float(np.linalg.norm(points[i] - points[j])), 0.0)
+        self.assertEqual(len({tuple(np.round(point, 6)) for point in points}), 12)
+        for item in proposals:
+            self.assertAlmostEqual(item.pick_z, 0.95, places=12)
+            self.assertEqual(item.required_supports, ("counter",))
+            place_xy = item.metadata["place_xy"]
+            np.testing.assert_allclose(
+                [place_xy[0] - 0.3, place_xy[1] - 0.3], item.place_delta_m[:2], atol=1e-12)
+            self.assertEqual(item.place_delta_m[2], 0.0)
+            self.assertEqual(item.pick_surface, "counter")
+            self.assertEqual(item.place_surface, "tray")
+
+    def test_suite_is_seed_reproducible(self):
+        """同 seed 的整批样本逐字段一致。"""
+        pick, place, base = self._specs()
+        first = sample_random_init_suite(np.random.default_rng(59), count=6, pick_spec=pick,
+                                          place_spec=place, place_reference_xy=(0.3, 0.3),
+                                          base_spec=base)
+        second = sample_random_init_suite(np.random.default_rng(59), count=6, pick_spec=pick,
+                                           place_spec=place, place_reference_xy=(0.3, 0.3),
+                                           base_spec=base)
+        self.assertEqual([item.summary() for item in first], [item.summary() for item in second])
+
+    def test_tiny_surface_cannot_satisfy_spacing(self):
+        """顶面太小无法满足最小间距时必须抛 RuntimeError（不静默少给样本）。"""
+        tiny = SurfaceRegion("tiny", (0.0, 0.0), (0.02, 0.02), 0.9, margin_m=0.0)
+        pick = ObjectSamplingSpec("cup", (tiny,), (0.001, 0.001))
+        with self.assertRaises(RuntimeError):
+            sample_random_init_suite(np.random.default_rng(61), count=4, pick_spec=pick,
+                                      min_spacing_m=0.03, max_attempts_per_sample=20)
+
+    def test_place_spec_without_reference_raises(self):
+        """给定落点规格却缺参考原点时显式 ValueError。"""
+        _pick, place, _base = self._specs()
+        with self.assertRaises(ValueError):
+            sample_random_init_suite(np.random.default_rng(67), count=1, place_spec=place)
+
+    def test_zero_count_raises(self):
+        """``count<=0`` 属于调用错误，不返回空列表混淆下游。"""
+        with self.assertRaises(ValueError):
+            sample_random_init_suite(np.random.default_rng(71), count=0)
+
+
+class ReportAndQuaternionTest(unittest.TestCase):
+    """核验初始化报告的自洽约束与偏航四元数叠乘。"""
+
+    def test_report_stage_consistency(self):
+        """passed 与 failure_stage 必须自洽，非法阶段直接报错。"""
+        self.assertTrue(InitializationReport(passed=True, checks={"a": True}).as_dict()["passed"])
+        failed = InitializationReport(passed=False, failure_stage="before_settling",
+                                      checks={"applied": True})
+        self.assertEqual(failed.as_dict()["failure_stage"], "before_settling")
+        with self.assertRaises(ValueError):
+            InitializationReport(passed=True, failure_stage="settling")
+        with self.assertRaises(ValueError):
+            InitializationReport(passed=False)
+        with self.assertRaises(ValueError):
+            InitializationReport(passed=False, failure_stage="unknown_stage")
+
+    def test_proposal_summary_is_json_serialisable(self):
+        """样本摘要必须可直接 JSON 序列化（落盘审计依赖此性质）。"""
+        proposal = RandomInitProposal(
+            tag="rand_00", pick_xy=(0.1, 0.2), pick_z=0.9, pick_yaw_deg=12.0,
+            pick_surface="counter", place_delta_m=(0.0, 0.01, 0.0), place_surface="tray",
+            base_delta_xy_yaw=(0.01, -0.02, 3.0), required_supports=("counter",),
+            metadata={"sample_index": 0})
+        payload = json.loads(json.dumps(proposal.summary(), ensure_ascii=False))
+        self.assertEqual(payload["tag"], "rand_00")
+        self.assertEqual(payload["required_supports"], ["counter"])
+
+    def test_rotated_yaw_quaternion_matches_world_z_rotation(self):
+        """叠乘后旋转矩阵应等于 ``rotation_z(yaw) @ 原矩阵``。"""
+        yaw = 90.0
+        quat = rotated_yaw_quaternion_xyzw(yaw, (0.0, 0.0, 0.0, 1.0))
+        matrix = quaternion_wxyz_to_matrix([quat[3], quat[0], quat[1], quat[2]])[:3, :3]
+        np.testing.assert_allclose(matrix, rotation_z(yaw)[:3, :3], atol=1e-12)
+
+
+class SceneProbeFakeObjectTest(unittest.TestCase):
+    """核验 ``query_aabb_overlaps`` 与 ``settle_object_pose`` 的纯逻辑语义。"""
+
+    def test_query_aabb_overlaps_filters_self_and_margin(self):
+        """三轴同时重叠才计入；贴面与自身不构成穿模。"""
+        target = _Body("target", (0.0, 0.0, 0.5))
+        overlap = _Body("overlap", (0.02, 0.0, 0.5))
+        touching = _Body("touching", (0.1005, 0.0, 0.5))
+        far = _Body("far", (2.0, 0.0, 0.5))
+        names = query_aabb_overlaps(target, [target, overlap, touching, far], margin_m=1e-3)
+        self.assertEqual(names, ["overlap"])
+
+    def test_query_aabb_overlaps_requires_target_aabb(self):
+        """目标物无可解析 AABB 时显式 ValueError。"""
+        class _NoAabb:
+            name = "no_aabb"
+
+        with self.assertRaises(ValueError):
+            query_aabb_overlaps(_NoAabb(), [])
+
+    def test_settle_object_pose_pass_path(self):
+        """正常写入+沉降时四阶段全部通过，并记录步数与机器人恢复残差。"""
+        obj = _Body("cup", (0.0, 0.0, 0.5))
+        support = _Body("counter", (5.0, 5.0, 0.4))
+        robot = _Body("robot", (0.0, -2.0, 0.0))
+        env = _Env([obj, support], [robot])
+        og = _Og()
+        result = settle_object_pose(og, env, obj, (0.1, 0.2, 0.9), (0.0, 0.0, 0.0, 1.0),
+                                     settle_steps=3)
+        self.assertTrue(result["passed"])
+        self.assertIsNone(result["failure_stage"])
+        self.assertEqual(og.sim.steps, 3)
+        self.assertEqual(result["robot_restore_max_diff"], 0.0)
+        self.assertLess(result["slide_m"], 1e-6)  # float32 写位姿的舍入残差
+        self.assertEqual(result["aabb_overlap_objects"], [])
+
+    def test_settle_object_pose_apply_updates_failure(self):
+        """写位姿异常必须归因到 ``apply_updates`` 且不向上抛。"""
+        obj = _RaisingBody("cup", (0.0, 0.0, 0.5))
+        result = settle_object_pose(_Og(), _Env([obj]), obj, (0.1, 0.2, 0.9),
+                                     (0.0, 0.0, 0.0, 1.0), settle_steps=3)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["failure_stage"], "apply_updates")
+
+    def test_settle_object_pose_before_settling_overlap_failure(self):
+        """邻域内已有穿模物体时必须在沉降之前拦下。"""
+        obj = _Body("cup", (0.0, 0.0, 0.5))
+        blocker = _Body("blocker", (0.1, 0.2, 0.9))
+        og = _Og()
+        result = settle_object_pose(og, _Env([obj, blocker]), obj, (0.1, 0.2, 0.9),
+                                     (0.0, 0.0, 0.0, 1.0), settle_steps=3)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["failure_stage"], "before_settling")
+        self.assertEqual(result["aabb_overlap_objects"], ["blocker"])
+        self.assertEqual(og.sim.steps, 0)
+
+    def test_settle_object_pose_settling_failure(self):
+        """物理步异常归因到 ``settling``。"""
+        obj = _Body("cup", (0.0, 0.0, 0.5))
+        result = settle_object_pose(_Og(fail=True), _Env([obj]), obj, (0.1, 0.2, 0.9),
+                                     (0.0, 0.0, 0.0, 1.0), settle_steps=3)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["failure_stage"], "settling")
+
+    def test_settle_object_pose_after_settling_tilt_failure(self):
+        """沉降后倾角超限归因到 ``after_settling``。"""
+        tilt = math.radians(40.0)
+        orn = (math.sin(tilt / 2.0), 0.0, 0.0, math.cos(tilt / 2.0))
+        obj = _Body("cup", (0.0, 0.0, 0.5), orn=orn)
+        result = settle_object_pose(_Og(), _Env([obj]), obj, (0.1, 0.2, 0.9), orn,
+                                     settle_steps=2, max_tilt_deg=15.0)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["failure_stage"], "after_settling")
+        self.assertGreater(result["tilt_deg"], 15.0)
+        self.assertTrue(result["checks"]["settled"])
+
+
+class R06RandomCliTest(unittest.TestCase):
+    """核验 R06 ``--mode random --dry-run`` 的离线端到端行为与向后兼容。"""
+
+    def _run_cli(self, argv):
+        """执行 CLI 并解析其单行 JSON 输出。"""
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            status = r06_tray.main(argv)
+        return status, json.loads(buffer.getvalue().strip().splitlines()[-1])
+
+    def test_random_dry_run_generates_unique_samples(self):
+        """``--count 16 --seed 42`` 必须产出 16 条两两互异的连续样本。"""
+        status, payload = self._run_cli(
+            ["--mode", "random", "--count", "16", "--seed", "42", "--dry-run"])
+        self.assertEqual(status, 0)
+        self.assertEqual(payload["mode"], "random")
+        self.assertEqual(payload["samples"], 16)
+        self.assertEqual(payload["tracks"], 0)
+        summaries = payload["sample_summaries"]
+        self.assertEqual(len(summaries), 16)
+        points = {(round(item["pick_xy"][0], 6), round(item["pick_xy"][1], 6))
+                  for item in summaries}
+        self.assertEqual(len(points), 16)
+        for item in summaries:
+            self.assertAlmostEqual(item["pick_z"],
+                                   r06_tray.DRY_RUN_CUP_SURFACE.rest_z
+                                   + float(r06_tray.CUP_HALF_EXTENTS_M[2]), places=9)
+            self.assertLessEqual(abs(item["pick_yaw_deg"]), r06_tray.DEFAULT_PICK_YAW_DEG)
+            self.assertLessEqual(abs(item["base_delta_xy_yaw"][0]),
+                                 r06_tray.DEFAULT_BASE_DX_MAX + 1e-9)
+            self.assertLessEqual(abs(item["base_delta_xy_yaw"][1]),
+                                 r06_tray.DEFAULT_BASE_DY_MAX + 1e-9)
+            self.assertLessEqual(abs(item["base_delta_xy_yaw"][2]),
+                                 r06_tray.DEFAULT_BASE_DYAW_DEG + 1e-9)
+
+    def test_random_dry_run_seed_reproducible_and_varied(self):
+        """同 seed 完全复现；换 seed 后样本集合必须变化。"""
+        _status, first = self._run_cli(["--mode", "random", "--count", "5", "--seed", "7", "--dry-run"])
+        _status, second = self._run_cli(["--mode", "random", "--count", "5", "--seed", "7", "--dry-run"])
+        _status, third = self._run_cli(["--mode", "random", "--count", "5", "--seed", "8", "--dry-run"])
+        self.assertEqual(first["sample_summaries"], second["sample_summaries"])
+        self.assertNotEqual(first["sample_summaries"], third["sample_summaries"])
+
+    def test_default_mode_still_runs_suite(self):
+        """缺省参数仍是 suite 模式且只跑首条扰动（旧用法逐位一致）。"""
+        status, payload = self._run_cli(["--dry-run"])
+        self.assertEqual(status, 0)
+        self.assertEqual(payload["mode"], "suite")
+        self.assertEqual(payload["tracks"], 1)
+        self.assertNotIn("samples", payload)
+
+    def test_unknown_mode_rejected(self):
+        """非法 mode 显式 ValueError，不静默退回 suite。"""
+        with self.assertRaises(ValueError):
+            r06_tray.run_suite([], out_dir="unused", dry_run=True, mode="bogus")
+
+
+if __name__ == "__main__":
+    unittest.main()

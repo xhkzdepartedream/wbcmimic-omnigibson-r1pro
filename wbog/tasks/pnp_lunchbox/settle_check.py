@@ -7,7 +7,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw
-from wbog.runtime.sim.scene_probe import link_object_map, object_for_prim
+from wbog.runtime.sim.scene_probe import link_object_map, object_for_prim, query_aabb_overlaps
 from wbog.runtime.sim.trajectory_source import to_numpy
 
 STABILITY_LIN_MPS = 0.02
@@ -88,18 +88,8 @@ def _contact_objects(env: Any, obj: Any, mapping: dict[str, str]) -> list[str]:
 
 
 def _aabb_overlaps(target: Any, candidates: list[Any], margin: float = 1e-3) -> list[str]:
-    """返回与 target 的 AABB 三轴重叠超过 margin 的候选物体名。"""
-    tmin, tmax = to_numpy(target.aabb[0]), to_numpy(target.aabb[1])
-    overlaps = []
-    for obj in candidates:
-        try:
-            omin, omax = to_numpy(obj.aabb[0]), to_numpy(obj.aabb[1])
-        except Exception:  # noqa: BLE001
-            continue
-        overlap = np.minimum(tmax, omax) - np.maximum(tmin, omin)
-        if np.all(overlap > margin):
-            overlaps.append(obj.name)
-    return overlaps
+    """返回与 target 的 AABB 三轴重叠超过 margin 的候选物体名（薄转发到 scene_probe）。"""
+    return query_aabb_overlaps(target, candidates, margin_m=float(margin))
 
 
 def _robot_signature(robot: Any) -> dict[str, np.ndarray]:

@@ -37,6 +37,13 @@ from wbog.core.geometry.rigid_transforms import (
     rotation_z,
     upright_tilt_deg,
 )
+from wbog.core.geometry.random_init import (
+    BaseSamplingSpec,
+    ObjectSamplingSpec,
+    SurfaceRegion,
+    rotated_yaw_quaternion_xyzw,
+    sample_random_init_suite,
+)
 from wbog.data.storage.json_files import write_json
 from wbog.runtime.sim.environment import (
     build_l3_environment_config,
@@ -50,6 +57,7 @@ from wbog.runtime.sim.scene_probe import (
     aabb_min_max,
     apply_base_perturbation as _apply_base_perturbation_common,
     scene_object_by_name,
+    settle_object_pose,
 )
 from wbog.runtime.sim.trajectory_source import (
     DecodedSourcePath,
@@ -83,6 +91,30 @@ MAX_BASE_YAW_DEG = 6.0
 BASE_INIT_TOL_M = 0.05
 BASE_INIT_TOL_DEG = 2.0
 FULL_WINDOW = ((0, 10**6),)
+DEFAULT_RANDOM_COUNT = 12
+"""``--mode random`` 默认样本数。"""
+DEFAULT_PICK_YAW_DEG = 30.0
+"""物体偏航采样上界（度）：0 到该值的连续均匀区间。"""
+DEFAULT_BASE_DX_MAX = 0.06
+"""底盘 x 向采样半幅（米）。"""
+DEFAULT_BASE_DY_MAX = 0.06
+"""底盘 y 向采样半幅（米）。"""
+DEFAULT_BASE_DYAW_DEG = 5.0
+"""底盘偏航采样半幅（度）。"""
+DRY_RUN_CUP_SURFACE = SurfaceRegion(CUP_COUNTER_NAME, (-2.40, 5.45), (-2.00, 5.95), 0.8922)
+"""``--dry-run`` 自检用近似备餐台顶面：高度取自实测 ``top_z = 0.8922 m``，
+xy 范围为离线占位近似（真跑一律从场景 AABB 读取，不参与任何落盘结论）。"""
+DRY_RUN_TRAY_SURFACE = SurfaceRegion(TRAY_NAME, (-2.336, 5.792), (-2.029, 6.229), 0.9074, TRAY_MARGIN_M)
+"""``--dry-run`` 自检用托盘顶面：xy 取自既有单测里锁定的实测托盘 AABB。"""
+DRY_RUN_SOURCE_START_XY = (-2.20, 5.60)
+"""``--dry-run`` 自检用杯子起点参考点（离线占位近似，真跑用源路径第 0 帧）。"""
+DRY_RUN_PLACE_REFERENCE_XY = (-2.15, 5.95)
+"""``--dry-run`` 自检用落点位移参考原点（离线占位近似，真跑用源路径终态）。"""
+DRY_RUN_BASE_POSE = np.array([[1.0, 0.0, 0.0, -1.50],
+                              [0.0, 1.0, 0.0, 5.70],
+                              [0.0, 0.0, 1.0, 0.0],
+                              [0.0, 0.0, 0.0, 1.0]], dtype=np.float64)
+"""``--dry-run`` 自检用底盘参考位姿：x 取自实测「底盘紧贴橱柜前缘 ``x ≈ -1.50 m``」。"""
 
 #: 备餐台 ``bottom_cabinet_slgzfc_0`` 安全区内杯子起点偏移（避开旁侧 ``carry_cup_0`` 与台面边缘）。
 PICK_DELTAS: tuple[tuple[str, tuple[float, float, float]], ...] = (
@@ -353,6 +385,115 @@ def build_execution_config(
     )
 
 
+def _random_specs(
+    *,
+    cup_surface: SurfaceRegion,
+    tray_surface: SurfaceRegion,
+    keep_out_boxes: Sequence[Any],
+    source_start_xy: Sequence[float],
+    source_base_pose: Sequence[Sequence[float]],
+    pick_yaw_deg: float = DEFAULT_PICK_YAW_DEG,
+    base_dx_max: float = DEFAULT_BASE_DX_MAX,
+    base_dy_max: float = DEFAULT_BASE_DY_MAX,
+    base_dyaw_deg: float = DEFAULT_BASE_DYAW_DEG,
+) -> dict[str, Any]:
+    """把实测几何装配成随机初态采样规格（起点/落点/底盘三组）。
+
+    输入: cup_surface 备餐台顶面、tray_surface 托盘顶面、keep_out_boxes 需避开的相邻物体
+        二维 AABB、source_start_xy 源起点平面坐标、source_base_pose 源底盘位姿 (4,4)、
+        pick_yaw_deg 偏航采样上界、base_dx_max/base_dy_max/base_dyaw_deg 底盘采样半幅。
+    输出: ``{"pick"/"place"/"base"}`` 三份采样规格字典。
+    失败行为: 区间非法时由采样层抛 ``ValueError``。
+    """
+    half_xy = tuple(float(item) for item in CUP_HALF_EXTENTS_M)
+    pick_spec = ObjectSamplingSpec(
+        name=CUP_NAME,
+        surfaces=(cup_surface,),
+        half_xy=half_xy,
+        yaw_range_deg=(0.0, float(pick_yaw_deg)),
+        keep_out_boxes=tuple(keep_out_boxes),
+        reference_xy=(float(source_start_xy[0]), float(source_start_xy[1])),
+        min_shift_m=0.0,
+        max_shift_m=MAX_PICK_SHIFT_M,
+        required_supports=(cup_surface.name,),
+    )
+    place_spec = ObjectSamplingSpec(
+        name=f"{TRAY_NAME}_place",
+        surfaces=(tray_surface,),
+        half_xy=(half_xy[0], half_xy[1]),
+        required_supports=(tray_surface.name,),
+    )
+    base_spec = BaseSamplingSpec(
+        reference_pose=np.asarray(source_base_pose, dtype=np.float64),
+        dx_range=(-abs(float(base_dx_max)), abs(float(base_dx_max))),
+        dy_range=(-abs(float(base_dy_max)), abs(float(base_dy_max))),
+        dyaw_deg_range=(-abs(float(base_dyaw_deg)), abs(float(base_dyaw_deg))),
+        base_radius_m=0.40,
+        clearance_m=0.03,
+        face_tol_deg=abs(float(base_dyaw_deg)),
+    )
+    return {"pick": pick_spec, "place": place_spec, "base": base_spec}
+
+
+def _dry_run_specs(
+    *,
+    pick_yaw_deg: float = DEFAULT_PICK_YAW_DEG,
+    base_dx_max: float = DEFAULT_BASE_DX_MAX,
+    base_dy_max: float = DEFAULT_BASE_DY_MAX,
+    base_dyaw_deg: float = DEFAULT_BASE_DYAW_DEG,
+) -> dict[str, Any]:
+    """用 ``DRY_RUN_*`` 近似几何装配离线自检采样规格（不建仿真、不读录制）。"""
+    return _random_specs(
+        cup_surface=DRY_RUN_CUP_SURFACE,
+        tray_surface=DRY_RUN_TRAY_SURFACE,
+        keep_out_boxes=(),
+        source_start_xy=DRY_RUN_SOURCE_START_XY,
+        source_base_pose=DRY_RUN_BASE_POSE,
+        pick_yaw_deg=pick_yaw_deg,
+        base_dx_max=base_dx_max,
+        base_dy_max=base_dy_max,
+        base_dyaw_deg=base_dyaw_deg,
+    )
+
+
+def _cup_keep_out_boxes(other_cup_box: tuple[np.ndarray, np.ndarray] | None) -> tuple[Any, ...]:
+    """把旁侧水杯的 AABB 按杯子半宽加余量膨胀成落点避让框。
+
+    输入: other_cup_box: ``(min_xyz, max_xyz)`` 或 ``None``。
+    输出: 单元素元组（元素为 ``(min_xy, max_xy)``）或空元组。
+    """
+    if other_cup_box is None:
+        return ()
+    low, high = other_cup_box
+    pad = np.asarray(CUP_HALF_EXTENTS_M[:2], dtype=np.float64) + 0.02
+    return ((tuple(float(v) for v in low[:2] - pad),
+             tuple(float(v) for v in high[:2] + pad)),)
+
+
+def _dry_run_random_proposals(
+    *,
+    seed: int = 0,
+    count: int = DEFAULT_RANDOM_COUNT,
+    pick_yaw_deg: float = DEFAULT_PICK_YAW_DEG,
+    base_dx_max: float = DEFAULT_BASE_DX_MAX,
+    base_dy_max: float = DEFAULT_BASE_DY_MAX,
+    base_dyaw_deg: float = DEFAULT_BASE_DYAW_DEG,
+) -> list[Any]:
+    """纯离线生成随机样本（不建仿真、不读录制），供 ``--mode random --dry-run`` 自检。"""
+    specs = _dry_run_specs(
+        pick_yaw_deg=pick_yaw_deg, base_dx_max=base_dx_max,
+        base_dy_max=base_dy_max, base_dyaw_deg=base_dyaw_deg)
+    return sample_random_init_suite(
+        np.random.default_rng(int(seed)),
+        count=int(count),
+        pick_spec=specs["pick"],
+        place_spec=specs["place"],
+        place_reference_xy=DRY_RUN_PLACE_REFERENCE_XY,
+        base_spec=specs["base"],
+        tag_prefix="rand",
+    )
+
+
 def _measure_post_run_metrics(
     cup: Any,
     tray: Any,
@@ -417,10 +558,33 @@ def run_suite(
     camera: str = "none",
     save_all_frames: bool = False,
     dry_run: bool = False,
+    mode: str = "suite",
+    count: int = DEFAULT_RANDOM_COUNT,
+    seed: int = 0,
+    pick_yaw_deg: float = DEFAULT_PICK_YAW_DEG,
+    base_dx_max: float = DEFAULT_BASE_DX_MAX,
+    base_dy_max: float = DEFAULT_BASE_DY_MAX,
+    base_dyaw_deg: float = DEFAULT_BASE_DYAW_DEG,
 ) -> dict[str, Any]:
-    """在 R06 场景中执行零漂移解码、可选基线与三维扰动套件并落盘汇总。"""
+    """在 R06 场景中执行零漂移解码、可选基线与扰动套件（``suite``）或连续随机初态（``random``）。"""
+    if str(mode) not in ("suite", "random"):
+        raise ValueError("mode 只能是 suite 或 random")
     if dry_run:
+        if str(mode) == "random":
+            proposals = _dry_run_random_proposals(
+                seed=seed, count=count, pick_yaw_deg=pick_yaw_deg,
+                base_dx_max=base_dx_max, base_dy_max=base_dy_max, base_dyaw_deg=base_dyaw_deg)
+            return {
+                "mode": "random",
+                "dry_run": True,
+                "count": int(count),
+                "window": [int(start_frame), int(end_frame)],
+                "with_baseline": bool(with_baseline),
+                "samples": [item.summary() for item in proposals],
+                "tracks": [],
+            }
         return {
+            "mode": "suite",
             "dry_run": True,
             "window": [int(start_frame), int(end_frame)],
             "with_baseline": bool(with_baseline),
@@ -529,28 +693,21 @@ def run_suite(
         summary["tray_box_xy"] = [[float(tray_low[0]), float(tray_low[1])],
                                   [float(tray_high[0]), float(tray_high[1])]]
 
-        def _execute_one(tag: str, pick_delta: Sequence[float], place_delta: Sequence[float],
-                         base_delta: Sequence[float], meta: dict[str, Any]) -> dict[str, Any]:
+        def _execute_track(tag: str, pick_init: dict[str, Any], place_delta: Sequence[float],
+                           base_delta: Sequence[float], meta: dict[str, Any]) -> dict[str, Any]:
+            """在已就位的物体初态上施加底盘扰动、执行 WBC 并落盘单轨记录。"""
             track_dir = os.path.join(out_dir, tag)
             os.makedirs(track_dir, exist_ok=True)
-            session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
-            applied_pick, pick_scale = fit_delta_in_box(
-                pick_delta, source_start_pose[:2, 3], cup_counter_low, cup_counter_high,
-                keep_margin_m=0.05)
-            applied_place, place_scale = fit_delta_in_box(
-                place_delta, source_end_pos[:2], tray_low, tray_high, keep_margin_m=TRAY_MARGIN_M)
-            pick_init = _apply_cup_pick_perturbation(
-                session.og, env, cup, source_start_pose, applied_pick)
             base_init = _apply_base_perturbation(runtime, source, base_delta)
             if cameras:
                 flush_render_pipeline(session.og)
+            applied_place, place_scale = fit_delta_in_box(
+                place_delta, source_end_pos[:2], tray_low, tray_high, keep_margin_m=TRAY_MARGIN_M)
             record: dict[str, Any] = {
                 "tag": tag,
                 "active_arm": str(active_arm),
                 "close_start": (None if source.close_start is None else int(source.close_start)),
                 "track": meta,
-                "pick_delta_applied_m": applied_pick.tolist(),
-                "pick_delta_scale": pick_scale,
                 "place_delta_applied_m": applied_place.tolist(),
                 "place_delta_scale": place_scale,
                 "pick_init": {k: v for k, v in pick_init.items() if k != "pose"},
@@ -584,6 +741,78 @@ def run_suite(
             write_json(os.path.join(track_dir, "record.json"), record)
             return record
 
+        def _execute_one(tag: str, pick_delta: Sequence[float], place_delta: Sequence[float],
+                         base_delta: Sequence[float], meta: dict[str, Any]) -> dict[str, Any]:
+            """套装模式单轨：先把杯子按 ``pick_delta`` 平移沉降，再交给 ``_execute_track``。"""
+            session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
+            applied_pick, pick_scale = fit_delta_in_box(
+                pick_delta, source_start_pose[:2, 3], cup_counter_low, cup_counter_high,
+                keep_margin_m=0.05)
+            pick_init = _apply_cup_pick_perturbation(
+                session.og, env, cup, source_start_pose, applied_pick)
+            record = _execute_track(tag, pick_init, place_delta, base_delta, meta)
+            record.update(pick_delta_applied_m=applied_pick.tolist(), pick_delta_scale=pick_scale)
+            return record
+
+        def _execute_random(proposal: Any) -> dict[str, Any]:
+            """随机模式单轨：按样本瞬移+旋转杯子、四阶段落定校验，再交给 ``_execute_track``。"""
+            session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
+            base_orn = to_numpy(cup.get_orientation())
+            target_orn = rotated_yaw_quaternion_xyzw(proposal.pick_yaw_deg, base_orn)
+            pick_init = settle_object_pose(
+                session.og, env, cup,
+                np.array([float(proposal.pick_xy[0]), float(proposal.pick_xy[1]),
+                          float(proposal.pick_z)], dtype=np.float64),
+                target_orn,
+                settle_steps=CUP_SETTLE_STEPS,
+                allowed_supports=(CUP_COUNTER_NAME,),
+                required_supports=tuple(proposal.required_supports),
+                max_tilt_deg=CUP_TILT_PASS_DEG,
+                max_slide_m=0.05,
+            )
+            return _execute_track(
+                proposal.tag, pick_init, proposal.place_delta_m, proposal.base_delta_xy_yaw,
+                proposal.summary())
+
+        if str(mode) == "random":
+            specs = _random_specs(
+                cup_surface=SurfaceRegion(CUP_COUNTER_NAME, tuple(float(v) for v in cup_counter_low[:2]),
+                                          tuple(float(v) for v in cup_counter_high[:2]),
+                                          float(cup_counter_high[2])),
+                tray_surface=SurfaceRegion(TRAY_NAME, tuple(float(v) for v in tray_low[:2]),
+                                            tuple(float(v) for v in tray_high[:2]),
+                                            float(tray_high[2]), TRAY_MARGIN_M),
+                keep_out_boxes=_cup_keep_out_boxes(aabb_min_max(other_cup.aabb)),
+                source_start_xy=source_start_pose[:2, 3],
+                source_base_pose=np.asarray(source.base_pose, dtype=np.float64)[0],
+                pick_yaw_deg=pick_yaw_deg,
+                base_dx_max=base_dx_max,
+                base_dy_max=base_dy_max,
+                base_dyaw_deg=base_dyaw_deg,
+            )
+            proposals = sample_random_init_suite(
+                np.random.default_rng(int(seed)),
+                count=int(count),
+                pick_spec=specs["pick"],
+                place_spec=specs["place"],
+                place_reference_xy=source_end_pos[:2],
+                base_spec=specs["base"],
+                obstacles_2d=list(execution.base_obstacles or ()),
+                tag_prefix="rand",
+            )
+            summary["mode"] = "random"
+            summary["random"] = {
+                "count": int(count),
+                "seed": int(seed),
+                "pick_yaw_deg_max": float(pick_yaw_deg),
+                "samples": [item.summary() for item in proposals],
+            }
+            for proposal in proposals:
+                summary["tracks"].append(_execute_random(proposal))
+            write_json(os.path.join(out_dir, "r06_suite.json"), summary)
+            return summary
+
+        summary["mode"] = "suite"
         if with_baseline:
             summary["baseline_wbc"] = _execute_one(
                 "baseline_wbc", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0),
@@ -616,7 +845,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--qp-config", default=DEFAULT_QP_CONFIG, help="QP 覆盖 YAML 路径")
     parser.add_argument("--active-arm", default="left", choices=("left", "right"))
     parser.add_argument("--camera", default="none", help="回放相机：none / base / center / world")
-    parser.add_argument("--dry-run", action="store_true", help="只打印扰动套件不建仿真")
+    parser.add_argument("--dry-run", action="store_true", help="只打印扰动套件或随机样本不建仿真")
+    parser.add_argument("--mode", default="suite", choices=("suite", "random"),
+                        help="suite=确定性扰动套件（默认，旧用法逐位一致）；random=连续随机初态")
+    parser.add_argument("--count", type=int, default=DEFAULT_RANDOM_COUNT,
+                        help=f"--mode random 的样本数（默认 {DEFAULT_RANDOM_COUNT}）")
+    parser.add_argument("--pick-yaw-deg", type=float, default=DEFAULT_PICK_YAW_DEG,
+                        help=f"物体偏航采样上界（度，默认 {DEFAULT_PICK_YAW_DEG}）")
+    parser.add_argument("--base-dx-max", type=float, default=DEFAULT_BASE_DX_MAX,
+                        help=f"底盘 x 向采样半幅（米，默认 {DEFAULT_BASE_DX_MAX}）")
+    parser.add_argument("--base-dy-max", type=float, default=DEFAULT_BASE_DY_MAX,
+                        help=f"底盘 y 向采样半幅（米，默认 {DEFAULT_BASE_DY_MAX}）")
+    parser.add_argument("--base-dyaw-deg", type=float, default=DEFAULT_BASE_DYAW_DEG,
+                        help=f"底盘偏航采样半幅（度，默认 {DEFAULT_BASE_DYAW_DEG}）")
     from wbog.tasks.task_registry import add_shared_execution_arguments
 
     add_shared_execution_arguments(parser, task_side=True)
@@ -624,10 +865,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """命令行入口：解析参数、筛选扰动套件并执行。"""
+    """命令行入口：解析参数、筛选扰动套件（或随机样本）并执行。"""
     args, _extra = build_parser().parse_known_args(list(argv or []))
+    mode = str(args.mode)
     suite = build_r06_perturbation_suite(args.seed)
-    if args.baseline_only:
+    if mode == "random":
+        suite = []
+    elif args.baseline_only:
         suite = []
     elif args.tags:
         wanted = [tag.strip() for tag in str(args.tags).split(",") if tag.strip()]
@@ -636,6 +880,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise SystemExit(f"没有匹配的 R06 扰动标签: {args.tags}")
     elif not args.all:
         suite = suite[:1]
+    with_baseline = bool(not args.skip_baseline and mode == "suite")
     result = run_suite(
         suite,
         out_dir=args.out,
@@ -645,17 +890,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         end_frame=args.end_frame,
         qp_config=args.qp_config,
         active_arm=args.active_arm,
-        with_baseline=not args.skip_baseline,
+        with_baseline=with_baseline,
         camera=args.camera,
         save_all_frames=bool(args.save_all_frames),
         dry_run=args.dry_run,
+        mode=mode,
+        count=int(args.count),
+        seed=int(args.seed),
+        pick_yaw_deg=float(args.pick_yaw_deg),
+        base_dx_max=float(args.base_dx_max),
+        base_dy_max=float(args.base_dy_max),
+        base_dyaw_deg=float(args.base_dyaw_deg),
     )
-    print(json.dumps({
+    payload: dict[str, Any] = {
         "out": args.out,
+        "mode": mode,
         "tracks": len(result["tracks"]),
-        "with_baseline": not args.skip_baseline,
+        "with_baseline": with_baseline,
         "dry_run": bool(result.get("dry_run")),
-    }, ensure_ascii=False))
+    }
+    if result.get("samples") is not None:
+        payload["samples"] = len(result["samples"])
+        if result.get("dry_run"):
+            payload["sample_summaries"] = list(result["samples"])
+    print(json.dumps(payload, ensure_ascii=False))
     return 0
 
 
