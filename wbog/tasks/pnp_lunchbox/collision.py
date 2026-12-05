@@ -143,18 +143,24 @@ def _load_record(run_dir: str, override: Mapping[str, Any] | None) -> dict[str, 
     wbc = record.get("wbc") if isinstance(record.get("wbc"), dict) else {}
     timing = record.get("timing") if isinstance(record.get("timing"), dict) else {}
 
-    # 逐键取值：显式覆盖 > 顶层 > wbc > timing；close_start 再回退 source_path。
+    # 逐键取值：显式覆盖 > 顶层 > wbc > timing；close_start 再回退同目录或父目录 source_path。
     resolved: dict[str, Any] = {}
     close = (override or {}).get("close_start")
     if close is None:
         close = record.get("close_start")
     if close is None:
-        source_path = os.path.join(run_dir, "source_path.npz")
-        if os.path.isfile(source_path):
-            with np.load(source_path) as loaded_npz:
-                if "close_start" in loaded_npz:
-                    close = loaded_npz["close_start"].item()
-    if close is None and wbc.get("start_index") is not None:
+        for candidate in (
+            os.path.join(run_dir, "source_path.npz"),
+            os.path.join(os.path.dirname(os.path.abspath(run_dir)), "source_path.npz"),
+        ):
+            if os.path.isfile(candidate):
+                with np.load(candidate) as loaded_npz:
+                    if "close_start" in loaded_npz:
+                        close = loaded_npz["close_start"].item()
+                        break
+    # 仅在跳过接近段（start_index > 0）的老 PnP 候选上用 start_index 回退；start_index==0 时
+    # 绝不能把它当成 close_start=0，否则 stage1 会空窗（evaluated=False）。
+    if close is None and wbc.get("start_index") is not None and int(wbc["start_index"]) > 0:
         close = wbc["start_index"]
     resolved["close_start"] = close
     for key, timing_key in (("grasp_step", "candidate_grasp_step"),

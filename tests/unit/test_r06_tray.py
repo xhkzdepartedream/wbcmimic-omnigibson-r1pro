@@ -85,6 +85,26 @@ class R06RegistrationAndCliTest(unittest.TestCase):
             self.assertEqual(_resolve_active_gripper_parts(str(run_dir), None), ("left_gripper",))
             self.assertEqual(_resolve_active_gripper_parts(str(run_dir), "right"), ("right_gripper",))
 
+    def test_collision_load_record_does_not_treat_zero_start_index_as_close_start(self):
+        """从第 0 帧重放接近段的 L3 运行不应把 start_index=0 误当 close_start=0 导致 stage1 空窗。"""
+        from wbog.tasks.pnp_lunchbox.collision import _load_record
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            track_dir = root / "baseline_wbc"
+            track_dir.mkdir()
+            (track_dir / "record.json").write_text(
+                json.dumps({"wbc": {"start_index": 0, "grasp_step": 323, "release_step": 725}}),
+                encoding="utf-8",
+            )
+            # 无 source_path.npz 时应保持 close_start=None（交由 _phase_indices 按 grasp-10 兜底）
+            rec_no_src = _load_record(str(track_dir), None)
+            self.assertIsNone(rec_no_src["close_start"])
+            # 父目录有 source_path.npz 时自动回退读取真实 close_start=311
+            np.savez(root / "source_path.npz", close_start=np.array(311))
+            rec_with_src = _load_record(str(track_dir), None)
+            self.assertEqual(rec_with_src["close_start"], 311)
+
 
 if __name__ == "__main__":
     unittest.main()

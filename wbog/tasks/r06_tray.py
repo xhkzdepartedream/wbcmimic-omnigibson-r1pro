@@ -650,6 +650,7 @@ def run_suite(
             record: dict[str, Any] = {
                 "tag": tag,
                 "active_arm": str(active_arm),
+                "close_start": (None if source.close_start is None else int(source.close_start)),
                 "track": meta,
                 "pick_delta_applied_m": applied_pick.tolist(),
                 "pick_delta_scale": pick_scale,
