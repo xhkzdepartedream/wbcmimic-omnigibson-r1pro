@@ -1,14 +1,16 @@
 """URDF 关节解析与串联链运动学。
 
 本模块把 URDF 的 joint 元素解析成纯数据关节对象，并提供从 root_link 到目标 link
-的串联链正向运动学与几何雅可比。它只依赖标准库与 NumPy，不导入 OmniGibson，也不理解
-R1Pro 的受控轴编号；这些职责分别属于 r1pro_kinematics 与 control 层。
+的串联链正向运动学与几何雅可比。它依赖标准库、NumPy 与 scipy 的 ``Rotation``
+（欧拉角与轴角→旋转矩阵统一走 scipy，不手写 Rodrigues），不导入 OmniGibson 与 torch，
+也不理解 R1Pro 的受控轴编号；这些职责分别属于 r1pro_kinematics 与 control 层。
 """
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 MOVABLE = ("revolute", "continuous", "prismatic")
 LIMITED = ("revolute", "prismatic")
@@ -29,13 +31,7 @@ def _rpy_to_mat(rpy):
     失败行为: rpy 元素不足三个或不可转 float 时抛 ValueError 或 IndexError。
     """
     r, p, y = [float(v) for v in rpy]
-    cr, sr = np.cos(r), np.sin(r)
-    cp, sp = np.cos(p), np.sin(p)
-    cy, sy = np.cos(y), np.sin(y)
-    Rx = np.array([[1, 0, 0], [0, cr, -sr], [0, sr, cr]])
-    Ry = np.array([[cp, 0, sp], [0, 1, 0], [-sp, 0, cp]])
-    Rz = np.array([[cy, -sy, 0], [sy, cy, 0], [0, 0, 1]])
-    return Rz @ Ry @ Rx
+    return Rotation.from_euler("xyz", [r, p, y]).as_matrix()
 
 
 def _axis_angle_mat(axis, theta):
@@ -48,9 +44,7 @@ def _axis_angle_mat(axis, theta):
     n = np.linalg.norm(a)
     if n == 0:
         return np.eye(3)
-    a = a / n
-    K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
-    return np.eye(3) + np.sin(theta) * K + (1 - np.cos(theta)) * (K @ K)
+    return Rotation.from_rotvec(a / n * float(theta)).as_matrix()
 
 
 class UrdfJoint:

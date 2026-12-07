@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-07T03:58:48Z",
+  "updated_at": "2026-12-07T04:11:36Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "afd10dd6956bc97ba1abd996ddc1175d37415a3b0722997a0ccb6f56e79ac5cd",
-      "size": 27301,
-      "normalized_sha256": "afd10dd6956bc97ba1abd996ddc1175d37415a3b0722997a0ccb6f56e79ac5cd"
+      "sha256": "eb1ad72ca1f73a997a764b8e4c703031a0161acaf8dd93518dabc45d934c0daa",
+      "size": 28240,
+      "normalized_sha256": "eb1ad72ca1f73a997a764b8e4c703031a0161acaf8dd93518dabc45d934c0daa"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -389,9 +389,9 @@
     },
     "wbog/core/geometry/oriented_boxes.py": {
       "role": "index",
-      "sha256": "7c9da12f3cdaee0ddde8a405eedb376a7028311188c922bfbd1dec29d2c262b3",
-      "size": 8033,
-      "normalized_sha256": "7c9da12f3cdaee0ddde8a405eedb376a7028311188c922bfbd1dec29d2c262b3"
+      "sha256": "5592f639798752dd3ddb95b0fbf8db0b6ab7c05b264de4bc0bb5f92b45838287",
+      "size": 8055,
+      "normalized_sha256": "5592f639798752dd3ddb95b0fbf8db0b6ab7c05b264de4bc0bb5f92b45838287"
     },
     "wbog/core/geometry/planar_clearance.py": {
       "role": "index",
@@ -401,15 +401,15 @@
     },
     "wbog/core/geometry/random_init.py": {
       "role": "index",
-      "sha256": "5ae8e136d5468cca522f073bf46b35db6e82df073b85c7a287f9faa78e9c353d",
-      "size": 23699,
-      "normalized_sha256": "5ae8e136d5468cca522f073bf46b35db6e82df073b85c7a287f9faa78e9c353d"
+      "sha256": "6e1fafb5bc6f9832322ef57b667e8b43a9bfb84d73966f5ca3b2493acb60cb00",
+      "size": 25401,
+      "normalized_sha256": "6e1fafb5bc6f9832322ef57b667e8b43a9bfb84d73966f5ca3b2493acb60cb00"
     },
     "wbog/core/geometry/rigid_transforms.py": {
       "role": "index",
-      "sha256": "6db591124c720cc16cd28d94d7cfdccd5e7d608d62d913d5ef5e0efd58a5d629",
-      "size": 15718,
-      "normalized_sha256": "6db591124c720cc16cd28d94d7cfdccd5e7d608d62d913d5ef5e0efd58a5d629"
+      "sha256": "f72c7cac3b15bb2d44fdb10435c3a5c503cc6222ff128826987393e4e7969ea6",
+      "size": 14053,
+      "normalized_sha256": "f72c7cac3b15bb2d44fdb10435c3a5c503cc6222ff128826987393e4e7969ea6"
     },
     "wbog/core/geometry/spatial_clearance.py": {
       "role": "index",
@@ -491,9 +491,9 @@
     },
     "wbog/data/media/rgb_video_export.py": {
       "role": "index",
-      "sha256": "84393885f9f99a3b93c93199756d172f1356262217cbcb3d1e4b14995ce1da91",
-      "size": 11932,
-      "normalized_sha256": "84393885f9f99a3b93c93199756d172f1356262217cbcb3d1e4b14995ce1da91"
+      "sha256": "21cb42c70269b553b038985a62c3d6f574cbc27a842f19477128284bb0a9a9fe",
+      "size": 14313,
+      "normalized_sha256": "21cb42c70269b553b038985a62c3d6f574cbc27a842f19477128284bb0a9a9fe"
     },
     "wbog/data/processing/__init__.py": {
       "role": "index",
@@ -557,9 +557,9 @@
     },
     "wbog/data/storage/vla_dataset_export.py": {
       "role": "index",
-      "sha256": "2c888832e94b7262e8e4a1a2b551ffa0831e55aba8d9c9935ab8bbcb26855a79",
-      "size": 21889,
-      "normalized_sha256": "2c888832e94b7262e8e4a1a2b551ffa0831e55aba8d9c9935ab8bbcb26855a79"
+      "sha256": "14fc4e24889c0badd5490bef507e4060f3c209f112fe8256352aa427663b684c",
+      "size": 19682,
+      "normalized_sha256": "14fc4e24889c0badd5490bef507e4060f3c209f112fe8256352aa427663b684c"
     },
     "wbog/evaluation/__init__.py": {
       "role": "index",
@@ -857,9 +857,9 @@
     },
     "wbog/runtime/robots/urdf_kinematics.py": {
       "role": "index",
-      "sha256": "b7564ea1e030a0141156efd9c89b4498cbed5c25c28c03fe5b19550cb8356100",
-      "size": 12479,
-      "normalized_sha256": "b7564ea1e030a0141156efd9c89b4498cbed5c25c28c03fe5b19550cb8356100"
+      "sha256": "ad60c81f8acdfdf1a2193f6fc967b7f4843848480524f93fe4a4ef796c311992",
+      "size": 12302,
+      "normalized_sha256": "ad60c81f8acdfdf1a2193f6fc967b7f4843848480524f93fe4a4ef796c311992"
     },
     "wbog/runtime/sim/__init__.py": {
       "role": "index",
@@ -935,9 +935,9 @@
     },
     "wbog/runtime/sim/scene_probe.py": {
       "role": "index",
-      "sha256": "488cc22427a934c1a8099558eca4445603170d0d64ff212c8a31b841375d3cf0",
-      "size": 34588,
-      "normalized_sha256": "488cc22427a934c1a8099558eca4445603170d0d64ff212c8a31b841375d3cf0"
+      "sha256": "32ebd645be00e8d00e5344d5f69474243a47c397a5deae05a3def21b5810d543",
+      "size": 38246,
+      "normalized_sha256": "32ebd645be00e8d00e5344d5f69474243a47c397a5deae05a3def21b5810d543"
     },
     "wbog/runtime/sim/trajectory_source.py": {
       "role": "index",
@@ -1079,9 +1079,9 @@
     },
     "wbog/tasks/pnp_lunchbox/README.md": {
       "role": "index",
-      "sha256": "6a07f73bae37c686cc82a9c19bbd6a2c100e4656164df30838ab0576ce765ee7",
-      "size": 6794,
-      "normalized_sha256": "6a07f73bae37c686cc82a9c19bbd6a2c100e4656164df30838ab0576ce765ee7"
+      "sha256": "1f2d46b901bb0e5706d5daa88b752328d8cbd7cd24c079e7f868c20fa00dd2a1",
+      "size": 7038,
+      "normalized_sha256": "1f2d46b901bb0e5706d5daa88b752328d8cbd7cd24c079e7f868c20fa00dd2a1"
     },
     "wbog/tasks/pnp_lunchbox/__init__.py": {
       "role": "index",
@@ -1151,9 +1151,9 @@
     },
     "wbog/tasks/pnp_lunchbox/countertop_random.py": {
       "role": "index",
-      "sha256": "81f5e18adf7c922a6e3ec2af830d1fd5f6bc5ad62fbef7ee9742749105daad7b",
-      "size": 27802,
-      "normalized_sha256": "81f5e18adf7c922a6e3ec2af830d1fd5f6bc5ad62fbef7ee9742749105daad7b"
+      "sha256": "b4ee9bc04dec374b95ff76517bfcb49f197ec1d5db523c11338ed3d73f093954",
+      "size": 27885,
+      "normalized_sha256": "b4ee9bc04dec374b95ff76517bfcb49f197ec1d5db523c11338ed3d73f093954"
     },
     "wbog/tasks/pnp_lunchbox/env.py": {
       "role": "index",
@@ -1199,9 +1199,9 @@
     },
     "wbog/tasks/pnp_lunchbox/run_augmented.py": {
       "role": "index",
-      "sha256": "1a64323d987ca1df71f2af916df8150e6a148ff532db135f67d70ea79b2c7fc2",
-      "size": 31014,
-      "normalized_sha256": "1a64323d987ca1df71f2af916df8150e6a148ff532db135f67d70ea79b2c7fc2"
+      "sha256": "e5b5e5b50ee67bb611e9d31286a172a585ded07052eda14fd39f7cce0fb86412",
+      "size": 28774,
+      "normalized_sha256": "e5b5e5b50ee67bb611e9d31286a172a585ded07052eda14fd39f7cce0fb86412"
     },
     "wbog/tasks/pnp_lunchbox/screen.py": {
       "role": "index",
@@ -1217,9 +1217,9 @@
     },
     "wbog/tasks/pnp_lunchbox/settle_check.py": {
       "role": "index",
-      "sha256": "7dcb1164759bd1f885b0837210c7fc7d66fdafba5f53ceb1312a6735294d5586",
-      "size": 10329,
-      "normalized_sha256": "7dcb1164759bd1f885b0837210c7fc7d66fdafba5f53ceb1312a6735294d5586"
+      "sha256": "b9b0c535be3c9ec5ed90226d28941c96bd19c354c0b0c883626840be9e6cfc39",
+      "size": 5708,
+      "normalized_sha256": "b9b0c535be3c9ec5ed90226d28941c96bd19c354c0b0c883626840be9e6cfc39"
     },
     "wbog/tasks/pnp_lunchbox/setup/__init__.py": {
       "role": "index",
@@ -1259,21 +1259,21 @@
     },
     "wbog/tasks/r05_dishwasher.py": {
       "role": "index",
-      "sha256": "a5b7bf66d10eb73283c047338b5c9414d475661ada7244f246334786c9245e0f",
-      "size": 26288,
-      "normalized_sha256": "a5b7bf66d10eb73283c047338b5c9414d475661ada7244f246334786c9245e0f"
+      "sha256": "c4774bb9e93f5fc1831b887851584f912304b406c0ad85b5510538e50fa1938a",
+      "size": 26306,
+      "normalized_sha256": "c4774bb9e93f5fc1831b887851584f912304b406c0ad85b5510538e50fa1938a"
     },
     "wbog/tasks/r06_tray.py": {
       "role": "index",
-      "sha256": "b814e32f43cb9c9fe9f4bdf5a7024c64fe339d8cea5e76dbeff29c2065e3439d",
-      "size": 42100,
-      "normalized_sha256": "b814e32f43cb9c9fe9f4bdf5a7024c64fe339d8cea5e76dbeff29c2065e3439d"
+      "sha256": "762f849852a6bb66b8ea82a32764aceff5f599da33dc89313af0316c2a414976",
+      "size": 42190,
+      "normalized_sha256": "762f849852a6bb66b8ea82a32764aceff5f599da33dc89313af0316c2a414976"
     },
     "wbog/tasks/task_registry.py": {
       "role": "index",
-      "sha256": "8f0fde25fc5e3929b5c9ae4fb1aa87624ea1e84e79487fb4f3cb81e7ceaf76cd",
-      "size": 13759,
-      "normalized_sha256": "8f0fde25fc5e3929b5c9ae4fb1aa87624ea1e84e79487fb4f3cb81e7ceaf76cd"
+      "sha256": "a02a96b02bb803582cc90e19cd0c377703b109286cbea2817cbe8276e79a6780",
+      "size": 14778,
+      "normalized_sha256": "a02a96b02bb803582cc90e19cd0c377703b109286cbea2817cbe8276e79a6780"
     },
     "wbog/util.py": {
       "role": "index",

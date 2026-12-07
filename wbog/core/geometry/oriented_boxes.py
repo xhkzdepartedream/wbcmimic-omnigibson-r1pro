@@ -1,6 +1,7 @@
 """通用有向包围盒（OBB）几何：15 轴 SAT、扫掠相交、开口盒与批量 AABB 预筛。
 
-本模块只依赖标准库与 NumPy（位姿与向量校验来自同级 rigid_transforms），属于纯数学通用层，
+本模块只依赖标准库、NumPy 与 scipy（位姿与向量校验来自同级 rigid_transforms，
+轴角→旋转矩阵统一走 ``scipy.spatial.transform.Rotation``），属于纯数学通用层，
 不感知任何任务对象或仿真状态。函数按语义分段：构造 → 判定 → 扫掠 → 批量预筛，
 调用方负责传入世界系位姿与半尺寸。
 """
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 from typing import Mapping, Sequence
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from .rigid_transforms import (
     as_finite_vec3 as _as_vec3,
@@ -79,17 +81,13 @@ def obb_intersects(a: Obb, b: Obb, eps: float = 1e-9) -> bool:
 
 
 def _axis_angle_matrix(axis: np.ndarray, angle: float) -> np.ndarray:
-    """用罗德里格公式把单位轴与转角转成 3x3 旋转矩阵。"""
-    if abs(angle) < 1e-12:
-        return np.eye(3)
-    x, y, z = axis
-    kmat = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
-    return np.eye(3) + np.sin(angle) * kmat + (1.0 - np.cos(angle)) * (kmat @ kmat)
+    """把轴与转角转成 3x3 旋转矩阵（scipy 轴角映射，轴自动归一化，零轴得单位矩阵）。"""
+    return Rotation.from_rotvec(np.asarray(axis, dtype=np.float64) * float(angle)).as_matrix()
 
 
 def _interpolate_pose(pose_start: np.ndarray, pose_end: np.ndarray,
                       alpha: float) -> np.ndarray:
-    """在两个刚体变换间插值：平移线性、旋转用轴角 slerp，全程只用 NumPy。"""
+    """在两个刚体变换间插值：平移线性、旋转用轴角 slerp。"""
     start = _as_pose4(pose_start, "pose_start")
     end = _as_pose4(pose_end, "pose_end")
     result = start.copy()

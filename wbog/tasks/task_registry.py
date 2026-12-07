@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
@@ -87,6 +88,10 @@ SHARED_EXECUTION_OPTIONS: tuple[ExecutionOption, ...] = (
                     "开启关键连杆球体-3D AABB 避障；默认关闭", task_default=False, batch=True),
     ExecutionOption("arm_obstacle_radius_scale", "--arm-obstacle-radius-scale", "float",
                     "保护球半径乘数（薄障碍易穿透时可用 1.5-2.0）", task_default=1.0, batch=True),
+    ExecutionOption("arm_obstacle_influence_m", "--arm-obstacle-influence-m", "float",
+                    "球体避障激活距离（米）；默认 0.12", task_default=0.12),
+    ExecutionOption("arm_obstacle_gain", "--arm-obstacle-gain", "float",
+                    "球体避障速度屏障增益；默认 1.0", task_default=1.0),
     ExecutionOption("gate_wait_steps", "--gate-wait-steps", "int",
                     "关键路点到位门控最多等待步数；0 或未填均关闭", task_default=0, batch=True),
     ExecutionOption("no_track_left", "--no-track-left", "flag",
@@ -110,6 +115,19 @@ def add_shared_execution_arguments(parser: Any, *, task_side: bool = False) -> N
     """把共享执行开关按声明注册进给定解析器（通用入口与任务 runner 共用同一张表）。"""
     for option in SHARED_EXECUTION_OPTIONS:
         option.add_argument(parser, task_side=task_side)
+
+
+def warn_unknown_arguments(unknown: Sequence[str], *, task_id: str) -> None:
+    """对任务入口 ``parse_known_args`` 丢弃的未知参数向标准错误打印告警。
+
+    输入: unknown: 未被解析器消费的参数片段（可能为空）；task_id: 触发告警的任务标识。
+    输出: 无返回值；unknown 非空时在 stderr 打一行可定位的告警。
+    失败行为: 不抛异常，写入失败由 ``print`` 原样上抛。
+    """
+    if not unknown:
+        return
+    print(f"[warn] {task_id}: 忽略未识别参数（本任务不解析，请核对拼写或用 -- 透传给执行层）: "
+          + " ".join(unknown), file=sys.stderr)
 
 
 def shared_execution_arguments(args: Any) -> list[str]:

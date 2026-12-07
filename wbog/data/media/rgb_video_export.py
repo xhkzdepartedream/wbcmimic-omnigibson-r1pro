@@ -1,5 +1,7 @@
 """RGB 单帧保存与视频导出命令构造。
 
+``sanitize_rgb_frame`` 是全仓唯一的 ``(H,W,3) uint8`` 帧清洗实现，
+``wbog/data/storage/vla_dataset_export.py`` 只从本模块导入它。
 本模块承接旧 ``util.save_rgb`` 与旧 ``scripts/tools/export_video.py`` 的命令构造部分：
 ``save_rgb_frame`` 保存单帧；``build_rgb_video_export_command`` 只构造把抓到的帧按
 记录节奏编码成视频的 ffmpeg 参数列表，ffmpeg 执行仍留在 CLI。输入帧模式默认按首帧
@@ -14,46 +16,107 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 
+def sanitize_rgb_frame(
+    raw_frame: Any,
+    *,
+    expected_hw: tuple[int, int] | None = None,
+) -> Any:
+    """把一帧原始观测清洗成 ``(H, W, 3) uint8`` 的标准 RGB 图（全仓唯一实现）。
+
+    算法与依据:
+      · 观测可能带批次维 ``(1, H, W, 3)``、可能是 torch 张量、可能是 ``(H, W, 4)`` 的 RGBA；
+      · Alpha 通道一律剥离（落盘只存 RGB，不做透明度混合）；
+      · 浮点帧按值域判定：最大值 <= 1.001 视为 ``[0, 1]`` 归一化 float，乘 255 后转 uint8；
+      · 指定 ``expected_hw=(H, W)`` 时做硬校验，防止宽高写反时把竖屏帧静默落盘。
+    输入: raw_frame: ``np.ndarray``/torch 张量，形状 ``(H, W, C)`` 或 ``(1, H, W, C)``；
+        expected_hw: 可选的期望 ``(height, width)``。
+    输出: 连续内存的 ``(H, W, 3) uint8`` 数组（新副本）。
+    失败行为: 维度不在 2..4、通道数不在 1/3/4、尺寸非正或与 ``expected_hw`` 不符时抛 ``ValueError``。
+    """
+    import numpy as np
+
+    array = raw_frame.detach().cpu().numpy() if hasattr(raw_frame, "detach") else np.asarray(raw_frame)
+    while array.ndim > 3:
+        array = array[0]
+    if array.ndim == 2:
+        array = np.stack([array] * 3, axis=-1)
+    if array.ndim != 3:
+        raise ValueError(f"帧维度必须是 2 或 3（去掉批次维后），收到 {array.shape}")
+    height, width, channels = array.shape
+    if height <= 0 or width <= 0:
+        raise ValueError(f"帧尺寸必须为正，收到 {array.shape}")
+    if expected_hw is not None:
+        exp_h, exp_w = int(expected_hw[0]), int(expected_hw[1])
+        if (height, width) != (exp_h, exp_w):
+            raise ValueError(
+                f"帧尺寸不符：期望 (H, W)=({exp_h}, {exp_w})，实得 ({height}, {width})"
+            )
+    if channels == 1:
+        array = np.repeat(array, 3, axis=-1)
+    elif channels == 4:
+        array = array[..., :3]
+    elif channels != 3:
+        raise ValueError(f"帧通道数必须是 1/3/4，收到 {channels}")
+    if array.dtype != np.uint8:
+        array = np.nan_to_num(array)
+        if np.issubdtype(array.dtype, np.floating) and array.max() <= 1.001:
+            array = array * 255.0
+        array = np.clip(array, 0, 255).astype(np.uint8)
+    return np.ascontiguousarray(array)
+
+
 def save_rgb_frame(path: str | Path, rgb: Any) -> Path:
     """把一帧 RGB 图像写成图片文件。
 
     输入:
       · path: 目标图片路径。
-      · rgb: HxWx3 图像，uint8 或浮点值；浮点值按旧语义缩放到 0-255。
+      · rgb: HxWx3 图像，uint8 或浮点值；清洗与缩放统一交给 ``sanitize_rgb_frame``。
     输出: 返回写入的文件路径。
     失败行为: 图像尺寸非法或写入失败时向上抛出 ``ValueError`` 或 ``OSError``。
     """
-    import numpy as np
     from PIL import Image
 
-    array = np.asarray(rgb)
-    if array.dtype != np.uint8:
-        array = (
-            np.clip(array, 0.0, 1.0) * 255.0
-            if array.max() <= 1.001
-            else array
-        )
-        array = array.astype(np.uint8)
-    Image.fromarray(array).save(path, compress_level=1)
+    Image.fromarray(sanitize_rgb_frame(rgb)).save(path, compress_level=1)
     return Path(path)
 
 
 def _camera_rgb_frame(camera: Any) -> Any:
-    """从相机 ``get_obs()`` 中取出可直接保存的 HxWx3 RGB 数组。"""
-    import numpy as np
-
+    """从相机 ``get_obs()`` 中取出可直接保存的 HxWx3 uint8 RGB 数组。"""
     observation, _ = camera.get_obs()
     rgb = observation.get("rgb") if observation else None
     if rgb is None:
         rgb = next(iter(observation.values())) if observation else None
     if rgb is None:
         raise ValueError("empty obs")
-    array = np.asarray(rgb)
-    if array.ndim == 4:
-        array = array[0]
-    if array.ndim == 3 and array.shape[-1] == 4:
-        array = array[..., :3]
-    return array.copy()
+    return sanitize_rgb_frame(rgb)
+
+
+def _write_camera_frames(
+    run_dir: str | Path,
+    step: int,
+    cameras: Mapping[str, Any],
+    write: Callable[[Path, Any], None],
+) -> list[str]:
+    """逐机位取帧并交给 ``write`` 落盘（同步写盘与异步队列共用本内核）。
+
+    输入: run_dir: 运行目录；step: 已执行步数（文件名）；cameras: 机位名到传感器映射；
+        write: 接收 ``(path, array)`` 的落盘动作，抛异常即记为该机位失败。
+    输出: 失败描述列表，全部成功时为空。
+    失败行为: 单个机位取帧或落盘失败只记录错误，不中断其它机位。
+    """
+    errors: list[str] = []
+    for cam_name, camera in cameras.items():
+        try:
+            array = _camera_rgb_frame(camera)
+        except Exception as exc:  # noqa: BLE001 - 取帧失败必须可见
+            errors.append(f"step {step} {cam_name}: {exc!r}")
+            continue
+        path = Path(run_dir) / "frames" / cam_name / f"{step:05d}.png"
+        try:
+            write(path, array)
+        except Exception as exc:  # noqa: BLE001 - 落盘失败必须可见
+            errors.append(f"step {step} {cam_name}: {exc!r}")
+    return errors
 
 
 def save_camera_frames(
@@ -70,20 +133,11 @@ def save_camera_frames(
     输出: 返回取帧错误列表；全部成功时为空。
     失败行为: 单相机失败只记录错误，不中断其它相机。
     """
-    errors = []
-    for cam_name, camera in cameras.items():
-        try:
-            array = _camera_rgb_frame(camera)
-        except Exception as exc:  # noqa: BLE001 - 取帧失败必须可见
-            errors.append(f"step {step} {cam_name}: {exc!r}")
-            continue
-        path = Path(run_dir) / "frames" / cam_name / f"{step:05d}.png"
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            save_rgb_frame(path, array)
-        except Exception as exc:  # noqa: BLE001 - 写盘失败必须可见
-            errors.append(f"step {step} {cam_name}: {exc!r}")
-    return errors
+    def write(path: Path, array: Any) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save_rgb_frame(path, array)
+
+    return _write_camera_frames(run_dir, step, cameras, write)
 
 
 class AsyncFrameWriter:
@@ -171,19 +225,7 @@ def save_camera_frames_async(
     """
     if writer is None:
         return save_camera_frames(run_dir, step, cameras)
-    errors = []
-    for cam_name, camera in cameras.items():
-        try:
-            array = _camera_rgb_frame(camera)
-        except Exception as exc:  # noqa: BLE001 - 取帧失败必须可见
-            errors.append(f"step {step} {cam_name}: {exc!r}")
-            continue
-        path = Path(run_dir) / "frames" / cam_name / f"{step:05d}.png"
-        try:
-            writer.enqueue(path, array)
-        except Exception as exc:  # noqa: BLE001 - 后台失败必须可见
-            errors.append(f"step {step} {cam_name}: {exc!r}")
-    return errors
+    return _write_camera_frames(run_dir, step, cameras, writer.enqueue)
 
 
 class AsyncFrameSink:

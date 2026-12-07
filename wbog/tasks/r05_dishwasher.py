@@ -26,6 +26,10 @@ from typing import TYPE_CHECKING, Any, Sequence
 
 import numpy as np
 
+from wbog.tasks.task_registry import (
+    add_shared_execution_arguments,
+    warn_unknown_arguments,
+)
 from wbog.core.geometry.rigid_transforms import (
     aabb_xy_margin,
     fit_delta_in_box,
@@ -523,10 +527,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-npz", default=DEFAULT_SOURCE_NPZ, help="源路径 npz")
     parser.add_argument("--qp-config", default=DEFAULT_QP_CONFIG, help="QP 配置文件")
     parser.add_argument("--active-arm", default="right", choices=("left", "right"))
-    parser.add_argument("--camera", default="none", choices=("none", "base"))
     parser.add_argument("--dry-run", action="store_true", help="只打印方案不建仿真")
     # 通用入口会把跨任务执行开关一并透传过来，任务侧按共享表声明以维持参数契约。
-    from wbog.tasks.task_registry import add_shared_execution_arguments
 
     add_shared_execution_arguments(parser, task_side=True)
     return parser
@@ -539,7 +541,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     输出: 成功返回 0。
     失败行为: 参数非法时 ``argparse`` 退出；标签不存在时抛 ``SystemExit``。
     """
-    args, _extra = build_parser().parse_known_args(list(argv or []))
+    args, unknown = build_parser().parse_known_args(list(argv or []))
+    warn_unknown_arguments(unknown, task_id="r05_dishwasher")
     suite = build_r05_perturbation_suite(args.seed)
     if args.tags:
         wanted = [tag.strip() for tag in str(args.tags).split(",") if tag.strip()]

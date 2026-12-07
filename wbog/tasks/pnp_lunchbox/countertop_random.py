@@ -13,6 +13,12 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from wbog.core.geometry.random_init import (
+    SurfaceRegion,
+    _overlaps_box,
+    sample_weighted_region_xy,
+)
+
 
 @dataclass(frozen=True)
 class SurfaceZone:
@@ -42,6 +48,11 @@ class SurfaceZone:
         dy = max(0.0, self.y_max - self.y_min)
         return float(dx * dy)
 
+    def as_region(self) -> SurfaceRegion:
+        """转成核心采样基元的顶面描述（本类边界已扣半尺寸与余量，故余量取 0）。"""
+        return SurfaceRegion(
+            self.name, (self.x_min, self.y_min), (self.x_max, self.y_max), self.rest_z, 0.0)
+
     def to_dict(self) -> dict[str, Any]:
         """转为可 JSON 序列化的字典。"""
         return {
@@ -70,19 +81,6 @@ def _extract_objects_map(geometry: Mapping[str, Any]) -> dict[str, dict[str, Any
         if isinstance(info, Mapping) and "aabb_min" in info and "aabb_max" in info:
             merged[str(name)] = dict(info)
     return merged
-
-
-def _xy_overlaps_rect(
-    xy: np.ndarray,
-    half_xy: np.ndarray,
-    rect_min: np.ndarray,
-    rect_max: np.ndarray,
-    margin: float,
-) -> bool:
-    """判断以 `xy` 为中心、半尺寸 `half_xy` 的足迹是否与外扩 `margin` 的二维矩形相交。"""
-    lo = xy - half_xy - margin
-    hi = xy + half_xy + margin
-    return bool(lo[0] < rect_max[0] and hi[0] > rect_min[0] and lo[1] < rect_max[1] and hi[1] > rect_min[1])
 
 
 def _detect_tabletop_obstacles(
@@ -208,11 +206,11 @@ def _point_is_clear(
 ) -> bool:
     """检查候选中心在所属支撑面上是否避开障碍物、不骑跨抬高面台阶边且落在走廊可达半径内。"""
     for obs_min, obs_max in obstacles.values():
-        if _xy_overlaps_rect(xy, half_xy, obs_min, obs_max, obstacle_margin_m):
+        if _overlaps_box(xy, half_xy + obstacle_margin_m, (obs_min, obs_max)):
             return False
     if not zone.elevated:
         for _, elev_min, elev_max in elevated_rects:
-            if _xy_overlaps_rect(xy, half_xy, elev_min, elev_max, step_margin_m):
+            if _overlaps_box(xy, half_xy + step_margin_m, (elev_min, elev_max)):
                 return False
     if max_reach_from_aisle_m is not None and aisle_x is not None and aisle_y_range is not None:
         if _distance_to_aisle_segment(xy, aisle_x, aisle_y_range) > float(max_reach_from_aisle_m):
@@ -249,25 +247,25 @@ def _sample_point_in_zones(
                 y_min=y_lo, y_max=y_hi,
                 surface_z=zone.surface_z, rest_z=zone.rest_z, elevated=zone.elevated,
             ))
-    areas = np.array([z.area for z in active_zones], dtype=np.float64)
-    total_area = float(areas.sum())
-    if total_area <= 0.0:
-        return None
-    probs = areas / total_area
-    for _ in range(max_attempts):
-        zone = active_zones[int(rng.choice(len(active_zones), p=probs))]
-        xy = np.array([
-            rng.uniform(zone.x_min, zone.x_max),
-            rng.uniform(zone.y_min, zone.y_max),
-        ], dtype=np.float64)
-        if _point_is_clear(
-            xy, zone, half_xy, obstacles, elevated_rects,
+    # 本文件的区域边界已扣过半尺寸与余量，故 margin_m=0 且不再传 half_xy：
+    # 面积加权与拒绝循环复用 core.geometry.random_init 的同一实现。
+    regions = [zone.as_region() for zone in active_zones]
+    zone_of = {id(region): zone for region, zone in zip(regions, active_zones)}
+
+    def accept(xy: np.ndarray, region: SurfaceRegion) -> bool:
+        return _point_is_clear(
+            xy, zone_of[id(region)], half_xy, obstacles, elevated_rects,
             obstacle_margin_m=obstacle_margin_m, step_margin_m=step_margin_m,
             aisle_x=aisle_x, aisle_y_range=aisle_y_range,
             max_reach_from_aisle_m=max_reach_from_aisle_m,
-        ):
-            return xy, zone
-    return None
+        )
+
+    picked = sample_weighted_region_xy(
+        rng, regions, accept=accept, max_attempts=max_attempts)
+    if picked is None:
+        return None
+    xy, region = picked
+    return xy, zone_of[id(region)]
 
 
 def sample_countertop_start_end_candidates(

@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -247,8 +249,10 @@ class CliAndRegistryTest(unittest.TestCase):
     def test_parser_declares_required_flags(self) -> None:
         parser = r05.build_parser()
         options = {action.dest for action in parser._actions}
-        for dest in ("out", "tags", "all", "camera", "qp_config", "source_npz", "dry_run"):
+        for dest in ("out", "tags", "all", "qp_config", "source_npz", "dry_run"):
             self.assertIn(dest, options)
+        # 死参 ``--camera`` 已删除：r05 的录制回放固定零渲染，传 --camera 只会被静默丢弃。
+        self.assertNotIn("camera", options)
         # 通用入口透传的共享开关也必须被任务解析器声明，否则会被 argparse 拒绝。
         for dest in ("approach_replay", "safe_stack", "save_all_frames", "base_radius"):
             self.assertIn(dest, options)
@@ -327,6 +331,28 @@ class SharedGeometrySinkTest(unittest.TestCase):
         shared_applied, shared_scale = fit_delta_in_box(*args)
         self.assertTrue(np.allclose(applied, shared_applied))
         self.assertAlmostEqual(scale, shared_scale, places=9)
+
+
+class UnknownArgumentWarningTest(unittest.TestCase):
+    """未识别参数不再静默丢弃：``warn_unknown_arguments`` 必须打到 stderr。"""
+
+    def test_warns_on_stderr_for_unknown_tokens(self) -> None:
+        from wbog.tasks.task_registry import warn_unknown_arguments
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            warn_unknown_arguments(["--camrea", "base"], task_id="r05_dishwasher")
+        emitted = stderr.getvalue()
+        self.assertIn("[warn] r05_dishwasher", emitted)
+        self.assertIn("--camrea", emitted)
+
+    def test_silent_when_every_argument_was_consumed(self) -> None:
+        from wbog.tasks.task_registry import warn_unknown_arguments
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            warn_unknown_arguments([], task_id="r06_tray")
+        self.assertEqual(stderr.getvalue(), "")
 
 
 if __name__ == "__main__":

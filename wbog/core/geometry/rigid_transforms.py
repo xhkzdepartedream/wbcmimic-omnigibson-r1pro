@@ -87,57 +87,24 @@ def pose_error(actual, target):
 def quaternion_wxyz_to_matrix(q):
     """把 (w, x, y, z) 四元数转成 3x3 旋转矩阵。
     输入: q: 形状 (4,) 的有限四元数，分量次序为 (w, x, y, z)。
-    输出: 返回 3x3 float64 旋转矩阵；输入先归一化再套用标准公式。
-    失败行为: q 含零向量时抛 ValueError('zero quaternion')。
+    输出: 返回 3x3 float64 旋转矩阵；输入先归一化再交给 scipy 的 ``Rotation.from_quat``。
+    失败行为: q 含零向量时抛 ValueError('zero quaternion')；非有限值由 scipy 抛 ValueError。
     """
     w, x, y, z = [float(v) for v in q]
     n = np.sqrt(w * w + x * x + y * y + z * z)
     if n == 0:
         raise ValueError("zero quaternion")
-    w, x, y, z = w / n, x / n, y / n, z / n
-    return np.array(
-        [
-            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-        ]
-    )
+    return Rotation.from_quat([x / n, y / n, z / n, w / n]).as_matrix()
 
 
 def matrix_to_quaternion_wxyz(R):
     """把 3x3 旋转矩阵转成 (w, x, y, z) 四元数。
     输入: R: 形状 (3, 3) 的旋转矩阵。
     输出: 返回归一化且标量分量非负的 4 维 float64 四元数 (w, x, y, z)。
-    失败行为:
-      · 非正交或奇异矩阵在无分支保护时可能得到非有限值；本函数沿用原实现的分支公式，不额外校验。
+    失败行为: 含非有限值时由 scipy 抛 ValueError；非正交矩阵沿用 scipy 的就近旋转分支，不额外校验。
     """
-    R = np.asarray(R, dtype=np.float64)
-    t = np.trace(R)
-    if t > 0:
-        s = np.sqrt(t + 1.0) * 2
-        w = 0.25 * s
-        x = (R[2, 1] - R[1, 2]) / s
-        y = (R[0, 2] - R[2, 0]) / s
-        z = (R[1, 0] - R[0, 1]) / s
-    elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
-        s = np.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2]) * 2
-        w = (R[2, 1] - R[1, 2]) / s
-        x = 0.25 * s
-        y = (R[0, 1] + R[1, 0]) / s
-        z = (R[0, 2] + R[2, 0]) / s
-    elif R[1, 1] > R[2, 2]:
-        s = np.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2]) * 2
-        w = (R[0, 2] - R[2, 0]) / s
-        x = (R[0, 1] + R[1, 0]) / s
-        y = 0.25 * s
-        z = (R[1, 2] + R[2, 1]) / s
-    else:
-        s = np.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1]) * 2
-        w = (R[1, 0] - R[0, 1]) / s
-        x = (R[0, 2] + R[2, 0]) / s
-        y = (R[1, 2] + R[2, 1]) / s
-        z = 0.25 * s
-    q = np.array([w, x, y, z])
+    x, y, z, w = Rotation.from_matrix(np.asarray(R, dtype=np.float64)).as_quat()
+    q = np.array([w, x, y, z], dtype=np.float64)
     q /= np.linalg.norm(q)
     if q[0] < 0:
         q = -q
@@ -185,38 +152,20 @@ def pose_inverse(T):
 def rotation_angle_between(R1, R2):
     """计算两旋转矩阵之间的相对旋转角，单位 rad。
     输入: R1, R2: 两个形状 (3, 3) 的旋转矩阵。
-    输出: 返回标量 float 角度，等于 arccos((trace(R1.T @ R2) - 1) / 2)。
-    失败行为: 非有限输入会得到 nan 或在 arccos 截断后返回边界角，不额外校验。
+    输出: 返回标量 float 角度，取相对旋转的轴角模长（``Rotation.magnitude``）。
+    失败行为: 非有限或非正交输入由 scipy 抛 ValueError；旧 arccos 公式在 0/π 附近会损失精度。
     """
     R = np.asarray(R1, dtype=np.float64).T @ np.asarray(R2, dtype=np.float64)
-    c = (np.trace(R) - 1.0) / 2.0
-    return float(np.arccos(np.clip(c, -1.0, 1.0)))
+    return float(Rotation.from_matrix(R).magnitude())
 
 
 def rotation_vector_from_matrix(R):
     """SO(3) 对数映射：把旋转矩阵转成旋转向量（轴乘角度，单位 rad）。
     输入: R: 形状 (3, 3) 的旋转矩阵。
-    输出: 返回 3 维 float64 旋转向量；小角度用一阶近似，接近 pi 用对称部分求轴。
-    失败行为:
-      · 非有限输入会得到非有限结果；本函数沿用原实现，不额外校验。
+    输出: 返回 3 维 float64 旋转向量，模长不超过 π（``Rotation.as_rotvec``）。
+    失败行为: 非有限或非正交输入由 scipy 抛 ValueError。
     """
-    R = np.asarray(R, dtype=np.float64)
-    c = np.clip((np.trace(R) - 1.0) / 2.0, -1.0, 1.0)
-    theta = float(np.arccos(c))
-    if theta < 1e-9:
-        return np.array(
-            [R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]]
-        ) * 0.5
-    if np.pi - theta < 1e-6:
-        A = (R + np.eye(3)) / 2.0
-        axis = np.sqrt(np.clip(np.diag(A), 0.0, None))
-        k = int(np.argmax(axis))
-        if axis[k] > 1e-9:
-            axis = A[:, k] / axis[k]
-        axis = axis / np.linalg.norm(axis)
-        return axis * theta
-    axis = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]])
-    return axis * (theta / (2.0 * np.sin(theta)))
+    return Rotation.from_matrix(np.asarray(R, dtype=np.float64)).as_rotvec()
 
 
 def quaternion_xyzw_to_wxyz(q):

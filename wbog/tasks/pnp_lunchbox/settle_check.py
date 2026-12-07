@@ -1,120 +1,30 @@
-"""PnP 候选初态：从基线恢复、搬物沉降与合法性检查。"""
+"""PnP 候选初态：从基线恢复、搬物沉降与合法性检查。
+
+支撑面判定（``evaluate_support_contacts`` / ``resolve_required_supports``）与接触/机器人
+恢复原语已下沉到 ``wbog/runtime/sim/scene_probe.py``，本模块只保留薄转发，对外名字不变。
+"""
 from __future__ import annotations
 
 import copy
-from typing import Any, Mapping, Sequence
+from typing import Any, Sequence
 
 import numpy as np
 
 from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw
-from wbog.runtime.sim.scene_probe import link_object_map, object_for_prim, query_aabb_overlaps
+from wbog.runtime.sim.scene_probe import (
+    _robot_field_diffs,
+    _robot_signature,
+    contact_objects,
+    evaluate_support_contacts,
+    query_aabb_overlaps,
+    resolve_required_supports,
+)
 from wbog.runtime.sim.trajectory_source import to_numpy
 
 STABILITY_LIN_MPS = 0.02
 STABILITY_ANG_RPS = 0.1
 ORIENTATION_TOL_DEG = 25.0
 MAX_SETTLE_SLIDE_M = 0.10
-
-
-def evaluate_support_contacts(
-    contacts: Sequence[str],
-    allowed_supports: Sequence[str],
-    required_supports: Sequence[str] | None = None,
-) -> dict[str, Any]:
-    """判定沉降后的接触对象是否满足允许支撑面与必含支撑面约束（纯逻辑可离线单测）。
-
-    算法与依据:
-      · ``supports`` 为命中允许支撑集合的物体列表，``forbidden`` 为所有其它接触物体；
-      · 当指定 ``required_supports``（如只许落在砧板或候选声明的 ``start_surface``）时，
-        即使物体落在另一合法支撑面（如低 5 cm 台面），未命中必含集合仍判 ``supported=False``。
-    输入:
-      · contacts: 物理沉降后与目标物接触的物体名列表。
-      · allowed_supports: 允许接触的支撑面名称集合（如砧板与主台面）。
-      · required_supports: 可选必含支撑面集合；为空或 ``None`` 时退化为「命中任一允许支撑面即可」。
-    输出: 含 ``supports`` / ``forbidden`` / ``required_supports`` / ``required_support_matched`` /
-      ``supported`` / ``no_forbidden_contact`` 的字典。
-    失败行为: 纯内存集合运算，不抛异常。
-    """
-    allowed = {str(name) for name in allowed_supports if name}
-    required = sorted({str(name) for name in (required_supports or ()) if name})
-    contact_list = [str(name) for name in contacts if name]
-    supports = [name for name in contact_list if name in allowed]
-    forbidden = [name for name in contact_list if name not in allowed]
-    required_matched = True if not required else any(name in required for name in contact_list)
-    return {
-        "supports": supports,
-        "forbidden": forbidden,
-        "required_supports": required,
-        "required_support_matched": bool(required_matched),
-        "supported": bool(supports) and bool(required_matched),
-        "no_forbidden_contact": not forbidden,
-    }
-
-
-def resolve_required_supports(
-    candidate: Mapping[str, Any],
-    allowed_supports: Sequence[str],
-    required_supports: Sequence[str] | None = None,
-) -> list[str]:
-    """解析本次沉降校验生效的必含支撑面列表。
-
-    规则: 显式传参 ``required_supports`` 优先；否则若候选字典声明了
-      ``required_support`` 或 ``start_surface`` 且它属于 ``allowed_supports``，自动启用该支撑面约束；
-      旧候选未声明这些字段时返回空列表（与历史「任一允许支撑面即可」口径完全一致）。
-    输入: candidate 为候选提议字典；allowed_supports 为允许支撑面列表；required_supports 为显式覆盖。
-    输出: 升序去重的必含支撑面名称列表；空列表表示不限制具体落到哪一块允许支撑面。
-    """
-    if required_supports is not None:
-        return sorted({str(name) for name in required_supports if name})
-    allowed = {str(name) for name in allowed_supports if name}
-    for key in ("required_support", "start_surface"):
-        raw = candidate.get(key)
-        if isinstance(raw, str) and raw.strip() and raw.strip() in allowed:
-            return [raw.strip()]
-    return []
-
-
-def _contact_objects(env: Any, obj: Any, mapping: dict[str, str]) -> list[str]:
-    """返回与 ``obj`` 接触的其它物体名。"""
-    from omnigibson.utils.usd_utils import RigidContactAPI
-
-    pairs = RigidContactAPI.get_contact_pairs(getattr(env.scene, "idx", 0), {obj}, None, True)
-    names = []
-    for _, other in pairs:
-        name = object_for_prim(other, mapping)
-        if name and name != obj.name and name not in names:
-            names.append(name)
-    return names
-
-
-def _aabb_overlaps(target: Any, candidates: list[Any], margin: float = 1e-3) -> list[str]:
-    """返回与 target 的 AABB 三轴重叠超过 margin 的候选物体名（薄转发到 scene_probe）。"""
-    return query_aabb_overlaps(target, candidates, margin_m=float(margin))
-
-
-def _robot_signature(robot: Any) -> dict[str, np.ndarray]:
-    """记录机器人基座位姿/速度与关节位置/速度，用于沉降后恢复校验。"""
-    position, orientation = robot.get_position_orientation()
-    return {
-        "base_pos": to_numpy(position),
-        "base_orn": to_numpy(orientation),
-        "base_lin": to_numpy(robot.get_linear_velocity()),
-        "base_ang": to_numpy(robot.get_angular_velocity()),
-        "joint_pos": to_numpy(robot.get_joint_positions()),
-        "joint_vel": to_numpy(robot.get_joint_velocities()),
-    }
-
-
-def _robot_field_diffs(robot: Any, reference: dict[str, np.ndarray]) -> dict[str, float]:
-    """返回机器人各显式字段与参考值的最大绝对差。"""
-    current = _robot_signature(robot)
-    diffs = {}
-    for key, expected in reference.items():
-        actual = np.asarray(current[key], dtype=np.float64)
-        expected = np.asarray(expected, dtype=np.float64)
-        diffs[key] = (float(np.max(np.abs(actual - expected)))
-                      if actual.shape == expected.shape and actual.size else float("inf"))
-    return diffs
 
 
 def prepare_candidate(
@@ -157,7 +67,8 @@ def prepare_candidate(
     for _ in range(settle_steps):
         og.sim.step_physics()
     robot.load_state(robot_state, serialized=False)
-    robot_diffs = _robot_field_diffs(robot, robot_reference)
+    # empty_is_inf 保持历史口径：字段缺失按「未恢复」处理，不静默放行。
+    robot_diffs = _robot_field_diffs(robot, robot_reference, empty_is_inf=True)
     robot_restore_diff = max(robot_diffs.values()) if robot_diffs else 0.0
 
     settled_position = to_numpy(sand.get_position())
@@ -165,8 +76,7 @@ def prepare_candidate(
     pose = pose_to_matrix_xyzw(settled_position, settled_orientation)
     linear = float(np.linalg.norm(to_numpy(sand.get_linear_velocity())))
     angular = float(np.linalg.norm(to_numpy(sand.get_angular_velocity())))
-    mapping = link_object_map(env)
-    contacts = _contact_objects(env, sand, mapping)
+    contacts = contact_objects(env, sand)
     allowed_supports = [name for name in (board_name, counter_name) if name]
     effective_required = resolve_required_supports(candidate, allowed_supports, required_supports)
     support_check = evaluate_support_contacts(contacts, allowed_supports, effective_required)
@@ -181,7 +91,7 @@ def prepare_candidate(
     slide = float(np.linalg.norm(settled_position - np.array([xy[0], xy[1], z])))
     nearby = [obj for obj in env.scene.objects if obj is not sand
               and float(np.linalg.norm(to_numpy(obj.get_position()) - settled_position)) < 0.35]
-    overlaps = _aabb_overlaps(sand, nearby)
+    overlaps = query_aabb_overlaps(sand, nearby, margin_m=1e-3)
     legality = {
         "supported": bool(support_check["supported"]),
         "required_support_matched": bool(support_check["required_support_matched"]),

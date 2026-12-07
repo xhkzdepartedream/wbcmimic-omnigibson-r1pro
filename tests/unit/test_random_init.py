@@ -28,6 +28,7 @@ from wbog.core.geometry.random_init import (
     SurfaceRegion,
     rotated_yaw_quaternion_xyzw,
     sample_base_delta,
+    sample_weighted_region_xy,
     sample_random_init_suite,
     sample_surface_pose,
 )
@@ -674,6 +675,60 @@ class CountertopRandomSamplerTests(unittest.TestCase):
             self.assertLessEqual(item["place_aisle_reach_m"], 1.12)
         # 实测失败的 L 拐角点 [4.091, -2.005] 距走廊 1.191 m，必然被剔除
         self.assertGreater(cr._distance_to_aisle_segment(np.array([4.091, -2.005]), 4.925, (-1.155, 1.0)), 1.15)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class RegionSamplingPrimitiveTests(unittest.TestCase):
+    """覆盖 ``sample_weighted_region_xy`` 的面积加权、拒绝循环与退化输入。"""
+
+    def _regions(self) -> tuple[SurfaceRegion, SurfaceRegion]:
+        small = SurfaceRegion("small", (0.0, 0.0), (1.0, 1.0), 0.90, 0.04)
+        large = SurfaceRegion("large", (10.0, 10.0), (13.0, 13.0), 0.95, 0.04)
+        return small, large
+
+    def test_returns_none_without_usable_area(self) -> None:
+        """顶面扣掉余量后无正面积时返回 ``None``，不抛异常。"""
+        tiny = SurfaceRegion("tiny", (0.0, 0.0), (0.05, 0.05), 0.9, 0.04)
+        self.assertIsNone(sample_weighted_region_xy(np.random.default_rng(0), [tiny]))
+
+    def test_returns_none_when_every_sample_is_rejected(self) -> None:
+        """``accept`` 恒为假且尝试次数耗尽时返回 ``None``。"""
+        small, large = self._regions()
+        picked = sample_weighted_region_xy(
+            np.random.default_rng(0), [small, large], accept=lambda xy, region: False, max_attempts=25
+        )
+        self.assertIsNone(picked)
+
+    def test_samples_follow_usable_area_weighting(self) -> None:
+        """面积 9 : 1 的两块顶面里，大顶面被抽中次数应接近 90%。"""
+        small, large = self._regions()
+        rng = np.random.default_rng(20261207)
+        hits = {"small": 0, "large": 0}
+        for _ in range(2000):
+            xy, region = sample_weighted_region_xy(rng, [small, large])
+            low, high = region.usable_bounds()
+            self.assertTrue(np.all(xy >= low) and np.all(xy <= high))
+            hits[region.name] += 1
+        self.assertGreater(hits["large"] / 2000.0, 0.85)
+        self.assertLess(hits["small"] / 2000.0, 0.15)
+
+    def test_accept_can_exclude_a_region_entirely(self) -> None:
+        """``accept`` 否掉的顶面不会再出现在结果里。"""
+        small, large = self._regions()
+        rng = np.random.default_rng(7)
+        for _ in range(50):
+            picked = sample_weighted_region_xy(rng, [small, large], accept=lambda xy, region: region is small)
+            self.assertIsNotNone(picked)
+            self.assertEqual(picked[1].name, "small")
+
+    def test_rejects_non_positive_attempts(self) -> None:
+        """``max_attempts`` 非正属调用方错误，直接抛 ``ValueError``。"""
+        small, large = self._regions()
+        with self.assertRaises(ValueError):
+            sample_weighted_region_xy(np.random.default_rng(0), [small, large], max_attempts=0)
 
 
 if __name__ == "__main__":

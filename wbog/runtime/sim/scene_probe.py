@@ -153,17 +153,30 @@ def _robot_signature(robot: Any) -> dict[str, np.ndarray]:
     }
 
 
-def _robot_field_diffs(robot: Any, reference: Mapping[str, np.ndarray]) -> dict[str, float]:
-    """返回机器人各显式字段与参考值的最大绝对差；形状不一致记为 ``inf``。"""
+def _robot_field_diffs(
+    robot: Any,
+    reference: Mapping[str, np.ndarray],
+    *,
+    empty_is_inf: bool = False,
+) -> dict[str, float]:
+    """返回机器人各显式字段与参考值的最大绝对差；形状不一致记为 ``inf``。
+
+    输入: robot: 机器人实例；reference: ``_robot_signature`` 的参考快照；
+        empty_is_inf: 字段为空数组时是否记 ``inf``（``False`` 记 ``0.0``，即「无可比字段不算偏离」）。
+    输出: 字段名到最大绝对差（空/形状不符者按 ``empty_is_inf`` 记为 ``inf`` 或 ``0.0``）的字典。
+    失败行为: 纯数值比较，不抛异常。
+    """
     current = _robot_signature(robot)
     diffs: dict[str, float] = {}
     for key, expected in reference.items():
         actual = np.asarray(current.get(key, np.zeros(0)), dtype=np.float64)
         expected_arr = np.asarray(expected, dtype=np.float64)
-        if actual.shape == expected_arr.shape:
-            diffs[key] = float(np.max(np.abs(actual - expected_arr))) if actual.size else 0.0
-        else:
+        if actual.shape != expected_arr.shape:
             diffs[key] = float("inf")
+        elif not actual.size:
+            diffs[key] = float("inf") if empty_is_inf else 0.0
+        else:
+            diffs[key] = float(np.max(np.abs(actual - expected_arr)))
     return diffs
 
 
@@ -734,3 +747,61 @@ def sample_body_contacts(
     except Exception:  # noqa: BLE001 - 接触 API 异常时降级，不伪装为通过
         return empty
     return result
+
+
+def evaluate_support_contacts(
+    contacts: Sequence[str],
+    allowed_supports: Sequence[str],
+    required_supports: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """判定沉降后的接触对象是否满足允许支撑面与必含支撑面约束（纯逻辑可离线单测）。
+
+    算法与依据:
+      · ``supports`` 为命中允许支撑集合的物体列表，``forbidden`` 为所有其它接触物体；
+      · 当指定 ``required_supports``（如只许落在砧板或候选声明的 ``start_surface``）时，
+        即使物体落在另一合法支撑面（如低 5 cm 台面），未命中必含集合仍判 ``supported=False``。
+    输入:
+      · contacts: 物理沉降后与目标物接触的物体名列表。
+      · allowed_supports: 允许接触的支撑面名称集合（如砧板与主台面）。
+      · required_supports: 可选必含支撑面集合；为空或 ``None`` 时退化为「命中任一允许支撑面即可」。
+    输出: 含 ``supports`` / ``forbidden`` / ``required_supports`` / ``required_support_matched`` /
+      ``supported`` / ``no_forbidden_contact`` 的字典。
+    失败行为: 纯内存集合运算，不抛异常。
+    """
+    allowed = {str(name) for name in allowed_supports if name}
+    required = sorted({str(name) for name in (required_supports or ()) if name})
+    contact_list = [str(name) for name in contacts if name]
+    supports = [name for name in contact_list if name in allowed]
+    forbidden = [name for name in contact_list if name not in allowed]
+    required_matched = True if not required else any(name in required for name in contact_list)
+    return {
+        "supports": supports,
+        "forbidden": forbidden,
+        "required_supports": required,
+        "required_support_matched": bool(required_matched),
+        "supported": bool(supports) and bool(required_matched),
+        "no_forbidden_contact": not forbidden,
+    }
+
+
+def resolve_required_supports(
+    candidate: Mapping[str, Any],
+    allowed_supports: Sequence[str],
+    required_supports: Sequence[str] | None = None,
+) -> list[str]:
+    """解析本次沉降校验生效的必含支撑面列表。
+
+    规则: 显式传参 ``required_supports`` 优先；否则若候选字典声明了
+      ``required_support`` 或 ``start_surface`` 且它属于 ``allowed_supports``，自动启用该支撑面约束；
+      旧候选未声明这些字段时返回空列表（与历史「任一允许支撑面即可」口径完全一致）。
+    输入: candidate 为候选提议字典；allowed_supports 为允许支撑面列表；required_supports 为显式覆盖。
+    输出: 升序去重的必含支撑面名称列表；空列表表示不限制具体落到哪一块允许支撑面。
+    """
+    if required_supports is not None:
+        return sorted({str(name) for name in required_supports if name})
+    allowed = {str(name) for name in allowed_supports if name}
+    for key in ("required_support", "start_surface"):
+        raw = candidate.get(key)
+        if isinstance(raw, str) and raw.strip() and raw.strip() in allowed:
+            return [raw.strip()]
+    return []

@@ -19,6 +19,8 @@ from wbog.runtime.robots.r1pro_kinematics import R1ProKinematicModel
 
 # daqp 只在把项目 .deps 加入 PYTHONPATH 时可用；缺失时相关用例跳过而不是失败。
 DAQP_AVAILABLE = importlib.util.find_spec("daqp") is not None
+# osqp 由 wbog.core.control.qp_backends 延迟导入；离线本机可能没装，缺包时相关用例跳过而不是失败。
+OSQP_AVAILABLE = importlib.util.find_spec("osqp") is not None
 
 
 class SelfCheckTests(unittest.TestCase):
@@ -547,6 +549,7 @@ class PinkT11StrategyTests(unittest.TestCase):
         baseline[2] *= 200.0
         np.testing.assert_array_equal(legacy['diag'], baseline)
 
+    @unittest.skipUnless(OSQP_AVAILABLE, '未安装 osqp（本机离线环境缺求解器）')
     def test_inward_recovery_keeps_violated_limit_feasible(self):
         """越限后 inward 把该侧速度边界压到 0，阻尼行上界非负，u=0 恒可行。
 
@@ -573,6 +576,7 @@ class PinkT11StrategyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._problem(new.WholeBodyQpConfig(limit_recovery='bounce'))
 
+    @unittest.skipUnless(OSQP_AVAILABLE, '未安装 osqp（本机离线环境缺求解器）')
     def test_elbow_min_bend_prevents_extension(self):
         """肘部余量把该轴上限收窄到 -elbow_min_bend_rad，并以 -cap 兜底保持可行。
 
@@ -618,6 +622,7 @@ class PinkT11StrategyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._problem(cfg, posture_reference=np.zeros(20))
 
+    @unittest.skipUnless(OSQP_AVAILABLE, '未安装 osqp（本机离线环境缺求解器）')
     def test_chest_pitch_bounds_enforce_inward_safe_linear_row(self):
         """胸俯仰角约束仅在显式配置时追加 1 行线性不等式，并在 inward 模式下保持 u=0 恒可行。
 

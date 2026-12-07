@@ -3,6 +3,7 @@
 覆盖：默认值继承、分组覆盖、重复目录拒绝、未知键拒绝、all 与 tags 互斥、缺失 out 拒绝。
 """
 import argparse
+import importlib.util
 import json
 import tempfile
 import unittest
@@ -12,6 +13,13 @@ from wbog.data.config.batch_manifest import (
     BatchManifestError,
     load_batch_manifest,
     normalize_tags,
+)
+
+# run_augmented 是仿真入口：顶层 import omnigibson（并在用到时 import torch）。
+# 本机离线环境两者都没有，凡需导入该模块的用例显式跳过，远端全量环境照常执行。
+SIM_IMPORTABLE = (
+    importlib.util.find_spec("omnigibson") is not None
+    and importlib.util.find_spec("torch") is not None
 )
 
 
@@ -148,14 +156,29 @@ class SharedExecutionSwitchTest(unittest.TestCase):
                 dests.add(str(keywords["dest"].value))
         return dests
 
-    def test_task_runner_declares_every_shared_switch(self):
-        """任务 runner 必须声明表里每个开关，否则通用入口的转发会落空。"""
+    def test_task_runner_registers_shared_table(self):
+        """任务 runner 必须整体注册共享表（``task_side=True``），不得再逐项手写一遍。"""
+        import ast
+        from pathlib import Path
+
         from wbog.tasks.task_registry import SHARED_EXECUTION_OPTIONS
 
-        declared = self._declared_dests("wbog/tasks/pnp_lunchbox/run_augmented.py")
-        missing = [o.flag for o in SHARED_EXECUTION_OPTIONS
-                   if o.flag.lstrip("-").replace("-", "_") not in declared]
-        self.assertEqual(missing, [])
+        source = Path("wbog/tasks/pnp_lunchbox/run_augmented.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        calls = [node for node in ast.walk(tree)
+                 if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name)
+                 and node.func.id == "add_shared_execution_arguments"]
+        self.assertEqual(len(calls), 1, "共享表应当只注册一次")
+        task_side = [kw for kw in calls[0].keywords if kw.arg == "task_side"]
+        self.assertEqual(len(task_side), 1, "必须显式传 task_side")
+        self.assertIs(getattr(task_side[0].value, "value", None), True,
+                      "任务 runner 必须取 task_default 一侧的默认值")
+        literals = {node.value for node in ast.walk(tree)
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+        duplicated = [option.flag for option in SHARED_EXECUTION_OPTIONS
+                      if option.flag in literals]
+        self.assertEqual(duplicated, [], "共享开关不得在任务 runner 里再手写一份")
 
     def test_generic_entry_declares_every_shared_switch(self):
         """通用入口也必须声明表里每个开关（由 add_shared_execution_arguments 统一注册）。"""
@@ -216,10 +239,8 @@ class ManifestTagListTests(unittest.TestCase):
 
     def test_group_args_turns_list_into_comma_string(self):
         """真路径：load → resolved → _group_args，得到可直接 split 的字符串 tags。"""
-        try:
-            import torch  # noqa: F401
-        except ImportError:  # 本机离线环境缺 torch，本用例在远端全量跑
-            self.skipTest("缺少 torch，run_augmented 不可导入")
+        if not SIM_IMPORTABLE:
+            self.skipTest("缺少 omnigibson/torch，run_augmented 不可导入")
         from wbog.tasks.pnp_lunchbox.run_augmented import _group_args
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -236,6 +257,7 @@ class ManifestTagListTests(unittest.TestCase):
         self.assertEqual(effective.tags.split(","), ["rand_rev_00", "rand_rev_01"])
 
 
+@unittest.skipUnless(SIM_IMPORTABLE, "缺少 omnigibson/torch，run_augmented 不可导入")
 class SafeStackFlagTest(unittest.TestCase):
     """统一安全栈入口的展开语义。"""
 

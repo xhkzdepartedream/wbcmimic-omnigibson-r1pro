@@ -1,6 +1,7 @@
-"""通用连续随机初态采样：任意 AABB 顶面落点与底盘净空约束的纯 NumPy 采样层。
+"""通用连续随机初态采样：任意 AABB 顶面落点与底盘净空约束的纯几何采样层。
 
-本模块只依赖标准库与 NumPy，与 ``planar_clearance`` / ``rigid_transforms`` 同属纯数学层，
+本模块只依赖标准库、NumPy 与 scipy（四元数→旋转矩阵统一走 ``rigid_transforms``），
+与 ``planar_clearance`` / ``rigid_transforms`` 同属纯数学层，
 不感知仿真器、机器人型号或任务对象。调用方把场景实测几何（AABB 顶面、二维障碍矩形、
 底盘参考位姿）转成下列 frozen dataclass 传入，得到的候选可直接喂给落定引擎与执行栈。
 
@@ -15,7 +16,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
@@ -23,7 +24,12 @@ from wbog.core.geometry.planar_clearance import (
     PlanarObstacle2D,
     compute_planar_obstacle_clearance,
 )
-from wbog.core.geometry.rigid_transforms import perturbed_base_pose, rotation_z
+from wbog.core.geometry.rigid_transforms import (
+    perturbed_base_pose,
+    quaternion_wxyz_to_matrix,
+    quaternion_xyzw_to_wxyz,
+    rotation_z,
+)
 
 #: 初始化报告允许的失败阶段；``None`` 表示整体通过或未执行到该阶段。
 FAILURE_STAGES: tuple[str | None, ...] = (
@@ -243,6 +249,48 @@ def _overlaps_box(center_xy: np.ndarray, half_xy: np.ndarray,
     return bool(np.all(center_xy + half_xy > low) and np.all(center_xy - half_xy < high))
 
 
+def sample_weighted_region_xy(
+    rng: np.random.Generator,
+    regions: Sequence[SurfaceRegion],
+    *,
+    half_xy: Sequence[float] | None = None,
+    accept: Callable[[np.ndarray, SurfaceRegion], bool] | None = None,
+    max_attempts: int = 500,
+) -> tuple[np.ndarray, SurfaceRegion] | None:
+    """在多个顶面间按可用面积加权做拒绝采样，返回合法落点与所属顶面。
+
+    算法与依据:
+      · 每个顶面扣掉 ``margin_m`` 与物体二维半宽后的面积作权重，等价于在合并的可用面积上均匀取点，
+        避免小台面被与大台面同概率抽中；
+      · 抽中顶面后在区间内均匀取 ``xy``，``accept`` 判否的样本丢弃重抽，因此把「障碍物/台阶边/
+        走廊可达」等任一额外约束都留给调用方，本函数只负责面积加权与拒绝循环。
+    输入: rng: 显式随机数发生器；regions: 候选顶面；half_xy: 物体二维半宽（``None`` 表示只扣边缘余量）；
+        accept: 额外的合法性判定；``None`` 表示区间内任何点都合法；max_attempts: 最大拒绝次数。
+    输出: ``(xy, region)``；没有任何可用顶面或尝试耗尽时返回 ``None``。
+    失败行为: ``max_attempts`` 非正时抛 ``ValueError``。
+    """
+    if int(max_attempts) <= 0:
+        raise ValueError("max_attempts 必须为正整数")
+    usable: list[tuple[SurfaceRegion, np.ndarray, np.ndarray, float]] = []
+    for region in regions:
+        bounds = region.usable_bounds(half_xy)
+        if bounds is None:
+            continue
+        area = float(np.prod(bounds[1] - bounds[0]))
+        if area > _EPS:
+            usable.append((region, bounds[0], bounds[1], area))
+    if not usable:
+        return None
+    weights = np.array([item[3] for item in usable], dtype=np.float64)
+    weights = weights / float(weights.sum())
+    for _ in range(int(max_attempts)):
+        region, low, high, _area = usable[int(rng.choice(len(usable), p=weights))]
+        xy = rng.uniform(low, high)
+        if accept is None or accept(xy, region):
+            return xy, region
+    return None
+
+
 def sample_surface_pose(
     rng: np.random.Generator,
     spec: ObjectSamplingSpec,
@@ -272,35 +320,26 @@ def sample_surface_pose(
     min_shift = max(0.0, float(spec.min_shift_m))
     max_shift = None if spec.max_shift_m is None else max(min_shift, float(spec.max_shift_m))
 
-    usable: list[tuple[SurfaceRegion, np.ndarray, np.ndarray, float]] = []
-    for region in spec.surfaces:
-        bounds = region.usable_bounds(half_xy)
-        if bounds is None:
-            continue
-        area = float(np.prod(bounds[1] - bounds[0]))
-        if area > _EPS:
-            usable.append((region, bounds[0], bounds[1], area))
-    if not usable:
-        raise RuntimeError(f"物体 {spec.name} 没有任何可用顶面（面积或余量不足）")
-
-    weights = np.array([item[3] for item in usable], dtype=np.float64)
-    weights = weights / float(weights.sum())
-    for _ in range(int(max_attempts)):
-        index = int(rng.choice(len(usable), p=weights))
-        region, low, high, _area = usable[index]
-        xy = rng.uniform(low, high)
+    def accept(xy: np.ndarray, _region: SurfaceRegion) -> bool:
         if any(_overlaps_box(xy, half_xy, box) for box in boxes):
-            continue
-        if reference is not None:
-            shift = float(np.linalg.norm(xy - reference))
-            if shift < min_shift - _EPS:
-                continue
-            if max_shift is not None and shift > max_shift + _EPS:
-                continue
-        yaw = float(rng.uniform(yaw_low, yaw_high))
-        return xy, float(region.rest_z), yaw, region.name
-    raise RuntimeError(
-        f"物体 {spec.name} 在 {max_attempts} 次尝试内未采到合法落点（检查 keep_out_boxes 与位移带）")
+            return False
+        if reference is None:
+            return True
+        shift = float(np.linalg.norm(xy - reference))
+        if shift < min_shift - _EPS:
+            return False
+        return max_shift is None or shift <= max_shift + _EPS
+
+    picked = sample_weighted_region_xy(
+        rng, spec.surfaces, half_xy=half_xy, accept=accept, max_attempts=max_attempts)
+    if picked is None:
+        if not any(region.usable_bounds(half_xy) is not None for region in spec.surfaces):
+            raise RuntimeError(f"物体 {spec.name} 没有任何可用顶面（面积或余量不足）")
+        raise RuntimeError(
+            f"物体 {spec.name} 在 {max_attempts} 次尝试内未采到合法落点（检查 keep_out_boxes 与位移带）")
+    xy, region = picked
+    yaw = float(rng.uniform(yaw_low, yaw_high))
+    return xy, float(region.rest_z), yaw, region.name
 
 
 def sample_base_delta(
@@ -505,10 +544,5 @@ def rotated_yaw_quaternion_xyzw(yaw_deg: float, base_xyzw: Sequence[float]) -> n
 
 
 def _rotation_from_xyzw(quat_xyzw: Sequence[float]) -> np.ndarray:
-    """由 xyzw 单位四元数构造 3x3 旋转矩阵。"""
-    x, y, z, w = (float(item) for item in quat_xyzw)
-    return np.array([
-        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
-        [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
-        [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
-    ], dtype=np.float64)
+    """由 xyzw 单位四元数构造 3x3 旋转矩阵（复用 rigid_transforms 的四元数映射）。"""
+    return quaternion_wxyz_to_matrix(quaternion_xyzw_to_wxyz(quat_xyzw))

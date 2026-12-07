@@ -39,11 +39,11 @@ robot.control_enabled = False
 |---|---|
 | `run_augmented.py` | 命令行入口：参数解析、相机装配、恢复源起点帧、调用 `run_pnp_augmentation` |
 | `orchestration.py` | 编排：源路径回放 → WBC 基线 → 逐候选沉降与执行 → `comparison.json` |
-| `controller.py` | `D(k)` 位移剖面 `build_delta_profile`、逐路点 QP 跟踪 `run_controller_trajectory`、按步落帧 |
-| `settle_check.py` | 候选初态：从基线快照恢复、放置物体、沉降 60 步、合法性检查与 `record.json` |
+| `controller.py` | PnP 专属 QP 配置装配 `build_qp_config`，并转出通用层的位移剖面、候选目标与逐路点跟踪 |
+| `settle_check.py` | 候选初态：从基线快照恢复、放置物体、沉降 60 步、合法性检查与 `record.json`（支撑判定原语实现在 `scene_probe`） |
 | `screen.py` | 两阶段 OBB 候选筛查（离线、不启动仿真）：足迹栅格 + 盒 AABB 净空 + 臂展可达 + 预抓取/搬运段碰撞预筛 + 确定性多候选采样 |
-| `countertop_random.py` | 台面随机候选采样（离线），供筛查与历史物理筛查对照 |
-| `collision.py` | 执行期只读接触采样与离线碰撞裁判：PhysX 接触记录优先、几何 OBB 回退，附 `assess_collision` CLI |
+| `countertop_random.py` | 台面随机候选采样（离线）：在 `core/geometry/random_init` 采样基元上叠加台面高度带、走廊可达与 `elevated` 规则 |
+| `collision.py` | PnP 实体名与薄壳转出：执行期只读接触采样与离线碰撞裁判实现在 `wbog/evaluation/collision_assessment.py`（PhysX 接触记录优先、几何 OBB 回退），CLI 入口 `python -m wbog.tasks.pnp_lunchbox.collision` 不变 |
 
 本包平铺组织，不再划分子包；环境装配与源路径解码已下沉到通用层：
 环境/相机在 `wbog/runtime/sim/environment.py` 与 `camera_specs.py`，

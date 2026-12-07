@@ -17,8 +17,6 @@ import shutil
 import time
 from typing import Any, Sequence
 
-import torch
-
 import numpy as np
 
 import omnigibson as og  # noqa: E402
@@ -44,6 +42,7 @@ from wbog.runtime.sim.trajectory_stepper import ExecutionConfig  # noqa: E402
 from wbog.tasks.pnp_lunchbox.controller import QpRequest  # noqa: E402
 from wbog.tasks.pnp_lunchbox.orchestration import run_pnp_augmentation  # noqa: E402
 from wbog.runtime.sim.trajectory_source import load_source_path_npz  # noqa: E402
+from wbog.tasks.task_registry import add_shared_execution_arguments  # noqa: E402
 from wbog.data.storage.prefix_cache import (  # noqa: E402
     SOURCE_JSON_NAME,
     SOURCE_NPZ_NAME,
@@ -111,18 +110,6 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="抓取检测所使用的手臂（left 或 right）；默认 right")
     parser.add_argument("--source-mode", choices=("replay", "hdf5_states"), default="replay",
                         help="源目标解码方式：replay（默认开环重放）或 hdf5_states（逐帧真值零漂移解码）")
-    parser.add_argument("--save-all-frames", action="store_true",
-                        help="每步保存外部相机帧，用于导出连续视频")
-    parser.add_argument("--record-sim-states", action="store_true",
-                        help="逐帧落序列化仿真状态到 sim_states.npz，供离线分视角重渲染")
-    parser.add_argument("--approach-replay", action="store_true",
-                        help="逐帧重放接近段(0..close_start)，不做单目标伺服")
-    parser.add_argument("--no-track-left", action="store_true",
-                        help="左手不作为 QP 跟踪约束（仅受速度/限位与正则支配，通常保持不动）")
-    parser.add_argument("--no-track-right", action="store_true",
-                        help="右手不作为 QP 跟踪约束")
-    parser.add_argument("--lock-base", action="store_true",
-                        help="底盘三轴速度锁死为 0，仅求解手臂")
     parser.add_argument("--base-weight-cap", type=float, default=None,
                         help="底盘权重乘子上限 min(k, cap)；调低让底盘近目标时仍参与；缺省走 QP 配置/预设")
     parser.add_argument("--waist-weight", type=float, default=None,
@@ -131,26 +118,6 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="可操作度梯度项缩放系数；缺省走 QP 配置/预设，设 0.0 完全关闭该项")
     parser.add_argument("--qp-backend", default=None,
                         help="QP 求解后端；缺省走 QP 配置/预设，可选 daqp（需把 .deps 加入 PYTHONPATH）")
-    parser.add_argument("--avoid-base-obstacles", action="store_true",
-                        help="开启底盘二维避障半空间约束；默认关闭，关闭时与原有行为位级一致")
-    parser.add_argument("--base-radius", type=float, default=0.40,
-                        help="底盘避障用半径（米）；默认 0.40，来自 ep120020 轮电机实测 0.403 m")
-    parser.add_argument("--decouple-idle-arm", action="store_true",
-                        help="闲置臂改在底盘局部坐标系保持首帧收姿；默认关闭")
-    parser.add_argument("--safe-stack", action="store_true",
-                        help="一键启用统一安全栈：底盘避障 + 3D 臂部气囊 + 闲置臂底盘系收姿 + 门控 30 步")
-    parser.add_argument("--lift-clearance-z", type=float, default=None,
-                        help="可选安全高度线（米，世界系 z）；给定后手部低于该线时水平偏移保持 0")
-    parser.add_argument("--avoid-arm-obstacles", action="store_true",
-                        help="开启关键连杆球体-3D AABB 避障半空间；默认关闭")
-    parser.add_argument("--arm-obstacle-influence-m", type=float, default=0.12,
-                        help="球体避障激活距离（米）；默认 0.12")
-    parser.add_argument("--arm-obstacle-radius-scale", type=float, default=1.0,
-                        help="保护球半径乘数（薄障碍易穿透时可用 1.5-2.0）")
-    parser.add_argument("--arm-obstacle-gain", type=float, default=1.0,
-                        help="球体避障速度屏障增益；默认 1.0")
-    parser.add_argument("--gate-wait-steps", type=int, default=0,
-                        help="关键路点空间到位门控最多等待步数；0 为关闭（旧行为）")
     parser.add_argument("--review-camera-config", default="configs/tasks/pnp_lunchbox_v1.yaml",
                         help="任务 YAML；含随底盘与固定世界系机位定义")
     parser.add_argument("--camera", default="base",
@@ -161,6 +128,9 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="可选：前摇缓存根目录；命中时跳过前缀恢复与源路径回放，缺省不缓存")
     parser.add_argument("--batch-manifest", default=None,
                         help="可选：批清单 YAML/JSON；同一场景多组配置共享一次冷启动")
+    # 跨任务执行开关只在 task_registry.SHARED_EXECUTION_OPTIONS 里声明一次；
+    # task_side=True 取任务 runner 的默认值，与原先手写 16 项逐项等价。
+    add_shared_execution_arguments(parser, task_side=True)
     return parser
 
 
@@ -237,6 +207,8 @@ def _prepare_scene(args: argparse.Namespace, env: Any, session: SimulationSessio
         并附 ``prefix_ms``/``source_hit``/``cache_warnings`` 便于回报分段耗时。
     失败行为: HDF5 帧区间非法时抛 ``ValueError``；缓存损坏记录到 ``cache_warnings`` 后回退完整前摇。
     """
+    import torch  # 延迟导入：本机离线环境未装 torch 时仍可导入本模块做参数与计划测试
+
     prepared: dict[str, Any] = {"source_hit": False, "prefix_ms": 0.0,
                                 "cache_warnings": []}
     cached_source = None
@@ -473,6 +445,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         批清单下单组失败记录到该组 ``error`` 字段并继续，最终以非零退出码结束；
         仿真异常原样上抛，并在 ``finally`` 里关闭环境。
     """
+    import torch  # 延迟导入：理由同 _prepare_scene
+
     args = _build_parser().parse_args(argv)
 
     groups: list[tuple[str | None, dict[str, Any] | None]] = [(None, None)]

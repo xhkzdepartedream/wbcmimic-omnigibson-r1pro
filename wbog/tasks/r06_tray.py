@@ -26,6 +26,10 @@ from typing import TYPE_CHECKING, Any, Sequence
 
 import numpy as np
 
+from wbog.tasks.task_registry import (
+    add_shared_execution_arguments,
+    warn_unknown_arguments,
+)
 from wbog.core.geometry.rigid_transforms import (
     aabb_xy_margin,
     fit_delta_in_box as fit_delta_in_box_common,
@@ -863,7 +867,6 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"底盘 y 向采样半幅（米，默认 {DEFAULT_BASE_DY_MAX}）")
     parser.add_argument("--base-dyaw-deg", type=float, default=DEFAULT_BASE_DYAW_DEG,
                         help=f"底盘偏航采样半幅（度，默认 {DEFAULT_BASE_DYAW_DEG}）")
-    from wbog.tasks.task_registry import add_shared_execution_arguments
 
     add_shared_execution_arguments(parser, task_side=True)
     return parser
@@ -871,7 +874,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """命令行入口：解析参数、筛选扰动套件（或随机样本）并执行。"""
-    args, _extra = build_parser().parse_known_args(list(argv or []))
+    args, unknown = build_parser().parse_known_args(list(argv or []))
+    warn_unknown_arguments(unknown, task_id="r06_tray")
     mode = str(args.mode)
     suite = build_r06_perturbation_suite(args.seed)
     if mode == "random":
