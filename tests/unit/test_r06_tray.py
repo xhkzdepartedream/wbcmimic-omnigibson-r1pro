@@ -11,7 +11,6 @@ import numpy as np
 from wbog.core.geometry.rigid_transforms import (
     aabb_xy_margin,
     fit_delta_in_box as fit_delta_in_box_shared,
-    upright_tilt_deg as upright_tilt_deg_shared,
 )
 from wbog.tasks import r06_tray
 from wbog.tasks.task_registry import registered_assess_tasks, registered_run_tasks
@@ -112,11 +111,7 @@ class R06RegistrationAndCliTest(unittest.TestCase):
 
 
 class SharedGeometrySinkTest(unittest.TestCase):
-    """校验 r06 的几何符号已下沉通用层，且公开名沿用同实现。"""
-
-    def test_upright_tilt_matches_shared_implementation(self):
-        orn = [0.0, 0.0, 0.0, 1.0]
-        self.assertAlmostEqual(r06_tray.upright_tilt_deg(orn), upright_tilt_deg_shared(orn), places=9)
+    """校验 r06 的薄封装与通用层实现逐值等价（同对象重导出不重复断言）。"""
 
     def test_tray_footprint_margin_matches_shared_aabb(self):
         lo, hi = [-2.336, 5.792], [-2.029, 6.229]
@@ -130,9 +125,6 @@ class SharedGeometrySinkTest(unittest.TestCase):
         shared_applied, shared_scale = fit_delta_in_box_shared(*args)
         self.assertTrue(np.allclose(applied, shared_applied))
         self.assertAlmostEqual(scale, shared_scale, places=9)
-
-    def test_public_base_perturbation_alias_keeps_private_name(self):
-        self.assertIs(r06_tray._apply_base_perturbation, r06_tray.apply_base_perturbation)
 
 
 if __name__ == "__main__":

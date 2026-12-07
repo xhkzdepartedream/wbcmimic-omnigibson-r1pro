@@ -33,6 +33,7 @@ TASK_ID = "pnp_lunchbox"
 
 FORBIDDEN_TOKENS = (
     "sandwich", "board", "box", "drawer", "cabinet_q", "clip", "lunchbox",
+    "r05", "r06", "dishwasher", "carry_cup", "carry_tray",
 )
 """``scripts/`` 内禁止出现的单任务实体名。"""
 

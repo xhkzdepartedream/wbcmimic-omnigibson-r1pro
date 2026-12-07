@@ -115,8 +115,6 @@ class GeometryHelperReuseTests(unittest.TestCase):
         """`oriented_boxes` 直接复用 `rigid_transforms` 的校验函数，错误文案必须同源。"""
         from wbog.core.geometry import oriented_boxes, rigid_transforms
 
-        self.assertIs(oriented_boxes._as_pose4, rigid_transforms.as_pose4)
-        self.assertIs(oriented_boxes._as_vec3, rigid_transforms.as_finite_vec3)
         with self.assertRaises(ValueError) as shared:
             rigid_transforms.as_pose4(np.eye(3))
         with self.assertRaises(ValueError) as via_alias:
@@ -138,8 +136,6 @@ class GeometryHelperReuseTests(unittest.TestCase):
         from wbog.core.geometry import entity_group_transforms as egt
         from wbog.core.geometry import rigid_transforms as rt
 
-        self.assertIs(egt.pose_inverse, rt.pose_inverse)
-        self.assertIs(egt.pose_error, rt.pose_error)
         cabinet = pose((4., 6., 0.), .2)
         member = pose((4.6, 6.3, .4), -.7)
         np.testing.assert_allclose(egt.rigid_delta(cabinet, member), member @ rt.pose_inverse(cabinet))

@@ -131,9 +131,6 @@ class LinkKinematicsTest(unittest.TestCase):
     def test_resolve_guard_spheres_filters_unknown(self):
         """未知 link 的球体规格被丢弃并如实返回名称，保留项是副本、不改动原字典。
 
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         specs = [{"name": "ok", "link": "left_gripper_link", "radius": 0.05},
                  {"name": "bad", "link": "not_a_link", "radius": 0.05}]
@@ -142,10 +139,6 @@ class LinkKinematicsTest(unittest.TestCase):
         self.assertEqual(skipped, ["not_a_link"])
         self.assertEqual(kept[0], specs[0])
         self.assertIsNot(kept[0], specs[0])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class GuardSphereScaleTest(unittest.TestCase):

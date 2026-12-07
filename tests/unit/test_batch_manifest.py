@@ -28,9 +28,6 @@ class BatchManifestTests(unittest.TestCase):
     def test_groups_inherit_defaults_and_override(self):
         """分组未声明的键沿用 defaults，声明的键覆盖。
 
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         payload = {
             "defaults": {"qp_config": "configs/control/pink_t11_upright.yaml",
@@ -71,9 +68,6 @@ class BatchManifestTests(unittest.TestCase):
     def test_rejects_duplicate_out(self):
         """两个分组指向同一输出目录时报错。
 
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         payload = {"groups": [{"name": "a", "out": "outputs/runs/x"},
                               {"name": "b", "out": "outputs/runs/x"}]}
@@ -84,9 +78,6 @@ class BatchManifestTests(unittest.TestCase):
     def test_rejects_unknown_key_and_missing_out(self):
         """未知键与缺失 out 都必须被拒绝，避免静默忽略配置。
 
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(BatchManifestError):
@@ -98,9 +89,6 @@ class BatchManifestTests(unittest.TestCase):
     def test_rejects_all_with_tags(self):
         """``all`` 与 ``tags`` 同时出现属于语义冲突。
 
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         payload = {"groups": [{"name": "a", "out": "outputs/runs/x",
                                "all": True, "tags": ["cand_00"]}]}
@@ -111,9 +99,6 @@ class BatchManifestTests(unittest.TestCase):
     def test_arm_controls_typed(self):
         """臂部避障开关与数值键需按类型校验并归一化。
 
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         payload = {"groups": [{"name": "a", "out": "outputs/runs/a",
                                "decouple_idle_arm": True, "avoid_arm_obstacles": True,
@@ -129,9 +114,6 @@ class BatchManifestTests(unittest.TestCase):
     def test_arm_controls_reject_bad_types(self):
         """``gate_wait_steps`` 为负或 ``lift_clearance_z`` 非数值时必须报错。
 
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         bad_payloads = [
             {"groups": [{"name": "a", "out": "outputs/runs/a", "gate_wait_steps": -1}]},
@@ -252,6 +234,62 @@ class ManifestTagListTests(unittest.TestCase):
             effective = _group_args(args, settings)
         self.assertEqual(effective.tags, "rand_rev_00,rand_rev_01")
         self.assertEqual(effective.tags.split(","), ["rand_rev_00", "rand_rev_01"])
+
+
+class SafeStackFlagTest(unittest.TestCase):
+    """统一安全栈入口的展开语义。"""
+
+    def _parser_args(self, *argv):
+        from wbog.tasks.pnp_lunchbox.run_augmented import _build_parser
+
+        return _build_parser().parse_args(["--out", "/tmp/wb_safe_stack_test", *argv])
+
+    def test_flag_expands_four_switches(self):
+        from wbog.tasks.pnp_lunchbox.run_augmented import _apply_safe_stack
+
+        args = self._parser_args("--safe-stack")
+        self.assertFalse(args.avoid_base_obstacles)
+        _apply_safe_stack(args)
+        self.assertTrue(args.avoid_base_obstacles)
+        self.assertTrue(args.avoid_arm_obstacles)
+        self.assertTrue(args.decouple_idle_arm)
+        self.assertEqual(args.gate_wait_steps, 30)
+
+    def test_absent_flag_changes_nothing(self):
+        from wbog.tasks.pnp_lunchbox.run_augmented import _apply_safe_stack
+
+        args = self._parser_args()
+        _apply_safe_stack(args)
+        self.assertFalse(args.avoid_base_obstacles)
+        self.assertFalse(args.avoid_arm_obstacles)
+        self.assertFalse(args.decouple_idle_arm)
+        self.assertEqual(args.gate_wait_steps, 0)
+
+    def test_explicit_gate_budget_is_respected(self):
+        from wbog.tasks.pnp_lunchbox.run_augmented import _apply_safe_stack
+
+        args = self._parser_args("--safe-stack", "--gate-wait-steps", "50")
+        _apply_safe_stack(args)
+        self.assertEqual(args.gate_wait_steps, 50)
+
+    def test_manifest_key_expands_after_group_merge(self):
+        import argparse
+
+        from wbog.tasks.pnp_lunchbox.run_augmented import _group_args
+
+        base = argparse.Namespace(
+            out=None, candidates_json=None, tags=None, all=False, save_all_frames=False,
+            skip_baseline=False, avoid_base_obstacles=False, decouple_idle_arm=False,
+            avoid_arm_obstacles=False, lift_clearance_z=None, gate_wait_steps=0,
+            arm_obstacle_radius_scale=1.0, qp_config=None, safe_stack=False,
+        )
+        group = {"out": "/tmp/wb_safe_stack_group", "safe_stack": True}
+        effective = _group_args(base, group)
+        self.assertTrue(effective.safe_stack)
+        self.assertTrue(effective.avoid_base_obstacles)
+        self.assertTrue(effective.avoid_arm_obstacles)
+        self.assertTrue(effective.decouple_idle_arm)
+        self.assertEqual(effective.gate_wait_steps, 30)
 
 
 if __name__ == "__main__":

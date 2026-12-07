@@ -1,4 +1,4 @@
-"""水平偏移引入系数 ``horizontal_offset_ramp`` 的离线单测。"""
+"""末端目标投影、水平偏移引入系数与候选双臂目标的离线单测。"""
 from __future__ import annotations
 
 import unittest
@@ -86,7 +86,9 @@ class BaseLocalHoldTest(unittest.TestCase):
         np.testing.assert_allclose(project_base_local(reference, base0), idle0, atol=1e-9)
 
     def test_active_arm_rotation_does_not_leak_into_idle(self):
-        import numpy as np
+        """活动臂旋转不得污染闲置臂目标：闲置臂只随底盘做刚体运动。"""
+        import math
+
         from wbog.core.geometry.end_effector_targets import (
             base_local_hold_reference,
             project_base_local,
@@ -95,8 +97,26 @@ class BaseLocalHoldTest(unittest.TestCase):
         idle0 = np.eye(4)
         idle0[:3, 3] = [0.2, -0.3, 0.85]
         reference = base_local_hold_reference(base0, idle0)
-        # 活动臂手腕旋转 90° 与底盘静止无关，投影必须保持原样。
-        np.testing.assert_allclose(project_base_local(reference, base0), idle0, atol=1e-9)
+        # 活动臂手腕绕自身 x 轴转 90°；它与闲置臂参考不存在任何耦合通道。
+        angle = math.pi / 2.0
+        active_rotation = np.array([[1.0, 0.0, 0.0, 0.0],
+                                    [0.0, math.cos(angle), -math.sin(angle), 0.0],
+                                    [0.0, math.sin(angle), math.cos(angle), 0.0],
+                                    [0.0, 0.0, 0.0, 1.0]])
+        # 底盘平移 0.5 m 并绕 z 轴转 90°，闲置臂必须随之做刚体运动。
+        yaw90 = np.array([[0.0, -1.0, 0.0, 0.5],
+                          [1.0, 0.0, 0.0, 0.1],
+                          [0.0, 0.0, 1.0, 0.0],
+                          [0.0, 0.0, 0.0, 1.0]])
+        projected = project_base_local(reference, yaw90)
+
+        expected_position = yaw90[:3, :3] @ idle0[:3, 3] + yaw90[:3, 3]
+        np.testing.assert_allclose(projected[:3, 3], expected_position, atol=1e-9)
+        # 闲置臂自身姿态仍是单位阵，投影后应恰为底盘姿态，不含活动臂旋转。
+        np.testing.assert_allclose(projected[:3, :3], yaw90[:3, :3], atol=1e-9)
+        leaked = yaw90[:3, :3] @ active_rotation[:3, :3]
+        self.assertFalse(np.allclose(projected[:3, :3], leaked),
+                         "闲置臂目标混入了活动臂旋转")
 
     def test_invalid_pose_raises(self):
         import numpy as np
@@ -108,6 +128,26 @@ class BaseLocalHoldTest(unittest.TestCase):
             base_local_hold_reference(np.eye(3), np.eye(4))
         with self.assertRaises(ValueError):
             project_base_local(np.eye(4), np.eye(2))
+
+
+class CandidateTargetTests(unittest.TestCase):
+    """候选双臂目标：左右臂都跟随 D(k) 平移。"""
+
+    def test_both_arms_follow_transform(self):
+        # 编排模块会拉起 QP 求解链（osqp），故在用例内导入，避免污染本文件其余纯几何用例。
+        from wbog.tasks.pnp_lunchbox.orchestration import build_candidate_targets
+
+        count = 5
+        targets = np.repeat(np.eye(4)[None, None], count, axis=0).repeat(2, axis=1)
+        targets[:, 0, 0, 3] = 3.0
+        targets[:, 1, 0, 3] = 4.0
+        transforms = np.repeat(np.eye(4)[None], count, axis=0)
+        transforms[:, :3, 3] = np.array([2.0, 0.0, 0.0])
+
+        result = build_candidate_targets(targets, transforms)
+
+        np.testing.assert_allclose(result[0, 0, :3, 3], np.array([5.0, 0.0, 0.0]))
+        np.testing.assert_allclose(result[0, 1, :3, 3], np.array([6.0, 0.0, 0.0]))
 
 
 if __name__ == "__main__":

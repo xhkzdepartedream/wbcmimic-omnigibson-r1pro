@@ -167,6 +167,75 @@ def runtime_task_imports(source: str) -> list[str]:
     return hits
 
 
+LAYER_IMPORT_RULES: dict[str, tuple[str, ...]] = {
+    "core": ("wbog.data", "wbog.runtime", "wbog.evaluation", "wbog.tasks",
+             "omnigibson", "torch"),
+    "evaluation": ("omnigibson", "torch", "wbog.tasks"),
+    "data": ("wbog.runtime", "wbog.tasks"),
+}
+"""各层禁止导入的绝对模块前缀：依赖方向固定为 core → data → runtime。"""
+
+KNOWN_CROSS_TASK_DEBT: dict[str, tuple[str, ...]] = {
+    "wbog/tasks/r05_dishwasher.py": (
+        "wbog.tasks.pnp_lunchbox.controller", "wbog.tasks.pnp_lunchbox.orchestration"),
+    "wbog/tasks/r06_tray.py": (
+        "wbog.tasks.pnp_lunchbox.controller", "wbog.tasks.pnp_lunchbox.orchestration"),
+}
+"""已登记的跨任务导入债务：单文件任务复用参照任务的控制器/编排模块。
+
+Step 2 把 controller/orchestration 下沉到公共层后必须清空本表；
+表外任何新增跨任务导入一律判失败，债务消除后未清表同样判失败。
+"""
+
+
+def _resolved_module(level: int, module: str, module_parts: tuple[str, ...]) -> str:
+    """把导入目标解析为 ``wbog.`` 前缀的绝对模块名。
+
+    输入: level/module: ``ast.ImportFrom`` 的层级与模块名（``ast.Import`` 传 0）；
+      module_parts: 当前模块相对 ``wbog/`` 的路径分段（含文件名，无后缀）。
+    输出: 绝对模块名；相对层级越界或无法解析时返回空串。
+    """
+    if not level:
+        return module
+    package = list(module_parts[:-1])
+    ascend = level - 1
+    if ascend > len(package):
+        return ""
+    resolved = package[: len(package) - ascend]
+    if module:
+        resolved = resolved + module.split(".")
+    return "wbog." + ".".join(resolved) if resolved else "wbog"
+
+
+def layer_import_violations(source: str, module_parts: tuple[str, ...],
+                            forbidden: tuple[str, ...]) -> list[str]:
+    """返回源码中越过分层边界导入的模块名。
+
+    输入: source: 待解析源码；module_parts: 当前模块相对 ``wbog/`` 的路径分段；
+      forbidden: 该层禁止导入的绝对模块前缀。
+    过程:
+      · 绝对导入直接比较前缀；相对导入先按所在包与 level 解析成绝对名再比较，
+        避免 ``from ...data import x`` 绕过检查。
+    输出: 命中的模块名（保留原始写法）；无命中返回空列表。
+    """
+    hits: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            candidates = [(0, alias.name) for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            candidates = [(node.level, node.module or "")]
+        else:
+            continue
+        for level, module in candidates:
+            resolved = _resolved_module(level, module, module_parts)
+            if not resolved:
+                continue
+            if any(resolved == prefix or resolved.startswith(prefix + ".")
+                   for prefix in forbidden):
+                hits.append("." * level + module if level else module)
+    return hits
+
+
 
 class TestRepoHygiene(unittest.TestCase):
     """以纯静态检查守护仓库分层与测试文件命名。"""
@@ -235,16 +304,26 @@ class TestRepoHygiene(unittest.TestCase):
             cross_task_imports("from wbog.tasks.pnp_lunchbox import x", "pnp_lunchbox"), [])
         self.assertEqual(cross_task_imports("from . import sibling", "pnp_lunchbox"), [])
 
-        violations: list[str] = []
+        violations: dict[str, list[str]] = {}
         tasks_dir = REPO_ROOT / "wbog" / "tasks"
+        single_file_tasks = {
+            path.stem for path in tasks_dir.glob("*.py")
+            if path.name not in {"__init__.py", "task_registry.py"}
+        }
+        assert single_file_tasks, "no single-file tasks found under wbog/tasks/"
         for path in tasks_dir.rglob("*.py"):
             relative = path.relative_to(tasks_dir)
-            if len(relative.parts) < 2:
+            if len(relative.parts) == 1 and relative.name in {"__init__.py", "task_registry.py"}:
                 continue
-            for name in cross_task_imports(path.read_text(encoding="utf-8"), relative.parts[0]):
-                violations.append(f"{path.relative_to(REPO_ROOT)}: {name}")
+            own_task = relative.parts[0] if len(relative.parts) > 1 else path.stem
+            for name in cross_task_imports(path.read_text(encoding="utf-8"), own_task):
+                violations.setdefault(str(path.relative_to(REPO_ROOT)), []).append(name)
 
-        assert not violations, f"cross-task imports in wbog/tasks/: {violations}"
+        expected = {path: sorted(set(names)) for path, names in KNOWN_CROSS_TASK_DEBT.items()}
+        actual = {path: sorted(set(names)) for path, names in violations.items()}
+        assert actual == expected, (
+            "跨任务导入与已知债务表不一致（新增违规或债务已消除待清表）: "
+            f"actual={actual} expected={expected}")
 
     def test_execution_never_imports_assessment(self):
         """执行角色不得反向依赖同任务评估角色，评估只能由外层编排调用。
@@ -307,6 +386,53 @@ class TestRepoHygiene(unittest.TestCase):
                 violations.append(f"{path.relative_to(REPO_ROOT)}: {name}")
 
         assert not violations, f"runtime imports tasks: {violations}"
+
+    def test_layer_dependencies_stay_one_way(self):
+        """分层依赖单向：core 不依赖 data/runtime/evaluation/tasks，evaluation/data 不反向依赖。
+
+        输入:
+          · ``wbog/core``、``wbog/evaluation``、``wbog/data`` 下全部 .py 源码与相对路径。
+        过程:
+          · 先自测检查器（绝对与相对越界均命中，同层与允许方向放行），
+            再逐文件收集越层导入与仿真依赖（omnigibson/torch）。
+        输出:
+          · 无返回值；发现越层导入时断言失败。
+        """
+        core_forbidden = LAYER_IMPORT_RULES["core"]
+        self.assertEqual(
+            layer_import_violations("import torch", ("core", "x"), core_forbidden), ["torch"])
+        self.assertEqual(
+            layer_import_violations("from wbog.data.storage import y", ("core", "x"),
+                                    core_forbidden),
+            ["wbog.data.storage"])
+        self.assertEqual(
+            layer_import_violations("from ...data import y", ("core", "geometry", "x"),
+                                    core_forbidden),
+            ["...data"])
+        self.assertEqual(
+            layer_import_violations("from wbog.core.geometry import y", ("core", "x"),
+                                    core_forbidden), [])
+        self.assertEqual(
+            layer_import_violations("from .rigid_transforms import y", ("core", "geometry", "x"),
+                                    core_forbidden), [])
+        self.assertEqual(
+            layer_import_violations("import omnigibson", ("evaluation", "x"),
+                                    LAYER_IMPORT_RULES["evaluation"]),
+            ["omnigibson"])
+        self.assertEqual(
+            layer_import_violations("from wbog.runtime.sim import y", ("data", "x"),
+                                    LAYER_IMPORT_RULES["data"]),
+            ["wbog.runtime.sim"])
+
+        violations: list[str] = []
+        for layer, forbidden in LAYER_IMPORT_RULES.items():
+            for path in sorted((REPO_ROOT / "wbog" / layer).rglob("*.py")):
+                parts = path.relative_to(REPO_ROOT / "wbog").with_suffix("").parts
+                for name in layer_import_violations(
+                        path.read_text(encoding="utf-8"), parts, forbidden):
+                    violations.append(f"{path.relative_to(REPO_ROOT)}: {name}")
+
+        assert not violations, f"layer boundary violations: {violations}"
 
     def test_all_config_yamls_parse_cleanly(self):
         """所有配置 YAML 必须能被 yaml.safe_load 解析为非空 dict。

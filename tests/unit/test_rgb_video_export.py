@@ -34,9 +34,6 @@ class RgbVideoExportTests(unittest.TestCase):
 
     def test_save_rgb_uint8_and_float(self):
         """uint8 原样保存，浮点按 0-1 缩放到 0-255。
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         from PIL import Image
 
@@ -66,9 +63,6 @@ class RgbVideoExportTests(unittest.TestCase):
 
     def test_capture_consistency(self):
         """fps 与 capture 元数据一致时通过，不一致/非法时抛 ValueError。
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         capture = {"control_dt": 1 / 30, "frame_stride": 2}
         self.assertAlmostEqual(encode_fps_from_capture(capture), 15.0)
@@ -85,9 +79,6 @@ class RgbVideoExportTests(unittest.TestCase):
 
     def test_invalid_inputs(self):
         """空帧列表与非正 fps 抛 ValueError。
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         with self.assertRaises(ValueError):
             build_rgb_video_export_command([], "/tmp/out.mp4", fps=30.0)
@@ -96,9 +87,6 @@ class RgbVideoExportTests(unittest.TestCase):
 
     def test_frame_pattern(self):
         """帧 glob 模式按目录拼接。
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         self.assertEqual(describe_frame_pattern("/tmp/frames"), "/tmp/frames/*.png")
 

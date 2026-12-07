@@ -251,11 +251,6 @@ class BuildConfigTests(unittest.TestCase):
         self.assertEqual(meta.config["objects"], {"task_plate": {"type": "DatasetObject", "name": "task_plate"}})
 
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 def _scene_with_missing_class() -> dict:
     """造一份带缺失物体类的 scene：``dishwasher_x`` 指向本机不存在的 ``mmb_sim``。
 
@@ -365,3 +360,7 @@ class MissingObjectClassTests(unittest.TestCase):
         self.assertEqual(sorted(embedded["objects_info"]["init_info"]),
                          sorted(scene["objects_info"]["init_info"]))
         self.assertEqual(embedded["objects_info"]["init_info"]["Robot"]["class_name"], "Robot")
+
+
+if __name__ == "__main__":
+    unittest.main()

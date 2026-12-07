@@ -103,9 +103,6 @@ class SpatialObstacleExtractionTest(unittest.TestCase):
     def test_far_and_large_boxes_filtered(self):
         """远场与超尺度盒子被剪掉，近场人尺度盒子保留。
 
-        输入: 见测试上下文中的输入。
-        输出: 断言成立即通过或有返回值。
-        失败行为: 断言不成立或输入非法时抛异常。
         """
         objects = [
             _Obj("near_cabinet", (0.6, -0.4, 0.0), (1.2, 0.4, 0.9)),

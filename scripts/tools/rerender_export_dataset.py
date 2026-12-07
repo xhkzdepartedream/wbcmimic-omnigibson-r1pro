@@ -24,6 +24,7 @@ DEFAULT_VIEWS = ("head", "left_wrist", "right_wrist")
 STATES_FILENAME = "sim_states.npz"
 VISIBILITY_FILENAME = "visibility_assessment.json"
 RECORD_FILENAME = "record.json"
+RUN_SUMMARY_FILENAME = "run_summary.json"
 MANIFEST_FILENAME = "export_manifest.json"
 
 
@@ -51,7 +52,6 @@ def build_parser() -> argparse.ArgumentParser:
                         help="跳过导出文件里已完整写出的同标签候选")
     parser.add_argument("--max-episodes", type=int, default=0,
                         help="最多导出多少条（0 表示不限制）")
-    parser.add_argument("--device", default="cuda:0", help="仿真渲染设备，缺省 cuda:0")
     parser.add_argument("--manifest-out", default="",
                         help="清单输出路径，缺省与 --out-hdf5 同目录的 export_manifest.json")
     parser.add_argument("--dry-run", action="store_true",
@@ -140,7 +140,7 @@ def scene_object_count_hint(run_dir: Path) -> tuple[int, str]:
     失败行为: 无（JSON 缺失或字段缺失都退化为 unknown）。
     """
     for name, keys in ((RECORD_FILENAME, ("scene_object_count", "scene_objects")),
-                       ("r06_suite.json", ("scene_object_count",))):
+                       (RUN_SUMMARY_FILENAME, ("scene_object_count",))):
         payload = read_json_if_present(run_dir / name)
         for key in keys:
             value = payload.get(key)

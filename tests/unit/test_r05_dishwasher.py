@@ -13,11 +13,8 @@ from wbog.core.geometry.rigid_transforms import (
     aabb_xy_margin,
     fit_delta_in_box,
     matrix_to_quaternion_wxyz,
-    perturbed_base_pose,
     quaternion_wxyz_to_xyzw,
-    rotation_z,
 )
-from wbog.runtime.sim.trajectory_source import gate_steps_for
 from wbog.tasks import r05_dishwasher as r05
 from wbog.tasks.task_registry import registered_run_tasks, task_run_entry
 
@@ -267,21 +264,7 @@ class CliAndRegistryTest(unittest.TestCase):
 
 
 class SharedGeometrySinkTest(unittest.TestCase):
-    """校验 r05 的几何符号已下沉通用层，且旧公开名与通用实现逐值等价。"""
-
-    def test_rotation_z_matches_shared_implementation(self) -> None:
-        self.assertTrue(np.allclose(r05.rotation_z(37.0), rotation_z(37.0)))
-
-    def test_perturbed_base_pose_matches_shared_implementation(self) -> None:
-        pose = np.eye(4)
-        pose[:3, 3] = [1.0, 2.0, 0.3]
-        self.assertTrue(np.allclose(
-            r05.perturbed_base_pose(pose, (0.1, -0.2, 15.0)),
-            perturbed_base_pose(pose, (0.1, -0.2, 15.0))))
-
-    def test_gate_steps_match_trajectory_source(self) -> None:
-        source = SimpleNamespace(close_start=5, release_step=9)
-        self.assertEqual(r05.gate_steps_for(source), gate_steps_for(source))
+    """校验 r05 的薄封装与通用层实现逐值等价（同对象重导出不重复断言）。"""
 
     def test_place_target_margin_matches_aabb_helper(self) -> None:
         counter = SimpleNamespace(name="counter", aabb=np.array([0.0, 0.0, 0.0, 2.0, 1.0, 1.0]))
