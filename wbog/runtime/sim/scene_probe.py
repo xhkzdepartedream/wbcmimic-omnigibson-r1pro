@@ -1,9 +1,12 @@
-"""只读仿真世界探针：障碍提取（二维底盘层与三维关键连杆）与 PhysX 接触采样。
+"""仿真世界探针：障碍提取、PhysX 接触采样与落地式初态沉降门。
 
-本模块只读场景对象的 AABB、类别与当前物理步的接触对，不修改仿真状态、不做合法性判定；
-接触语义（允许部位、阶段阈值）归 ``wbog.evaluation`` 层，机器人部位与物体角色由调用方传入。
+本模块分两块职责。其一只读：障碍提取（二维底盘层与三维关键连杆）与接触采样只读场景对象的 AABB、
+类别与当前物理步的接触对，不修改仿真状态。其二 ``settle_object_pose`` 是仓内唯一的落地式沉降门：
+它写物体位姿、推进物理、恢复机器人，并给出初态合法性阶段报告；r05/r06/pnp 三个调用方共享同一套
+阶段机与支撑面真值表，各自只透传自己的历史阈值（阈值不在本模块统一）。接触语义（允许部位、阶段
+阈值）仍归 ``wbog.evaluation`` 层，机器人部位与物体角色由调用方传入。
 放在仿真接入层而不是评估层，是为了让任务执行器能直接采样接触而无需依赖评估层。
-除障碍提取外，本模块也提供两个与场景绑定的薄助手：``scene_object_by_name``（按名字取物体）
+除上述职责外，本模块也提供与场景绑定的薄助手：``scene_object_by_name``（按名字取物体）
 与 ``apply_base_perturbation``（写底盘初态并核对实测偏差）；套件定义仍属任务层。
 
 筛选口径:
@@ -141,7 +144,7 @@ def query_aabb_overlaps(target_obj: Any, candidates: Iterable[Any], *, margin_m:
     return overlaps
 
 
-def _robot_signature(robot: Any) -> dict[str, np.ndarray]:
+def robot_signature(robot: Any) -> dict[str, np.ndarray]:
     """记录机器人基座位姿/速度与关节位置/速度，供落定后恢复校验。"""
     return {
         "base_pos": np.asarray(robot.get_position(), dtype=np.float64).reshape(-1),
@@ -153,7 +156,7 @@ def _robot_signature(robot: Any) -> dict[str, np.ndarray]:
     }
 
 
-def _robot_field_diffs(
+def robot_field_diffs(
     robot: Any,
     reference: Mapping[str, np.ndarray],
     *,
@@ -161,12 +164,12 @@ def _robot_field_diffs(
 ) -> dict[str, float]:
     """返回机器人各显式字段与参考值的最大绝对差；形状不一致记为 ``inf``。
 
-    输入: robot: 机器人实例；reference: ``_robot_signature`` 的参考快照；
+    输入: robot: 机器人实例；reference: ``robot_signature`` 的参考快照；
         empty_is_inf: 字段为空数组时是否记 ``inf``（``False`` 记 ``0.0``，即「无可比字段不算偏离」）。
     输出: 字段名到最大绝对差（空/形状不符者按 ``empty_is_inf`` 记为 ``inf`` 或 ``0.0``）的字典。
     失败行为: 纯数值比较，不抛异常。
     """
-    current = _robot_signature(robot)
+    current = robot_signature(robot)
     diffs: dict[str, float] = {}
     for key, expected in reference.items():
         actual = np.asarray(current.get(key, np.zeros(0)), dtype=np.float64)
@@ -204,6 +207,22 @@ def contact_objects(env: Any, obj: Any) -> list[str]:
     return names
 
 
+def _quaternion_angle_deg_xyzw(first: Any, second: Any) -> float:
+    """返回两个 xyzw 四元数之间的夹角（度），非有限或零模长退化为 ``0.0``。"""
+    q1 = np.asarray(first, dtype=np.float64).reshape(-1)[:4]
+    q2 = np.asarray(second, dtype=np.float64).reshape(-1)[:4]
+    if q1.shape != (4,) or q2.shape != (4,):
+        return 0.0
+    if not (np.isfinite(q1).all() and np.isfinite(q2).all()):
+        return 0.0
+    n1 = float(np.linalg.norm(q1))
+    n2 = float(np.linalg.norm(q2))
+    if n1 <= 0.0 or n2 <= 0.0:
+        return 0.0
+    dot = min(1.0, abs(float(np.dot(q1 / n1, q2 / n2))))
+    return float(np.degrees(2.0 * np.arccos(dot)))
+
+
 def settle_object_pose(
     og: Any,
     env: Any,
@@ -214,12 +233,21 @@ def settle_object_pose(
     settle_steps: int = 30,
     allowed_supports: Sequence[str] = (),
     required_supports: Sequence[str] = (),
-    max_tilt_deg: float = 15.0,
+    max_tilt_deg: float | None = 15.0,
     max_slide_m: float = 0.05,
     overlap_margin_m: float = 1e-3,
     overlap_radius_m: float = 0.35,
+    pre_overlap_check: bool = True,
+    reference_orn_xyzw: Any | None = None,
+    max_orientation_delta_deg: float | None = None,
+    max_lin_speed: float | None = None,
+    max_ang_speed: float | None = None,
+    robot_diff_empty_is_inf: bool = False,
 ) -> dict[str, Any]:
     """把物体瞬移到目标位姿、物理沉降并逐阶段校验初态合法性。
+
+    本函数是全仓唯一的落地式沉降门：三个调用方（r06 随机初态、r06 套装扰动、pnp 候选初态）
+    共享同一套阶段机与支撑面真值表，各自只在参数里透传自己的历史阈值，阈值本身不在这里统一。
 
     算法与依据:
       · 阶段一 ``apply_updates``：写入目标位置与朝向、清零速度并唤醒刚体；
@@ -227,16 +255,24 @@ def settle_object_pose(
         瞬移最容易引入外部穿模，必须先查再沉降；
       · 阶段三 ``settling``：推进 ``settle_steps`` 步物理并恢复机器人状态，
         记录恢复残差；
-      · 阶段四 ``after_settling``：倾角、滑移、支撑面接触三项后验检查。
+      · 阶段四 ``after_settling``：倾角/朝向差、滑移、速度稳定、支撑面接触四项后验检查。
     输入:
       · og: OmniGibson 模块（需 ``sim.step_physics``）；env: 环境；obj: 目标物体。
       · target_pos: 目标世界位置 (3,)；target_orn_xyzw: 目标世界朝向 (4,)，xyzw 次序。
       · settle_steps: 沉降物理步数；allowed_supports/required_supports: 允许/必含支撑面。
-      · max_tilt_deg/max_slide_m: 直立与滑移容差。
+      · max_tilt_deg/max_slide_m: 直立与滑移容差；``max_tilt_deg=None`` 不判直立（pnp 口径）。
       · overlap_margin_m/overlap_radius_m: 穿模预检的重叠余量与邻域半径。
+      · pre_overlap_check: 为真时在瞬移后立刻预检穿模并直接判失败（r06 口径）；为假时改在沉降后
+        只记录 ``aabb_overlap_objects`` 而不当作门（pnp 与 r06 套装扰动口径）。
+      · reference_orn_xyzw/max_orientation_delta_deg: 给定参考朝向后额外判 ``orientation_ok``
+        （pnp 用源轨迹朝向与 25°），不传则不判。
+      · max_lin_speed/max_ang_speed: 给定时额外判 ``stable``（速度稳定，pnp 用 0.02/0.1）。
+      · robot_diff_empty_is_inf: 机器人字段为空数组时是否按「未恢复」记 ``inf``（pnp 口径为真）。
     输出: 含 ``passed``、``failure_stage``、``checks``、``details`` 以及 ``pose``、
-        ``settled_pos``、``tilt_deg``、``slide_m``、接触与穿模列表的字典；字段与
-        ``InitializationReport`` 语义一致，可直接落盘审计。
+        ``settled_pos``/``settled_orn``、``tilt_deg``、``slide_m``、``settled_linear_speed``、
+        ``settled_angular_speed``、``orientation_delta_deg``、``robot_restore_max_diff``、
+        ``robot_restore_diffs`` 与接触/支撑/穿模列表的字典；字段与 ``InitializationReport``
+        语义一致，可直接落盘审计。
     失败行为: 阶段内异常写成对应 ``failure_stage`` 并返回 ``passed=False``，不向上抛。
     """
     position = np.asarray(target_pos, dtype=np.float64).reshape(-1)[:3]
@@ -248,16 +284,18 @@ def settle_object_pose(
 
     robot = env.scene.robots[0] if getattr(env.scene, "robots", None) else None
     robot_state = robot.dump_state(serialized=False) if robot is not None else None
-    robot_reference = _robot_signature(robot) if robot is not None else {}
+    robot_reference = robot_signature(robot) if robot is not None else {}
     checks: dict[str, Any] = {}
     details: dict[str, Any] = {"target_pos": position.tolist(), "target_orn_xyzw": orn.tolist()}
 
     def _restore_robot() -> float:
         """把机器人恢复到写入前的状态并返回最大字段残差。"""
         if robot is None:
+            details["robot_restore_diffs"] = {}
             return 0.0
         robot.load_state(robot_state, serialized=False)
-        diffs = _robot_field_diffs(robot, robot_reference)
+        diffs = robot_field_diffs(robot, robot_reference, empty_is_inf=robot_diff_empty_is_inf)
+        details["robot_restore_diffs"] = dict(diffs)
         return max(diffs.values()) if diffs else 0.0
 
     def _fail(stage: str) -> dict[str, Any]:
@@ -309,17 +347,23 @@ def settle_object_pose(
         return _fail("apply_updates")
     checks["applied"] = True
 
-    nearby = [
-        item for item in env.scene.objects
-        if item is not obj
-        and float(np.linalg.norm(np.asarray(item.get_position(), dtype=np.float64).reshape(-1)[:3]
-                                - position)) < float(overlap_radius_m)
-    ]
-    overlaps = query_aabb_overlaps(obj, nearby, margin_m=overlap_margin_m)
-    details["aabb_overlap_objects"] = overlaps
-    checks["no_external_overlap_before_settling"] = not overlaps
-    if overlaps:
-        return _fail("before_settling")
+    def _overlap_objects(center: np.ndarray) -> list[str]:
+        """列出以 ``center`` 为心、半径 ``overlap_radius_m`` 的邻域内与目标 AABB 穿模的物体名。"""
+        nearby = [
+            item for item in env.scene.objects
+            if item is not obj
+            and float(np.linalg.norm(np.asarray(item.get_position(), dtype=np.float64).reshape(-1)[:3]
+                                    - center)) < float(overlap_radius_m)
+        ]
+        return query_aabb_overlaps(obj, nearby, margin_m=overlap_margin_m)
+
+    overlaps: list[str] = []
+    if pre_overlap_check:
+        overlaps = _overlap_objects(position)
+        details["aabb_overlap_objects"] = overlaps
+        checks["no_external_overlap_before_settling"] = not overlaps
+        if overlaps:
+            return _fail("before_settling")
 
     try:
         for _ in range(int(settle_steps)):
@@ -340,22 +384,53 @@ def settle_object_pose(
     slide = float(np.linalg.norm(settled_pos - position))
     details["tilt_deg"] = tilt
     details["slide_m"] = slide
+
+    def _speed(getter: str) -> float:
+        """取刚体线/角速度模长；无速度接口的假对象退化为 ``0.0``。"""
+        try:
+            value = getattr(obj, getter)()
+        except Exception:  # noqa: BLE001 - 部分假对象没有速度接口
+            return 0.0
+        return float(np.linalg.norm(np.asarray(value).reshape(-1)))
+
+    linear_speed = _speed("get_linear_velocity")
+    angular_speed = _speed("get_angular_velocity")
+    details["settled_linear_speed"] = linear_speed
+    details["settled_angular_speed"] = angular_speed
+    orientation_delta: float | None = None
+    if reference_orn_xyzw is not None:
+        orientation_delta = _quaternion_angle_deg_xyzw(settled_orn, reference_orn_xyzw)
+        details["orientation_delta_deg"] = orientation_delta
     contacts = contact_objects(env, obj)
     allowed = {str(name) for name in allowed_supports if name}
-    required = sorted({str(name) for name in required_supports if name})
-    supports = [name for name in contacts if name in allowed]
-    forbidden = [name for name in contacts if name not in allowed]
-    required_matched = True if not required else any(name in required for name in contacts)
+    # 支撑面判定只有一份真值表：列表与必含支撑匹配均取 evaluate_support_contacts。
+    support_result = evaluate_support_contacts(contacts, allowed_supports, required_supports)
+    supports = support_result["supports"]
+    forbidden = support_result["forbidden"]
+    required = support_result["required_supports"]
+    required_matched = support_result["required_support_matched"]
     details.update(contact_objects=contacts, support_objects=supports,
                    forbidden_contacts=forbidden, required_supports=required)
+    if not pre_overlap_check:
+        # 未做瞬移前预检时，改在沉降后只记录穿模清单，不把它当作门（pnp 与 r06 套装扰动口径）。
+        overlaps = _overlap_objects(settled_pos)
+        details["aabb_overlap_objects"] = overlaps
+        details["overlap_checked_after_settling"] = True
     checks.update(
         supported=bool(supports) if allowed else True,
         required_support_matched=bool(required_matched),
-        no_forbidden_contact=not forbidden if allowed else True,
-        upright=bool(tilt <= float(max_tilt_deg)),
+        no_forbidden_contact=(not forbidden) if allowed else True,
         not_slid=bool(slide <= float(max_slide_m)),
         robot_restored=bool(restore_diff <= 1e-4),
     )
+    if max_tilt_deg is not None:
+        checks["upright"] = bool(tilt <= float(max_tilt_deg))
+    if orientation_delta is not None and max_orientation_delta_deg is not None:
+        checks["orientation_ok"] = bool(orientation_delta <= float(max_orientation_delta_deg))
+    if max_lin_speed is not None or max_ang_speed is not None:
+        lin_limit = float("inf") if max_lin_speed is None else float(max_lin_speed)
+        ang_limit = float("inf") if max_ang_speed is None else float(max_ang_speed)
+        checks["stable"] = bool(linear_speed <= lin_limit and angular_speed <= ang_limit)
     passed = all(bool(value) for key, value in checks.items() if key != "applied") and bool(checks["applied"])
     if passed:
         return {
@@ -375,6 +450,10 @@ def settle_object_pose(
             "forbidden_contacts": forbidden,
             "aabb_overlap_objects": overlaps,
             "robot_restore_max_diff": restore_diff,
+            "robot_restore_diffs": dict(details.get("robot_restore_diffs", {})),
+            "settled_linear_speed": linear_speed,
+            "settled_angular_speed": angular_speed,
+            "orientation_delta_deg": orientation_delta,
         }
     failed = {
         "passed": False,
@@ -393,6 +472,10 @@ def settle_object_pose(
         "forbidden_contacts": forbidden,
         "aabb_overlap_objects": overlaps,
         "robot_restore_max_diff": restore_diff,
+        "robot_restore_diffs": dict(details.get("robot_restore_diffs", {})),
+        "settled_linear_speed": linear_speed,
+        "settled_angular_speed": angular_speed,
+        "orientation_delta_deg": orientation_delta,
     }
     return failed
 

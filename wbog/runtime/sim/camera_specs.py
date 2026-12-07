@@ -12,6 +12,8 @@
 """
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 from wbog.core.geometry.rigid_transforms import matrix_to_quaternion_wxyz
@@ -21,6 +23,31 @@ CAMERA_ALIASES: dict[str, str] = {
     "base": "base_follow_camera",
     "center": "center_follow_camera",
     "world": "review_camera",
+}
+
+#: 任务无关的随车审阅机位：几何全部在 R1Pro 底盘（``base_link``）坐标系下给定，
+#: 与 ``configs/tasks/pnp_lunchbox_v1.yaml`` 的两个随车机位逐位一致，但不再依赖任何任务 YAML。
+R1PRO_BASE_FOLLOW_CAMERA: dict[str, Any] = {
+    "name": "r1pro_base_follow",
+    "mount": "base_link",
+    "position": [-0.2, 0.6, 2.0],
+    "orientation_xyzw": [-0.193, 0.4163, 0.8062, -0.3734],
+    "image_width": 540,
+    "image_height": 540,
+}
+R1PRO_CENTER_FOLLOW_CAMERA: dict[str, Any] = {
+    "name": "r1pro_center_follow",
+    "mount": "base_link",
+    "position": [-0.4, 0.0, 2.0],
+    "orientation_xyzw": [0.2706, -0.2706, -0.6533, 0.6533],
+    "image_width": 540,
+    "image_height": 540,
+}
+DEFAULT_FOLLOW_CAMERAS: dict[str, dict[str, Any]] = {
+    "base": R1PRO_BASE_FOLLOW_CAMERA,
+    "base_follow_camera": R1PRO_BASE_FOLLOW_CAMERA,
+    "center": R1PRO_CENTER_FOLLOW_CAMERA,
+    "center_follow_camera": R1PRO_CENTER_FOLLOW_CAMERA,
 }
 
 
@@ -171,6 +198,42 @@ def camera_spec_from_task_config(
         "sensor_kwargs": {"image_width": width, "image_height": height},
         "position": position,
         "orientation": orientation,
+        "pose_frame": "parent",
+    }
+
+
+def default_follow_camera_spec(selection: str = "base", *, robot_configs: list[dict] | None = None) -> dict:
+    """返回不依赖任务 YAML 的随车审阅相机规格。
+
+    输入:
+      · selection: 机位名，支持 ``base`` / ``center`` 及两个完整键名。
+      · robot_configs: 可选机器人配置；给出时用它解析实际挂载路径，否则留 ``/base_link/<name>``
+        占位（``build_l3_environment_config`` / ``build_behavior_environment_config`` 会改写）。
+    输出: 返回 OmniGibson external_sensors 可直接使用的相机配置字典。
+    失败行为: 机位名未知时抛 ``ValueError``；固定世界系展示机位属具体任务配置，不在此提供。
+    """
+    spec = DEFAULT_FOLLOW_CAMERAS.get(str(selection).strip())
+    if spec is None:
+        raise ValueError(
+            f"未知的默认随车机位 {selection!r}；可选 {sorted(DEFAULT_FOLLOW_CAMERAS)}"
+            "（固定世界系展示机位必须来自具体任务配置）")
+    mount = str(spec["mount"])
+    name = str(spec["name"])
+    robots = list(robot_configs or [])
+    relative_prim_path = (
+        _resolve_mount_prim_path(robots, mount, name) if robots else f"/{mount}/{name}")
+    return {
+        "sensor_type": "VisionSensor",
+        "name": name,
+        "relative_prim_path": relative_prim_path,
+        "modalities": ["rgb"],
+        "include_in_obs": False,
+        "sensor_kwargs": {
+            "image_width": int(spec["image_width"]),
+            "image_height": int(spec["image_height"]),
+        },
+        "position": [float(value) for value in spec["position"]],
+        "orientation": [float(value) for value in spec["orientation_xyzw"]],
         "pose_frame": "parent",
     }
 

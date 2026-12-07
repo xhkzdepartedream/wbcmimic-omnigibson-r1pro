@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-07T08:12:55Z",
+  "updated_at": "2026-12-07T08:22:19Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "ff9620b7178cb75dbfed07c82af21a9db2abe74e8ff5f82f2335792367fb25cb",
-      "size": 28897,
-      "normalized_sha256": "ff9620b7178cb75dbfed07c82af21a9db2abe74e8ff5f82f2335792367fb25cb"
+      "sha256": "d67acb6bac335345c8469af832ac2c77238dac3763dcdb1b5f6be0563ff2761b",
+      "size": 28999,
+      "normalized_sha256": "d67acb6bac335345c8469af832ac2c77238dac3763dcdb1b5f6be0563ff2761b"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -881,9 +881,9 @@
     },
     "wbog/runtime/sim/camera_specs.py": {
       "role": "index",
-      "sha256": "9e78ac63982fea1180c932c34606e6e0ce6968324b5249780e7386cb78c1ba7e",
-      "size": 19470,
-      "normalized_sha256": "9e78ac63982fea1180c932c34606e6e0ce6968324b5249780e7386cb78c1ba7e"
+      "sha256": "c2a051fac3f535934e52314a2a4ca495fb5e788f700b45a6a9f01c061363efa8",
+      "size": 22207,
+      "normalized_sha256": "c2a051fac3f535934e52314a2a4ca495fb5e788f700b45a6a9f01c061363efa8"
     },
     "wbog/runtime/sim/contact_sampling.py": {
       "role": "index",
@@ -893,9 +893,9 @@
     },
     "wbog/runtime/sim/environment.py": {
       "role": "index",
-      "sha256": "58d464e89df5991844ed3d96575175592ed8226f2f27a2bc22835392549b941e",
-      "size": 40615,
-      "normalized_sha256": "58d464e89df5991844ed3d96575175592ed8226f2f27a2bc22835392549b941e"
+      "sha256": "060de00335ada64f20967e5cc7e0bc4afe3ff59fb7a29fe6a9ea6e30fe052f88",
+      "size": 43021,
+      "normalized_sha256": "060de00335ada64f20967e5cc7e0bc4afe3ff59fb7a29fe6a9ea6e30fe052f88"
     },
     "wbog/runtime/sim/initial_state_updates.py": {
       "role": "index",
@@ -941,9 +941,9 @@
     },
     "wbog/runtime/sim/scene_probe.py": {
       "role": "index",
-      "sha256": "32ebd645be00e8d00e5344d5f69474243a47c397a5deae05a3def21b5810d543",
-      "size": 38246,
-      "normalized_sha256": "32ebd645be00e8d00e5344d5f69474243a47c397a5deae05a3def21b5810d543"
+      "sha256": "546d2a307ec979c8223250e30855f3d8282a9fec8f4fc3047bc496099268f86b",
+      "size": 43377,
+      "normalized_sha256": "546d2a307ec979c8223250e30855f3d8282a9fec8f4fc3047bc496099268f86b"
     },
     "wbog/runtime/sim/trajectory_source.py": {
       "role": "index",
@@ -1223,9 +1223,9 @@
     },
     "wbog/tasks/pnp_lunchbox/settle_check.py": {
       "role": "index",
-      "sha256": "b9b0c535be3c9ec5ed90226d28941c96bd19c354c0b0c883626840be9e6cfc39",
-      "size": 5708,
-      "normalized_sha256": "b9b0c535be3c9ec5ed90226d28941c96bd19c354c0b0c883626840be9e6cfc39"
+      "sha256": "1e13d6fd8556e82b317829c937121bae00624da84f095f701646156edd2e9a67",
+      "size": 4713,
+      "normalized_sha256": "1e13d6fd8556e82b317829c937121bae00624da84f095f701646156edd2e9a67"
     },
     "wbog/tasks/pnp_lunchbox/setup/__init__.py": {
       "role": "index",
@@ -1265,15 +1265,15 @@
     },
     "wbog/tasks/r05_dishwasher.py": {
       "role": "index",
-      "sha256": "b89aa93b13220899affc023a3997fa6f54e0002aa4f9e5086855f7644cdba441",
-      "size": 27629,
-      "normalized_sha256": "b89aa93b13220899affc023a3997fa6f54e0002aa4f9e5086855f7644cdba441"
+      "sha256": "cbe3511228c192b2ff02332cdc9af3c732d6621a27ed783e1a6a628bf571685d",
+      "size": 27117,
+      "normalized_sha256": "cbe3511228c192b2ff02332cdc9af3c732d6621a27ed783e1a6a628bf571685d"
     },
     "wbog/tasks/r06_tray.py": {
       "role": "index",
-      "sha256": "663d4f929b8687c52172a6f2bb250c6ca26cb31c5ba5ca08cec1a3d31264e686",
-      "size": 43865,
-      "normalized_sha256": "663d4f929b8687c52172a6f2bb250c6ca26cb31c5ba5ca08cec1a3d31264e686"
+      "sha256": "7910108ad62cbd5d7be46294ee114965e0501c3f27183c45c7d7f2d65e1ff4c7",
+      "size": 43410,
+      "normalized_sha256": "7910108ad62cbd5d7be46294ee114965e0501c3f27183c45c7d7f2d65e1ff4c7"
     },
     "wbog/tasks/task_registry.py": {
       "role": "index",

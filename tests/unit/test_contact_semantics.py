@@ -15,7 +15,7 @@ from wbog.evaluation.contact_semantics import (
     step_contact_parts,
     summarize_contact_parts,
 )
-from wbog.tasks.pnp_lunchbox.settle_check import (
+from wbog.runtime.sim.scene_probe import (
     evaluate_support_contacts,
     resolve_required_supports,
 )

@@ -12,7 +12,7 @@
   2. 12 轨确定性三维扰动套件：``pick_only``（杯子在备餐台偏移）/ ``place_only``（托盘内
      目标落点偏移）/ ``combo``（起落点 + 机器人底盘初态安全偏移）各 4 条；
   3. 杯子直立倾角、托盘足迹余量与旁侧水杯（``carry_cup_0``）扰动指标采集，并在
-     ``safe_simulation_shutdown`` 退出前落盘完整汇总。
+     ``open_l3_task_session`` 退出（内部走安全关停）前落盘完整汇总。
 """
 from __future__ import annotations
 
@@ -49,14 +49,7 @@ from wbog.core.geometry.random_init import (
     sample_random_init_suite,
 )
 from wbog.data.storage.json_files import is_completed_track_dir, read_json, write_json
-from wbog.runtime.sim.environment import (
-    build_l3_environment_config,
-    create_omnigibson_session,
-    missing_object_classes,
-    read_l3_recording_scene,
-    safe_simulation_shutdown,
-)
-from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
+from wbog.runtime.sim.environment import open_l3_task_session
 from wbog.runtime.sim.scene_probe import (
     aabb_min_max,
     apply_base_perturbation as _apply_base_perturbation_common,
@@ -298,9 +291,12 @@ def _apply_cup_pick_perturbation(
     *,
     settle_steps: int = CUP_SETTLE_STEPS,
 ) -> dict[str, Any]:
-    """把 ``carry_cup_1`` 平移到扰动起点并做短沉降，同时锁住机器人状态与校验直立稳定。"""
-    import torch
+    """把 ``carry_cup_1`` 平移到扰动起点并做短沉降，同时锁住机器人状态与校验直立稳定。
 
+    沉降本身全部委托给 ``scene_probe.settle_object_pose``（与随机初态路径同一个门）；本函数只负责
+    把扰动增量加上源起点与映射回本任务既有的 ``pick_init`` 键集。倾角 15°/滑移 0.05 m 是套装路径的
+    历史阈值，与随机路径的 ``CUP_TILT_PASS_DEG`` 不同，不得在此统一。
+    """
     delta = np.asarray(pick_delta, dtype=np.float64)
     if not np.any(delta):
         pos = to_numpy(cup.get_position())
@@ -313,36 +309,27 @@ def _apply_cup_pick_perturbation(
             "slide_m": 0.0,
             "passed": True,
         }
-    robot = env.scene.robots[0]
-    robot_state = robot.dump_state(serialized=False)
-    target_pos = np.asarray(source_pose[:3, 3], dtype=np.float64) + delta
     source_orn = to_numpy(cup.get_orientation())
-    device = cup.get_position().device
-    cup.set_position_orientation(
-        torch.tensor(target_pos, dtype=torch.float32, device=device),
-        torch.tensor(source_orn, dtype=torch.float32, device=device),
+    target_pos = np.asarray(source_pose[:3, 3], dtype=np.float64) + delta
+    settled = settle_object_pose(
+        og, env, cup, target_pos, source_orn,
+        settle_steps=int(settle_steps),
+        max_tilt_deg=15.0,
+        max_slide_m=0.05,
+        pre_overlap_check=False,
     )
-    try:
-        cup.set_linear_velocity(torch.zeros(3, device=device))
-        cup.set_angular_velocity(torch.zeros(3, device=device))
-        cup.wake()
-    except Exception:  # noqa: BLE001
-        pass
-    for _ in range(int(settle_steps)):
-        og.sim.step_physics()
-    robot.load_state(robot_state, serialized=False)
-    settled_pos = to_numpy(cup.get_position())
-    settled_orn = to_numpy(cup.get_orientation())
-    tilt = upright_tilt_deg(settled_orn)
-    slide = float(np.linalg.norm(settled_pos - target_pos))
+    if settled["failure_stage"] in ("apply_updates", "settling"):
+        # 写入位姿或推进物理本身失败：不能返回半截记录，按历史行为让异常上抛。
+        raise RuntimeError(
+            f"杯子扰动沉降在 {settled['failure_stage']} 阶段失败: {settled['details']!r}")
     return {
         "applied": True,
-        "pose": pose_to_matrix_xyzw(settled_pos, settled_orn),
+        "pose": settled["pose"],
         "target_pos": target_pos.tolist(),
-        "settled_pos": settled_pos.tolist(),
-        "tilt_deg": tilt,
-        "slide_m": slide,
-        "passed": bool(tilt <= 15.0 and slide <= 0.05),
+        "settled_pos": list(settled["settled_pos"]),
+        "tilt_deg": float(settled["tilt_deg"]),
+        "slide_m": float(settled["slide_m"]),
+        "passed": bool(settled["passed"]),
     }
 
 
@@ -608,38 +595,27 @@ def run_suite(
         raise FileNotFoundError(source_npz)
 
     os.makedirs(out_dir, exist_ok=True)
+    from wbog.runtime.sim.camera_specs import default_follow_camera_spec
     from wbog.runtime.sim.trajectory_stepper import run_controller_trajectory
-    import omnigibson as og
 
-    recording_scene = read_l3_recording_scene(recording)
-    missing = missing_object_classes(recording_scene.scene)
     camera_specs: list[dict[str, Any]] = []
-    if camera != "none":
-        from wbog.runtime.sim.camera_specs import resolve_camera_from_task_config
-
-        cam_spec, _key, _mode = resolve_camera_from_task_config(
-            "configs/tasks/pnp_lunchbox_v1.yaml",
-            selection=camera,
-            robot_configs=list(recording_scene.config.get("robots") or []),
-        )
-        camera_specs = [cam_spec]
-    config = build_l3_environment_config(
-        recording_scene, keep_scene_robots=True, camera_specs=camera_specs,
-        substitute_missing_classes=bool(missing))
+    if str(camera) != "none":
+        # 随车审阅机位的几何在 R1Pro 底盘坐标系下，与具体任务无关，不再借 pnp 任务 YAML。
+        camera_specs = [default_follow_camera_spec(camera)]
 
     summary: dict[str, Any] = {
         "task": "r06_tray",
         "recording": recording,
         "window": [int(start_frame), int(end_frame)],
         "active_arm": str(active_arm),
-        "missing_object_classes": dict(missing),
+        "missing_object_classes": {},
         "baseline_wbc": None,
         "tracks": [],
     }
-    with safe_simulation_shutdown(og):
-        session = create_omnigibson_session(config)
+    with open_l3_task_session(recording, camera_specs=camera_specs) as session:
+        summary["missing_object_classes"] = dict(session.missing_classes)
         env = session.env
-        runtime = R1ProRobotRuntime(session.og, env, session.robot, session.torch)
+        runtime = session.runtime
         cameras = None
         if camera_specs:
             from wbog.runtime.sim.environment import external_cameras, flush_render_pipeline
@@ -856,7 +832,7 @@ def run_suite(
             summary["tracks"].append(rec)
             write_json(summary_path, summary)
 
-        # 在 safe_simulation_shutdown 退出前落盘汇总，避免 Kit 关停截断。
+        # 在 open_l3_task_session 退出（安全关停）前落盘汇总，避免 Kit 关停截断。
         write_json(summary_path, summary)
     return summary
 
@@ -877,7 +853,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--end-frame", type=int, default=DEFAULT_END_FRAME)
     parser.add_argument("--qp-config", default=DEFAULT_QP_CONFIG, help="QP 覆盖 YAML 路径")
     parser.add_argument("--active-arm", default="left", choices=("left", "right"))
-    parser.add_argument("--camera", default="none", help="回放相机：none / base / center / world")
+    parser.add_argument("--camera", default="none",
+                        help="回放相机：none / base / center（固定世界系展示机位属具体任务配置）")
     parser.add_argument("--dry-run", action="store_true", help="只打印扰动套件或随机样本不建仿真")
     parser.add_argument("--resume", action="store_true",
                         help="跳过已有完整 record.json 的轨（断点续跑，默认关闭）")

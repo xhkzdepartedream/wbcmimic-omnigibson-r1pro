@@ -1,7 +1,9 @@
 """PnP 候选初态：从基线恢复、搬物沉降与合法性检查。
 
-支撑面判定（``evaluate_support_contacts`` / ``resolve_required_supports``）与接触/机器人
-恢复原语已下沉到 ``wbog/runtime/sim/scene_probe.py``，本模块只保留薄转发，对外名字不变。
+落地式沉降门与支撑面判定已下沉到 ``wbog/runtime/sim/scene_probe.py``
+（``settle_object_pose`` / ``evaluate_support_contacts`` / ``resolve_required_supports``），
+本模块只保留任务口径适配：把候选提议翻译成目标位姿、按 PnP 历史阈值调用共享沉降门、
+再把返回值映射回本任务既有的 ``record`` 契约（键名与数值口径与下沉前一致）。
 """
 from __future__ import annotations
 
@@ -10,17 +12,9 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw
-from wbog.runtime.sim.scene_probe import (
-    _robot_field_diffs,
-    _robot_signature,
-    contact_objects,
-    evaluate_support_contacts,
-    query_aabb_overlaps,
-    resolve_required_supports,
-)
-from wbog.runtime.sim.trajectory_source import to_numpy
+from wbog.runtime.sim.scene_probe import resolve_required_supports, settle_object_pose
 
+#: PnP 候选初态的历史阈值：不与 r06 统一，改口径等于改数据。
 STABILITY_LIN_MPS = 0.02
 STABILITY_ANG_RPS = 0.1
 ORIENTATION_TOL_DEG = 25.0
@@ -42,85 +36,68 @@ def prepare_candidate(
 
     若 ``required_supports`` 显式给定，或候选字典带有 ``required_support`` / ``start_surface``
     （且属于允许支撑面），则强制要求沉降后接触到对应必含支撑面，防止物体滑落到相邻低台面却被误判合法。
+    穿模只记录不设门、朝向用「与源朝向的夹角 ≤ 25°」而非「离竖直 ≤ 15°」，均为 PnP 历史口径。
     """
     import omnigibson as og
-    import torch
 
     by_name = {obj.name: obj for obj in env.scene.objects}
     sand = by_name[object_name]
-    robot = env.scene.robots[0]
     og.sim.load_state(copy.deepcopy(baseline_dump), serialized=False)
 
-    robot_state = robot.dump_state(serialized=False)
-    robot_reference = _robot_signature(robot)
     xy, z = candidate["proposal_xy"], candidate["proposal_z"]
-    position = torch.tensor([xy[0], xy[1], z], dtype=torch.float32,
-                            device=sand.get_position().device)
-    orientation = torch.tensor(source_orientation, dtype=torch.float32, device=position.device)
-    sand.set_position_orientation(position, orientation)
-    try:
-        sand.set_linear_velocity(torch.zeros(3, device=position.device))
-        sand.set_angular_velocity(torch.zeros(3, device=position.device))
-        sand.wake()
-    except Exception:  # noqa: BLE001 - 部分刚体无显式速度接口
-        pass
-    for _ in range(settle_steps):
-        og.sim.step_physics()
-    robot.load_state(robot_state, serialized=False)
-    # empty_is_inf 保持历史口径：字段缺失按「未恢复」处理，不静默放行。
-    robot_diffs = _robot_field_diffs(robot, robot_reference, empty_is_inf=True)
-    robot_restore_diff = max(robot_diffs.values()) if robot_diffs else 0.0
-
-    settled_position = to_numpy(sand.get_position())
-    settled_orientation = to_numpy(sand.get_orientation())
-    pose = pose_to_matrix_xyzw(settled_position, settled_orientation)
-    linear = float(np.linalg.norm(to_numpy(sand.get_linear_velocity())))
-    angular = float(np.linalg.norm(to_numpy(sand.get_angular_velocity())))
-    contacts = contact_objects(env, sand)
+    target_pos = np.asarray([xy[0], xy[1], z], dtype=np.float64)
     allowed_supports = [name for name in (board_name, counter_name) if name]
     effective_required = resolve_required_supports(candidate, allowed_supports, required_supports)
-    support_check = evaluate_support_contacts(contacts, allowed_supports, effective_required)
-    supports = support_check["supports"]
-    forbidden = support_check["forbidden"]
-    orientation_delta = 0.0
-    if np.isfinite(settled_orientation).all() and np.linalg.norm(settled_orientation) > 0:
-        q1 = settled_orientation / np.linalg.norm(settled_orientation)
-        q2 = np.asarray(source_orientation) / np.linalg.norm(source_orientation)
-        dot = min(1.0, abs(float(np.dot(q1, q2))))
-        orientation_delta = float(np.degrees(2.0 * np.arccos(dot)))
-    slide = float(np.linalg.norm(settled_position - np.array([xy[0], xy[1], z])))
-    nearby = [obj for obj in env.scene.objects if obj is not sand
-              and float(np.linalg.norm(to_numpy(obj.get_position()) - settled_position)) < 0.35]
-    overlaps = query_aabb_overlaps(sand, nearby, margin_m=1e-3)
+    settled = settle_object_pose(
+        og, env, sand, target_pos, source_orientation,
+        settle_steps=int(settle_steps),
+        allowed_supports=allowed_supports,
+        required_supports=effective_required,
+        max_tilt_deg=None,
+        max_slide_m=MAX_SETTLE_SLIDE_M,
+        pre_overlap_check=False,
+        reference_orn_xyzw=source_orientation,
+        max_orientation_delta_deg=ORIENTATION_TOL_DEG,
+        max_lin_speed=STABILITY_LIN_MPS,
+        max_ang_speed=STABILITY_ANG_RPS,
+        robot_diff_empty_is_inf=True,
+    )
+    if settled["failure_stage"] in ("apply_updates", "settling"):
+        # 写入位姿或推进物理本身失败：不能返回半截 record，按历史行为让异常上抛。
+        raise RuntimeError(
+            f"候选沉降在 {settled['failure_stage']} 阶段失败: {settled['details']!r}")
+
+    checks = settled["checks"]
     legality = {
-        "supported": bool(support_check["supported"]),
-        "required_support_matched": bool(support_check["required_support_matched"]),
-        "stable": bool(linear <= STABILITY_LIN_MPS and angular <= STABILITY_ANG_RPS),
-        "no_forbidden_contact": bool(support_check["no_forbidden_contact"]),
-        "orientation_ok": bool(orientation_delta <= ORIENTATION_TOL_DEG),
-        "not_slid_off": bool(slide <= MAX_SETTLE_SLIDE_M),
-        "robot_restored": bool(robot_restore_diff <= 1e-4),
+        "supported": bool(checks["supported"]),
+        "required_support_matched": bool(checks["required_support_matched"]),
+        "stable": bool(checks["stable"]),
+        "no_forbidden_contact": bool(checks["no_forbidden_contact"]),
+        "orientation_ok": bool(checks["orientation_ok"]),
+        "not_slid_off": bool(checks["not_slid"]),
+        "robot_restored": bool(checks["robot_restored"]),
     }
+    legal = all(legality.values())
     return {
-        "pose": pose,
-        "legal": all(legality.values()),
+        "pose": settled["pose"],
+        "legal": legal,
         "record": {
             "tag": candidate.get("tag"),
-            "proposal_pos": [float(xy[0]), float(xy[1]), float(z)],
-            "settled_pos": settled_position.tolist(),
-            "settled_orn": settled_orientation.tolist(),
-            "settled_linear_speed": linear,
-            "settled_angular_speed": angular,
-            "settled_slide_m": slide,
-            "orientation_delta_deg": orientation_delta,
-            "robot_restore_max_diff": robot_restore_diff,
-            "robot_restore_diffs": robot_diffs,
-            "contact_objects": contacts,
-            "support_objects": supports,
-            "required_supports": effective_required,
-            "forbidden_contacts": forbidden,
-            "aabb_overlap_objects": overlaps,
+            "proposal_pos": [float(v) for v in target_pos[:3]],
+            "settled_pos": list(settled["settled_pos"]),
+            "settled_orn": list(settled["settled_orn"]),
+            "settled_linear_speed": float(settled["settled_linear_speed"]),
+            "settled_angular_speed": float(settled["settled_angular_speed"]),
+            "settled_slide_m": float(settled["slide_m"]),
+            "orientation_delta_deg": float(settled["orientation_delta_deg"]),
+            "robot_restore_max_diff": float(settled["robot_restore_max_diff"]),
+            "robot_restore_diffs": dict(settled["robot_restore_diffs"]),
+            "contact_objects": list(settled["contact_objects"]),
+            "support_objects": list(settled["support_objects"]),
+            "required_supports": list(settled["required_supports"]),
+            "forbidden_contacts": list(settled["forbidden_contacts"]),
+            "aabb_overlap_objects": list(settled["aabb_overlap_objects"]),
             "legality_checks": legality,
-            "initial_state_legal": all(legality.values()),
+            "initial_state_legal": legal,
         },
     }

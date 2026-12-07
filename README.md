@@ -148,9 +148,9 @@ $P -m unittest discover -s tests
 | 所属子文件夹 | 脚本路径 | 职责与用途 | 日常是否需修改 |
 |---|---|---|---|
 | `wbog/core/contracts/` | `wbog/core/contracts/trajectory_records.py` | 定义机器人单帧状态 `RobotState`（底盘 `4×4`、受控关节 18 维、双手末端 `4×4`）、轨迹数组契约、任务样本/评估记录类型与轨迹写入器接口。 | 除非给执行轨迹加新字段，否则不改 |
-| `wbog/runtime/sim/` | `wbog/runtime/sim/environment.py` | 环境装配与会话生命周期：`SimulationSession`（建环境、单步推进、快照导入/导出、渲染管道 flush、幂等关闭）、两条活数据源构造器（BEHAVIOR HDF5 示范装配、L3 录制内嵌场景装配）、相机与会话的对外门面。 | 改数据源或仿真启动方式时修改 |
-| `wbog/runtime/sim/` | `wbog/runtime/sim/camera_specs.py` | 相机规格：解析任务 YAML 机位块（单机位与多机位列表），把 local/world 姿态换算成 OmniGibson 外部传感器配置；含审阅相机的朝向四元数求法。 | 新增机位类型时才看 |
-| `wbog/runtime/sim/` | `wbog/runtime/sim/scene_probe.py` | 只读场景探针：2D/3D 障碍提取（按高度带与包围盒过滤）与 PhysX 只读接触采样，统一提供局部避障输入。 | 调避障几何口径时修改 |
+| `wbog/runtime/sim/` | `wbog/runtime/sim/environment.py` | 环境装配与会话生命周期：`SimulationSession`（建环境、单步推进、渲染管道 flush、幂等关闭）、两条活数据源构造器（BEHAVIOR HDF5 示范装配、L3 录制内嵌场景装配）与 `open_l3_task_session`／`L3TaskSession`（读录制→建会话→装配运行时→安全关停的唯一入口）、相机与会话的对外门面。 | 改数据源或仿真启动方式时修改 |
+| `wbog/runtime/sim/` | `wbog/runtime/sim/camera_specs.py` | 相机规格：解析任务 YAML 机位块（单机位与多机位列表），把 local/world 姿态换算成 OmniGibson 外部传感器配置；另提供任务无关的随车机位 `default_follow_camera_spec`（几何在 R1Pro 底盘系，不依赖任何任务 YAML）；含审阅相机的朝向四元数求法。 | 新增机位类型时才看 |
+| `wbog/runtime/sim/` | `wbog/runtime/sim/scene_probe.py` | 场景探针：2D/3D 障碍提取（按高度带与包围盒过滤）与 PhysX 只读接触采样，统一提供局部避障输入；另含全仓唯一的落地式初态沉降门 `settle_object_pose`（r05/r06/pnp 共用阶段机与支撑面真值表，阈值由调用方透传）。 | 调避障几何口径或沉降阶段语义时修改 |
 | `wbog/runtime/sim/` | `wbog/runtime/sim/trajectory_source.py` | 源路径解码与回放：从 HDF5 帧区间或前摇缓存解出 `DecodedSourcePath`（起始步骤、双手目标、底盘位姿），含 `D(k)` 剖面。 | 接入新源数据格式时才看 |
 | `wbog/runtime/sim/` | `wbog/runtime/sim/trajectory_stepper.py` | 执行内核：`ExecutionConfig`（唯一执行策略载体）、逐步解 QP → 映射动作 → 推进环境 → 写帧与轨迹，支持注入 `frame_sink` 与纯内存单测。 | **调执行策略（等待步数、避障开关）时修改** |
 | `wbog/runtime/sim/` | `wbog/runtime/sim/r1pro_robot_runtime.py` | R1Pro 机器人运行时：从仿真读取真实关节角与底盘位姿，并将 23 维动作送入控制器。 | 不用改 |
@@ -158,7 +158,7 @@ $P -m unittest discover -s tests
 | `wbog/tasks/pnp_lunchbox/` | `run_augmented.py` | PnP 增广命令行入口：参数解析、相机选择、组循环与产物汇总（对外 CLI 契约）。 | **只在改 PnP 实验入口时修改** |
 | `wbog/tasks/pnp_lunchbox/` | `orchestration.py` | 单次增广编排：源路径解码 → 基线执行 → 候选初态检查 → 候选执行 → `comparison.json` 汇总（接受 `ExecutionConfig` + `QpRequest`）。 | **调实验流程时修改** |
 | `wbog/tasks/pnp_lunchbox/` | `controller.py` | 单次执行适配：`QpRequest`（QP 覆盖项 + 旧字段记录）与 `run_controller_trajectory` 薄层，把策略交给执行内核。 | 新增 QP 覆盖项时修改 |
-| `wbog/tasks/pnp_lunchbox/` | `settle_check.py` | 候选初态静置检查：按落点稳定性筛除不可行初始位姿。 | 调初态可行性口径时修改 |
+| `wbog/tasks/pnp_lunchbox/` | `settle_check.py` | 候选初态薄适配：按 PnP 阈值（25° 朝向差／0.10 m 滑移／0.02+0.1 速度）调用 `scene_probe.settle_object_pose`，再把结果映射回本任务的 `record.json` 契约。 | 调 PnP 初态可行性口径时修改 |
 | `wbog/tasks/pnp_lunchbox/` | `screen.py` | 离线几何筛查命令行：批量判定候选落点是否可达、是否与台面/障碍冲突。 | 调筛查阈值时修改 |
 | `wbog/tasks/pnp_lunchbox/` | `countertop_random.py` | 台面随机落点采样：在可达域内生成候选初始位姿。 | 调采样域时修改 |
 | `wbog/tasks/pnp_lunchbox/` | `collision.py` | 离线几何评估：两阶段接触语义判定与可达性检查，输出 `collision_assessment.json`。 | **修改任务合格判据时修改** |

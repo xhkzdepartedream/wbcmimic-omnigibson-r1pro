@@ -1,7 +1,8 @@
 """OmniGibson 环境装配与会话生命周期的唯一入口。
 
-本模块把「按配置建环境、推进物理步、取与回填快照、刷新渲染、安全关停」与两条活数据源
+本模块把「按配置建环境、推进物理步、刷新渲染、安全关停」与两条活数据源
 （BEHAVIOR 示范 HDF5 装配、L3 遥操作录制内嵌场景装配）收口在一处，供任务执行层直接调用；
+后者另经 ``open_l3_task_session`` 上下文管理器交付，任务层不再自己拼装配顺序与关停。
 相机规格与视角数学在同级 ``camera_specs.py``。
 
 设计口径:
@@ -174,35 +175,6 @@ def step_environment_action(session: SimulationSession, action: Any, n_steps: in
         elif len(result) >= 4:
             terminated = bool(__import__("numpy").asarray(result[2]).any())
     return terminated, truncated
-
-
-def capture_simulation_snapshot(session: SimulationSession, serialized: bool = True) -> Any:
-    """导出当前仿真的完整快照，供之后精确恢复。
-
-    输入:
-      · session: 已创建的会话。
-      · serialized: 是否导出为可存档的一维序列化数组，与旧 ``dump_state(serialized=True)`` 一致。
-    输出: 返回 OG 后端的状态对象（serialized 时为一维张量）。
-    失败行为: 后端不支持快照导出时异常原样抛出，不返回空状态冒充成功。
-    """
-    return session.og.sim.dump_state(serialized=serialized)
-
-
-def restore_simulation_snapshot(session: SimulationSession, state: Any, serialized: bool = True) -> None:
-    """把一个快照状态写回当前仿真。
-
-    输入:
-      · session: 已创建的会话。
-      · state: ``capture_simulation_snapshot`` 得到的状态或等价的一维数组。
-      · serialized: 与导出时一致，必须为 True 才按序列化数组加载。
-    失败行为: state 维度与后端不匹配或加载失败时异常原样抛出。
-    """
-    tensor = state
-    if not hasattr(state, "dtype") or not hasattr(state, "to"):
-        tensor = session.torch.tensor(
-            __import__("numpy").asarray(state, dtype="float32"), dtype=session.torch.float32
-        )
-    session.og.sim.load_state(tensor, serialized=serialized)
 
 
 def flush_render_pipeline(og: Any, *, passes: int = 2) -> int:
@@ -677,6 +649,94 @@ def build_l3_environment_config(
         env_cfg["external_sensors"] = cameras
         config["env"] = env_cfg
     return config
+
+
+@dataclass(frozen=True)
+class L3TaskSession:
+    """一次 L3 回放任务会话：仿真句柄 + 录制场景声明与替身清单。
+
+    属性:
+      · simulation: ``create_omnigibson_session`` 建出的句柄容器（og/env/robot/torch）。
+      · runtime: 已按会话句柄装配好的 ``R1ProRobotRuntime``，与句柄同生命周期。
+      · recording_scene: 该会话读出的录制场景声明（只读快照）。
+      · missing_classes: 录制里本机缺失、已按替身替换的类名映射。
+      · config: 实际传给 ``og.Environment`` 的配置字典。
+    """
+
+    simulation: "SimulationSession"
+    runtime: Any
+    recording_scene: L3RecordingScene
+    missing_classes: dict[str, str]
+    config: dict[str, Any]
+
+    @property
+    def og(self) -> Any:
+        """OmniGibson 模块句柄。"""
+        return self.simulation.og
+
+    @property
+    def env(self) -> Any:
+        """``og.Environment`` 实例。"""
+        return self.simulation.env
+
+    @property
+    def robot(self) -> Any:
+        """环境里的第一个机器人。"""
+        return self.simulation.robot
+
+    @property
+    def torch(self) -> Any:
+        """会话创建的 torch 模块。"""
+        return self.simulation.torch
+
+
+@contextmanager
+def open_l3_task_session(
+    recording: str,
+    *,
+    camera_specs: Sequence[Mapping[str, Any]] = (),
+    substitute_missing_classes: bool | None = None,
+    demo: str = "demo_0",
+) -> Iterator[L3TaskSession]:
+    """建好 L3 回放会话（录制场景 → 环境配置 → 仿真 → 机器人运行时）并保证安全关停。
+
+    算法与依据:
+      · ``read_l3_recording_scene`` 读内嵌场景声明与逐帧形状；``missing_object_classes`` 找出本机
+        没有的物体类（采集端自定义类），不替换成替身的话 ``og.Environment`` 建场景会直接失败；
+      · 装配顺序固定为「读录制 → 找缺失 → 改配置 → 建会话 → 装配运行时」，与历史实现逐字一致；
+      · 会话创建包在 ``safe_simulation_shutdown`` 内，正常与异常退出都不掩 traceback；
+        上下文退出时才关停，所以调用方可以在 ``with`` 块里反复 ``sim.load_state``。
+    输入:
+      · recording: L3 录制 HDF5 路径；demo: 读取的演示组名。
+      · camera_specs: 随会话建的外部相机规格序列（空序列即「完全关相机」）。
+      · substitute_missing_classes: 缺失类是否换替身；``None`` 表示有缺失就换（历史口径）。
+    输出: 产出 ``L3TaskSession`` 的上下文管理器。
+    失败行为: 录制不可读、替身无法替换或环境创建失败时异常原样抛出，且仍走安全关停。
+    """
+    import omnigibson as og
+
+    from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
+
+    recording_scene = read_l3_recording_scene(recording, demo=demo)
+    missing = missing_object_classes(recording_scene.scene)
+    substitute = bool(missing) if substitute_missing_classes is None else bool(substitute_missing_classes)
+    config = build_l3_environment_config(
+        recording_scene,
+        keep_scene_robots=True,
+        camera_specs=list(camera_specs),
+        substitute_missing_classes=substitute,
+    )
+    with safe_simulation_shutdown(og):
+        simulation = create_omnigibson_session(config)
+        runtime = R1ProRobotRuntime(
+            simulation.og, simulation.env, simulation.robot, simulation.torch)
+        yield L3TaskSession(
+            simulation=simulation,
+            runtime=runtime,
+            recording_scene=recording_scene,
+            missing_classes=dict(missing),
+            config=config,
+        )
 
 
 @dataclass(frozen=True)

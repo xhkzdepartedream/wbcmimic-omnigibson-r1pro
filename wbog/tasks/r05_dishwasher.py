@@ -37,14 +37,7 @@ from wbog.core.geometry.rigid_transforms import (
     rotation_z,
 )
 from wbog.data.storage.json_files import is_completed_track_dir, read_json, write_json
-from wbog.runtime.sim.environment import (
-    build_l3_environment_config,
-    create_omnigibson_session,
-    missing_object_classes,
-    read_l3_recording_scene,
-    safe_simulation_shutdown,
-)
-from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
+from wbog.runtime.sim.environment import open_l3_task_session
 from wbog.runtime.sim.scene_probe import (
     aabb_min_max,
     apply_base_perturbation as _apply_base_perturbation_common,
@@ -393,21 +386,14 @@ def run_suite(
     from wbog.runtime.sim.trajectory_stepper import run_controller_trajectory
 
     source = load_source_path_npz(source_npz)
-    import omnigibson as og
-
-    recording_scene = read_l3_recording_scene(recording)
     # 录制里的洗碗机类是采集端自定义类（mmb_sim.*），本机不存在：按缺失清单做替身替换。
-    missing = missing_object_classes(recording_scene.scene)
-    config = build_l3_environment_config(
-        recording_scene, keep_scene_robots=True, camera_specs=[],
-        substitute_missing_classes=bool(missing))
     summary: dict[str, Any] = {
         "recording": recording, "source_npz": source_npz,
-        "missing_object_classes": dict(missing), "tracks": []}
-    with safe_simulation_shutdown(og):
-        session = create_omnigibson_session(config)
+        "missing_object_classes": {}, "tracks": []}
+    with open_l3_task_session(recording, camera_specs=()) as session:
+        summary["missing_object_classes"] = dict(session.missing_classes)
         env = session.env
-        runtime = R1ProRobotRuntime(session.og, env, session.robot, session.torch)
+        runtime = session.runtime
         load_info = load_recording_frame(session, recording, CLEAN_STATE_INDEX)
         summary["state_load"] = load_info
         clean_state = session.og.sim.dump_state(serialized=False)

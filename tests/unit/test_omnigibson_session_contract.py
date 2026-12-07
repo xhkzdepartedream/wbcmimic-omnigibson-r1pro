@@ -8,8 +8,11 @@ from __future__ import annotations
 import subprocess
 import sys
 import textwrap
+import types
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 
 
 class OmniGibsonSessionContractTest(unittest.TestCase):
@@ -249,3 +252,124 @@ class RenderFlushTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class L3TaskSessionAssemblyTest(unittest.TestCase):
+    """``open_l3_task_session`` 的离线装配契约：录制→配置→会话→运行时，异常也走安全关停。"""
+
+    @staticmethod
+    def _recording_scene():
+        """构造一份最小可用的录制场景快照（不读 HDF5）。"""
+        from wbog.runtime.sim.environment import L3RecordingScene
+
+        return L3RecordingScene(
+            recording_path="rec.h5", demo="demo_0", frames=3, action_dim=21, state_dim=100,
+            state_size_values=(100,), scene_model="house", legacy_scene_file=None,
+            robot_models=("r1pro",), scene_object_names=(), config_objects=(),
+            scene={"objects": []}, config={"robots": []})
+
+    def _dispatch(self, body, events):
+        """装好假录制/假会话/假关停，只执行 ``body(events)`` 里的一段任务层代码。"""
+        from wbog.runtime.sim import environment as envmod
+
+        fake_og = types.SimpleNamespace()
+        fake_env = object()
+        fake_robot = object()
+        fake_torch = object()
+        events.update(fake_og=fake_og, fake_env=fake_env, runtimes=[])
+
+        @contextmanager
+        def fake_shutdown(og):
+            events["shutdown_og"] = og
+            try:
+                yield
+            finally:
+                events["shutdown"] = True
+
+        class FakeRuntime:
+            def __init__(self, og, env, robot, torch) -> None:
+                events["runtimes"].append(self)
+                events["runtime_args"] = (og, env, robot, torch)
+
+        def fake_read(path, demo="demo_0"):
+            events["read"] = (path, demo)
+            return self._recording_scene()
+
+        def fake_config(scene, **kwargs):
+            events["config_scene"] = scene
+            events["config_kwargs"] = kwargs
+            return {"robots": [{"type": "R1Pro"}]}
+
+        def fake_create(config):
+            events["session_config"] = config
+            return envmod.SimulationSession(fake_og, fake_env, fake_robot, fake_torch, config)
+
+        from wbog.runtime.sim import r1pro_robot_runtime as runtime_module
+
+        with mock.patch.dict(sys.modules, {"omnigibson": fake_og}):
+            with mock.patch.multiple(
+                envmod,
+                read_l3_recording_scene=mock.Mock(side_effect=fake_read),
+                missing_object_classes=mock.Mock(
+                    return_value={"mmb_sim.Dishwasher": "DatasetObject"}),
+                build_l3_environment_config=mock.Mock(side_effect=fake_config),
+                create_omnigibson_session=mock.Mock(side_effect=fake_create),
+                safe_simulation_shutdown=mock.Mock(side_effect=fake_shutdown),
+            ):
+                with mock.patch.object(runtime_module, "R1ProRobotRuntime", FakeRuntime):
+                    body(events)
+        return events
+
+    def test_assembles_session_and_shuts_down_on_exit(self):
+        """正常退出：配置带相机列表、缺类换替身、运行时收到会话句柄，退出时才关停。"""
+        from wbog.runtime.sim.environment import open_l3_task_session
+
+        def body(events):
+            with open_l3_task_session(
+                "rec.h5", camera_specs=[{"name": "cam"}], demo="demo_1"
+            ) as session:
+                events["session"] = session
+                events["shutdown_inside"] = events.get("shutdown", False)
+            events["shutdown_after"] = events.get("shutdown", False)
+
+        events = self._dispatch(body, {})
+        session = events["session"]
+        self.assertEqual(events["read"], ("rec.h5", "demo_1"))
+        self.assertEqual(events["config_kwargs"]["camera_specs"], [{"name": "cam"}])
+        self.assertTrue(events["config_kwargs"]["keep_scene_robots"])
+        self.assertTrue(events["config_kwargs"]["substitute_missing_classes"])
+        self.assertEqual(events["session_config"], {"robots": [{"type": "R1Pro"}]})
+        self.assertEqual(session.missing_classes, {"mmb_sim.Dishwasher": "DatasetObject"})
+        self.assertIs(session.og, events["fake_og"])
+        self.assertIs(session.env, events["fake_env"])
+        self.assertIs(session.runtime, events["runtimes"][0])
+        self.assertEqual(events["runtime_args"][0], events["fake_og"])
+        self.assertFalse(events["shutdown_inside"])
+        self.assertTrue(events["shutdown_after"])
+        self.assertIs(events["shutdown_og"], events["fake_og"])
+
+    def test_shuts_down_and_propagates_when_body_raises(self):
+        """块内抛异常：异常原样上抛，同时仍经过安全关停。"""
+        from wbog.runtime.sim.environment import open_l3_task_session
+
+        def body(events):
+            with open_l3_task_session("rec.h5"):
+                events["entered"] = True
+                raise RuntimeError("boom")
+
+        events = {}
+        with self.assertRaises(RuntimeError):
+            self._dispatch(body, events)
+        self.assertTrue(events["entered"])
+        self.assertTrue(events["shutdown"])
+
+    def test_rejects_unknown_camera_selection(self):
+        """未知机位名由相机层拒绝，不会带着错误机位建会话。"""
+        from wbog.runtime.sim.camera_specs import default_follow_camera_spec
+
+        with self.assertRaises(ValueError):
+            default_follow_camera_spec("world")
+        base = default_follow_camera_spec("base")
+        self.assertEqual(base["relative_prim_path"], "/base_link/r1pro_base_follow")
+        self.assertEqual(base["sensor_kwargs"], {"image_width": 540, "image_height": 540})
+        self.assertEqual(len(base["orientation"]), 4)
