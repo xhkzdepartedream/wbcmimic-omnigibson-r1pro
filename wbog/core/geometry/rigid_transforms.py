@@ -309,3 +309,32 @@ def end_effector_error(actual: np.ndarray, target: np.ndarray) -> tuple[float, f
     失败行为: 形状不符时由 NumPy 抛 ``ValueError``。
     """
     return pose_error(actual, target)
+
+
+def planar_pose(source_pose_world, translation_xy, yaw_rad) -> np.ndarray:
+    """在实体自身原点施加平面平移与偏航，得到新世界位姿。
+
+    算法与依据:
+      · 偏航绕实体自己的根原点：``pose @ Rz(yaw)``；平移按世界系叠加到平移列：``+ [dx, dy, 0]``。
+      · 因此不会把实体位置绕世界原点旋转，偏心实体的朝向变化与位置变化彼此独立。
+    输入:
+      · source_pose_world: 实体原世界位姿。
+      · translation_xy: 世界系平面平移，长度 2 或 3，单位 m；z 分量必须为 0。
+      · yaw_rad: 绕实体自身 z 轴的偏航，单位 rad。
+    输出: 返回新的 (4, 4) 世界位姿，不修改输入。
+    失败行为: 平移不是有限长度 2 或 3 的序列、z 非零、或偏航非有限时抛 ``ValueError``。
+    """
+    source = as_rigid_pose(source_pose_world, "source_pose_world")
+    offset = np.asarray(translation_xy, dtype=np.float64).reshape(-1)
+    if offset.size not in (2, 3) or not np.isfinite(offset).all():
+        raise ValueError("translation_xy must be a finite 2- or 3-vector")
+    if offset.size == 3 and offset[2] != 0.0:
+        raise ValueError("planar translation must have zero z offset")
+    yaw = float(yaw_rad)
+    if not np.isfinite(yaw):
+        raise ValueError("yaw_rad must be finite")
+    cos, sin = np.cos(yaw), np.sin(yaw)
+    rotation = np.array([[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]])
+    target = source @ np.block([[rotation, np.zeros((3, 1))], [np.zeros((1, 3)), np.ones((1, 1))]])
+    target[:3, 3] = source[:3, 3] + np.array([offset[0], offset[1], 0.0])
+    return target

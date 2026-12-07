@@ -35,18 +35,11 @@ from wbog.data.storage.vla_dataset_export import (
     write_vla_demo_hdf5,
 )
 from scripts.tools import rerender_export_dataset as exporter
+from wbog.core.contracts.r1pro_triview import R1PRO_TRIVIEW_SPECS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 """仓库根目录（子进程测试的 cwd）。"""
 
-TRIVIEW_SPECS = {
-    "head": {"sensor_key": "r1pro:zed_link:Camera:0", "parent_link": "zed_link"},
-    "left_wrist": {"sensor_key": "r1pro:left_realsense_link:Camera:0",
-                   "parent_link": "left_realsense_link"},
-    "right_wrist": {"sensor_key": "r1pro:right_realsense_link:Camera:0",
-                    "parent_link": "right_realsense_link"},
-}
-"""与 ``R1PRO_TRIVIEW_SPECS`` 同构的最小规格表（离线固定，避免测试跟着评估层漂移）。"""
 
 
 def _sensors() -> dict[str, dict[str, str]]:
@@ -127,7 +120,7 @@ class SensorBindingTest(unittest.TestCase):
     def test_binds_by_parent_link_in_prim_path(self):
         """prim_path 的父链接等于规格 ``parent_link`` 时精确命中，且保序返回。"""
         bindings = resolve_triview_sensor_bindings(
-            _sensors(), ["right_wrist", "head"], specs=TRIVIEW_SPECS)
+            _sensors(), ["right_wrist", "head"], specs=R1PRO_TRIVIEW_SPECS)
         self.assertEqual(list(bindings), ["right_wrist", "head"])
         self.assertEqual(bindings["head"][0], "head_cam")
         self.assertEqual(bindings["right_wrist"][0], "rw_cam")
@@ -138,26 +131,26 @@ class SensorBindingTest(unittest.TestCase):
         sensors = {
             "cam0": {"sensor_key": "r1pro:left_realsense_link:Camera:0"},
         }
-        bindings = resolve_triview_sensor_bindings(sensors, ["left_wrist"], specs=TRIVIEW_SPECS)
+        bindings = resolve_triview_sensor_bindings(sensors, ["left_wrist"], specs=R1PRO_TRIVIEW_SPECS)
         self.assertEqual(bindings["left_wrist"][0], "cam0")
 
     def test_missing_sensor_raises_key_error(self):
         """视角在场景里找不到任何物理相机时抛 ``KeyError``，不退化到别的相机。"""
         sensors = {"head_cam": {"prim_path": "/World/r1pro/zed_link/Camera"}}
         with self.assertRaises(KeyError):
-            resolve_triview_sensor_bindings(sensors, ["left_wrist"], specs=TRIVIEW_SPECS)
+            resolve_triview_sensor_bindings(sensors, ["left_wrist"], specs=R1PRO_TRIVIEW_SPECS)
 
     def test_unknown_view_raises_key_error(self):
         """视角名不在规格表里时抛 ``KeyError``。"""
         with self.assertRaises(KeyError):
-            resolve_triview_sensor_bindings(_sensors(), ["top_view"], specs=TRIVIEW_SPECS)
+            resolve_triview_sensor_bindings(_sensors(), ["top_view"], specs=R1PRO_TRIVIEW_SPECS)
 
     def test_ambiguous_match_raises_key_error(self):
         """同一视角命中两路相机时拒绝猜测，抛 ``KeyError``。"""
         sensors = dict(_sensors())
         sensors["head_cam_copy"] = {"prim_path": "/World/r1pro/zed_link/Camera2"}
         with self.assertRaises(KeyError):
-            resolve_triview_sensor_bindings(sensors, ["head"], specs=TRIVIEW_SPECS)
+            resolve_triview_sensor_bindings(sensors, ["head"], specs=R1PRO_TRIVIEW_SPECS)
 
 
 class FrameSanitizeTest(unittest.TestCase):

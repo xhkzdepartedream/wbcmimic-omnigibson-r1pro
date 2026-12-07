@@ -4,9 +4,9 @@
 导出入口（``scripts/tools/rerender_export_dataset.py``）调用。它不导入 ``omnigibson``，也不创建
 渲染会话：预算校验、相机绑定、帧清洗、HDF5 写入与质检都是可离线单测的纯函数。
 
-依赖方向：只依赖标准库、``numpy`` 与 ``h5py``（惰性导入）。三视角相机规格属于
-``wbog.evaluation`` 的知识，本模块**按函数内惰性导入**取用，与
-``wbog/runtime/sim/camera_specs.py`` 的既有做法一致，避免 ``data`` 层在导入期反向依赖评估层。
+依赖方向：只依赖标准库、``numpy`` 与 ``h5py``（惰性导入）。三视角相机规格属于硬件事实，
+真源在 ``wbog.core.contracts.r1pro_triview``，可直接在导入期取用——不需要任何惰性导入
+来躲避 ``data → evaluation`` 反向依赖，因为该依赖已经不存在。
 """
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
+
+from wbog.core.contracts.r1pro_triview import R1PRO_TRIVIEW_SPECS
 
 # 帧清洗只有一份实现：media 层负责归一，本模块只负责写 HDF5。
 from wbog.data.media.rgb_video_export import sanitize_rgb_frame
@@ -138,7 +140,7 @@ def resolve_triview_sensor_bindings(
     """按三视角规格把视角名绑定到真实物理相机，绝不按顺序或分辨率猜测。
 
     算法与依据:
-      · 规格来自 ``wbog.evaluation.visibility.R1PRO_TRIVIEW_SPECS``：每个视角声明
+      · 规格来自 ``wbog.core.contracts.r1pro_triview.R1PRO_TRIVIEW_SPECS``：每个视角声明
         ``sensor_key``（``r1pro:<link>:Camera:0``）与 ``parent_link``；
       · LeRobot 数据集里三路相机是**同 shape 同 dtype**，按顺序或按分辨率匹配会静默错配，
         因此匹配只认标识：键名/prim_path 里出现 ``sensor_key``，或父链接等于 ``parent_link``；
@@ -146,15 +148,11 @@ def resolve_triview_sensor_bindings(
     输入:
       · sensors: 传感器名到传感器对象（或 ``sensors.json`` 风格的字典条目）的映射。
       · requested_views: 需要绑定的视角名序列。
-      · specs: 可选规格表覆盖（默认惰性取 ``R1PRO_TRIVIEW_SPECS``，便于离线单测）。
+      · specs: 可选规格表覆盖（默认取 ``R1PRO_TRIVIEW_SPECS``，便于离线单测）。
     输出: ``{视角名: (匹配到的传感器键名, 传感器对象)}``，按 ``requested_views`` 顺序。
     失败行为: 视角名不在规格表、或该视角命中 0 个/多个传感器时抛 ``KeyError``。
     """
-    table = specs
-    if table is None:
-        from wbog.evaluation.visibility import R1PRO_TRIVIEW_SPECS
-
-        table = R1PRO_TRIVIEW_SPECS
+    table = specs if specs is not None else R1PRO_TRIVIEW_SPECS
     tag_index = {str(name): _sensor_tags(str(name), entry) for name, entry in sensors.items()}
     bindings: dict[str, tuple[str, Any]] = {}
     for view in (str(item).strip() for item in requested_views):

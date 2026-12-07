@@ -13,13 +13,7 @@ from wbog.core.geometry.end_effector_targets import (
     transform_end_effector_targets,
     transform_end_effector_targets_per_frame,
 )
-from wbog.core.geometry.entity_group_transforms import (
-    planar_pose,
-    pose_difference,
-    relative_pose_world,
-    rigid_delta,
-    transform_group_poses,
-)
+from wbog.core.geometry.rigid_transforms import planar_pose, pose_error, pose_inverse
 
 
 def pose(xyz, yaw=0.):
@@ -84,10 +78,11 @@ class AugmentationGeometryTests(unittest.TestCase):
         """偏心成员随柜体搬移后，成员相对柜体的位姿必须保持不变。"""
         cabinet = pose((4., 6., 0.), .2)
         member = pose((4.6, 6.3, .4), -.7)
-        delta = rigid_delta(cabinet, planar_pose(cabinet, [0.12, -0.07, 0.0], .15))
-        moved = transform_group_poses({"m": member}, delta)["m"]
-        position, rotation = pose_difference(relative_pose_world(cabinet, member),
-                                            relative_pose_world(planar_pose(cabinet, [0.12, -0.07, 0.0], .15), moved))
+        moved_cabinet = planar_pose(cabinet, [0.12, -0.07, 0.0], .15)
+        delta = moved_cabinet @ pose_inverse(cabinet)
+        moved_member = delta @ member
+        position, rotation = pose_error(pose_inverse(cabinet) @ member,
+                                        pose_inverse(moved_cabinet) @ moved_member)
         self.assertLess(position, 1e-12)
         self.assertLess(rotation, 1e-12)
 
@@ -103,14 +98,6 @@ class AugmentationGeometryTests(unittest.TestCase):
 class GeometryHelperReuseTests(unittest.TestCase):
     """几何层的公开辅助函数必须与刚体变换模块保持同一份实现。"""
 
-    def test_pose_difference_matches_end_effector_error(self):
-        """`pose_difference` 与 `end_effector_error` 是同一份误差定义，数值不可分叉。"""
-        from wbog.core.geometry.rigid_transforms import end_effector_error
-
-        actual = pose((1., 2., .3), .4)
-        expected = pose((1.05, 1.98, .31), .45)
-        self.assertEqual(pose_difference(actual, expected), end_effector_error(actual, expected))
-
     def test_oriented_box_validator_is_shared(self):
         """`oriented_boxes` 直接复用 `rigid_transforms` 的校验函数，错误文案必须同源。"""
         from wbog.core.geometry import oriented_boxes, rigid_transforms
@@ -123,22 +110,13 @@ class GeometryHelperReuseTests(unittest.TestCase):
 
     def test_pose_error_matches_componentwise(self):
         """`pose_error` 返回的平移量与旋转角与逐分量测算一致。"""
-        from wbog.core.geometry.rigid_transforms import pose_error, rotation_angle_between
+        from wbog.core.geometry.rigid_transforms import rotation_angle_between
 
         actual = pose((1., 2., .3), .2)
         expected = pose((1., 2., .3), .5)
         position, rotation = pose_error(actual, expected)
         self.assertEqual(position, 0.0)
         self.assertAlmostEqual(rotation, rotation_angle_between(actual[:3, :3], expected[:3, :3]), places=12)
-
-    def test_entity_group_public_names_reexported(self):
-        """`rigid_delta`/`pose_difference` 等既有公开名仍可从原模块导入且语义不变。"""
-        from wbog.core.geometry import entity_group_transforms as egt
-        from wbog.core.geometry import rigid_transforms as rt
-
-        cabinet = pose((4., 6., 0.), .2)
-        member = pose((4.6, 6.3, .4), -.7)
-        np.testing.assert_allclose(egt.rigid_delta(cabinet, member), member @ rt.pose_inverse(cabinet))
 
 
 if __name__ == "__main__":

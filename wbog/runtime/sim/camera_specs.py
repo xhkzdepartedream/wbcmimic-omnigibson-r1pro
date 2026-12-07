@@ -328,7 +328,7 @@ def export_robot_sensors_metadata(robot) -> dict:
     说明:
       · 内参与位姿全部取自渲染期真值，不做硬编码；调用方负责在渲染后再导出。
     """
-    from wbog.evaluation.visibility import SENSORS_FORMAT
+    from wbog.core.contracts.r1pro_triview import SENSORS_FORMAT
     sensors = getattr(robot, "sensors", None) or getattr(robot, "_sensors", None) or {}
     links = getattr(robot, "links", None) or {}
     payload: dict = {"format": SENSORS_FORMAT, "sensors": {}}
@@ -383,7 +383,7 @@ def compute_r1pro_triview_poses_offline(kinematics, base_poses, q21_series) -> d
     """纯 CPU 批量算三视角相机外参，无需启动仿真。
 
     算法与依据:
-      · 三视角真源（父连杆与 ``T_link_cam``）来自 ``wbog.evaluation.visibility``，
+      · 三视角真源（父连杆与 ``T_link_cam``）来自 ``wbog.core.contracts.r1pro_triview``，
         与 D0 实测一致；本函数只做 ``T_world_base @ T_base_link @ T_link_cam`` 的乘法。
     输入:
       · kinematics: ``R1ProKinematicModel`` 实例（URDF 需含三个相机连杆）。
@@ -392,7 +392,7 @@ def compute_r1pro_triview_poses_offline(kinematics, base_poses, q21_series) -> d
     输出: 视角名到 ``(T, 4, 4)`` 数组的字典，顺序为 ``head``/``left_wrist``/``right_wrist``。
     失败行为: 形状不符抛 ValueError；URDF 缺相机连杆时由运动学模型抛 KeyError。
     """
-    from wbog.evaluation.visibility import R1PRO_TRIVIEW_SPECS
+    from wbog.core.contracts.r1pro_triview import R1PRO_TRIVIEW_SPECS
 
     bases = np.asarray(base_poses, dtype=float)
     q21 = np.asarray(q21_series, dtype=float)

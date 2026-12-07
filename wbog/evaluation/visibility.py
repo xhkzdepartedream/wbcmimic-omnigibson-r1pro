@@ -1,9 +1,12 @@
 """三视角视锥可见性：R1Pro 相机真源、OpenGL 投影与离线在框率统计。
 
 这一层是纯 NumPy 的离线几何：不 import omnigibson、不建环境、不读运行目录，
-只把 D0 实测出来的三路相机真源固化成常量，并提供「世界点 → 像素」的投影原语
-与整段轨迹的在框率统计。渲染期的 ``seg_instance`` 掩码统计也在这里，便于把
-纯 CPU 投影结果与真实自遮挡做像素级对照。
+提供「世界点 → 像素」的投影原语与整段轨迹的在框率统计。渲染期的
+``seg_instance`` 掩码统计也在这里，便于把纯 CPU 投影结果与真实自遮挡做像素级对照。
+
+三路相机的硬件真源（传感器键名、父连杆、``T_link_cam`` 与内参）住在
+``wbog.core.contracts.r1pro_triview``：``runtime`` 与 ``data`` 也要用它，不能让它们
+为了取硬件事实反向依赖本层。这里保持同名 re-export，既有调用点不必改导入路径。
 
 设计口径:
   · 相机约定与 ``omnigibson`` 渲染管线一致（OpenGL 式：光轴朝 -Z、+Y 向上、
@@ -17,54 +20,27 @@ import json
 
 import numpy as np
 
-SENSORS_FORMAT = "wbog.sensors.v1"
+from wbog.core.contracts.r1pro_triview import (
+    DEFAULT_INTRINSICS,
+    R1PRO_TRIVIEW_SPECS,
+    SENSORS_FORMAT,
+    VIEW_NAMES,
+)
 
-#: D0 实测：三路相机在 320x180 下的共用内参（fx=fy=17/20.995*320）。
-DEFAULT_INTRINSICS: dict[str, float] = {
-    "fx": 259.109297,
-    "fy": 259.109297,
-    "cx": 160.0,
-    "cy": 90.0,
-    "width": 320.0,
-    "height": 180.0,
-}
-
-#: 三视角真源：传感器键名、父连杆、``T_link_cam``（URDF link 系到相机系）。
-#: 平移单位米，旋转为行主序 3x3；相机系与父连杆系的差异来自 USD 相机 prim 的固定偏移。
-R1PRO_TRIVIEW_SPECS: dict[str, dict] = {
-    "head": {
-        "sensor_key": "r1pro:zed_link:Camera:0",
-        "parent_link": "zed_link",
-        "t_link_cam": [
-            [1.0, 0.0, 0.0, 0.060],
-            [0.0, -1.0, 0.0, 0.000],
-            [0.0, 0.0, -1.0, 0.010],
-            [0.0, 0.0, 0.0, 1.0],
-        ],
-    },
-    "left_wrist": {
-        "sensor_key": "r1pro:left_realsense_link:Camera:0",
-        "parent_link": "left_realsense_link",
-        "t_link_cam": [
-            [0.0, -1.0, 0.0, 0.0],
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, -1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ],
-    },
-    "right_wrist": {
-        "sensor_key": "r1pro:right_realsense_link:Camera:0",
-        "parent_link": "right_realsense_link",
-        "t_link_cam": [
-            [0.0, -1.0, 0.0, 0.0],
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, -1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ],
-    },
-}
-
-TRIVIEW_NAMES = ("head", "left_wrist", "right_wrist")
+__all__ = (
+    "DEFAULT_INTRINSICS",
+    "R1PRO_TRIVIEW_SPECS",
+    "SENSORS_FORMAT",
+    "VIEW_NAMES",
+    "assess_run_visibility",
+    "evaluate_triview_frustum_visibility",
+    "intrinsics_from_sensors_json",
+    "intrinsics_matrix",
+    "project_points_opengl",
+    "read_sensors_json",
+    "summarize_seg_instance_visibility",
+    "write_sensors_json",
+)
 
 
 def intrinsics_matrix(intrinsics: dict | None = None) -> np.ndarray:

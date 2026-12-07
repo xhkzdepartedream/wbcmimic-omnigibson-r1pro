@@ -20,7 +20,9 @@ import time
 from pathlib import Path
 from typing import Any, Sequence
 
-DEFAULT_VIEWS = ("head", "left_wrist", "right_wrist")
+from wbog.core.contracts.r1pro_triview import VIEW_NAMES
+
+DEFAULT_VIEWS = VIEW_NAMES
 STATES_FILENAME = "sim_states.npz"
 VISIBILITY_FILENAME = "visibility_assessment.json"
 RECORD_FILENAME = "record.json"

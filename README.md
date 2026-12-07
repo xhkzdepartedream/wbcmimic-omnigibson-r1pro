@@ -111,7 +111,7 @@ $P -m unittest discover -s tests
 
 `data/behavior/` 是下载的公开示范（LeRobot v3.0，30 Hz，action 23 维、state 61 维），
 不复制、不重建：`ep543/`（关抽屉源种子）、`ep577/`（实例 241，含 depth）、
-`meta/meta/episodes/`（100 个 episodes 分片）。路径常量在 `wbog/data/config/project_paths.py`；
+`meta/meta/episodes/`（100 个 episodes 分片）。工程根与防越界路径工具在 `wbog/data/config/project_paths.py`；
 按 episode 选择 parquet 与环境配置的 `seed_manifest.py` 已随关抽屉纵切归档。
 
 现役任务读 BEHAVIOR HDF5 episode：`wbog/data/storage/behavior_hdf5_demonstrations.py` 抽出帧区间的
@@ -135,7 +135,7 @@ $P -m unittest discover -s tests
 
 | 所属子文件夹 | 脚本路径 | 职责与用途 | 日常是否需修改 |
 |---|---|---|---|
-| `wbog/data/config/` | `wbog/data/config/project_paths.py` | 集中定义工程根目录、`data/`、`configs/`、`outputs/` 等路径常量与运行目录构造。 | 不用改 |
+| `wbog/data/config/` | `wbog/data/config/project_paths.py` | 解析工程根（`resolve_project_root`／`resolve_run_root`）并提供防越界拼接与目录构造工具。 | 不用改 |
 | `wbog/data/config/` | `wbog/data/config/batch_manifest.py` | 加载并校验批清单：一次冷启动跑多组配置，把任务特有键（`candidates_json`／`tags`／`all`／`skip_baseline`）与跨任务执行覆盖键分开。 | 不用改（平时只改清单 yaml） |
 | `wbog/data/config/` | `wbog/data/config/qp_config_loader.py` | 解析 `--qp-preset` 与 `--qp-config` YAML：白名单覆盖、冻结自由度与预设叠加，未知键在加载阶段立即报错。 | 调 QP 参数时改 `configs/control/*.yaml` |
 | `wbog/data/storage/` | `wbog/data/storage/behavior_hdf5_demonstrations.py` | 读取 BEHAVIOR HDF5 episode 的帧区间：23 维源动作与起始序列化状态（自带 config / scene_file）。 | 接入新 HDF5 数据源时才看 |
@@ -168,8 +168,7 @@ $P -m unittest discover -s tests
 | 所属子文件夹 | 脚本路径 | 职责与用途 | 日常是否需修改 |
 |---|---|---|---|
 | `wbog/core/geometry/` | `wbog/core/geometry/end_effector_targets.py` | 物体相对末端目标变换：执行 $T_{\text{new}} = O_{\text{new}} O_{\text{src}}^{-1} T_{\text{src}}$，将源世界系双手目标搬移到新锚点。 | 不用改 |
-| `wbog/core/geometry/` | `wbog/core/geometry/rigid_transforms.py` | 刚体位姿与四元数（`xyzw`/`wxyz`）基础数学、求逆与姿态角差计算。 | 不用改 |
-| `wbog/core/geometry/` | `wbog/core/geometry/entity_group_transforms.py` | 整组搬移几何计算：当容器平移旋转时，用同一刚体增量同步计算容器内成员的新世界位姿。 | 不用改 |
+| `wbog/core/geometry/` | `wbog/core/geometry/rigid_transforms.py` | 刚体位姿与四元数（`xyzw`/`wxyz`）基础数学、求逆、姿态角差与平面扰动（`planar_pose`）。 | 不用改 |
 | `wbog/runtime/robots/` | `wbog/runtime/robots/urdf_kinematics.py` | 通用 URDF 关节解析与串联运动学正运动学链。 | 不用改 |
 | `wbog/runtime/robots/` | `wbog/runtime/robots/r1pro_kinematics.py` | R1Pro 21 维受控轴（底盘 3 + 躯干 4 + 双臂 14）的世界系正运动学与 `6×21` 几何雅可比（含 `r1pro.usda` 腕部到夹爪中心固定偏移）。 | 不用改 |
 | `wbog/runtime/robots/` | `wbog/runtime/robots/r1pro_state.py` | 将机器人运行时读数整理为契约中的 `RobotState`，并提取左右夹爪开合指令。 | 不用改 |

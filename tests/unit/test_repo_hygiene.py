@@ -171,9 +171,13 @@ LAYER_IMPORT_RULES: dict[str, tuple[str, ...]] = {
     "core": ("wbog.data", "wbog.runtime", "wbog.evaluation", "wbog.tasks",
              "omnigibson", "torch"),
     "evaluation": ("omnigibson", "torch", "wbog.tasks"),
-    "data": ("wbog.runtime", "wbog.tasks"),
+    "data": ("wbog.runtime", "wbog.tasks", "wbog.evaluation"),
 }
-"""各层禁止导入的绝对模块前缀：依赖方向固定为 core → data → runtime。"""
+"""各层禁止导入的绝对模块前缀：依赖方向固定为 core → data → runtime → evaluation → tasks。
+
+``data`` 也禁用 ``wbog.evaluation``：相机与传感器的硬件事实属于 ``core``，
+数据集导出不得为了取真源反向依赖评估层。
+"""
 
 
 def _resolved_module(level: int, module: str, module_parts: tuple[str, ...]) -> str:

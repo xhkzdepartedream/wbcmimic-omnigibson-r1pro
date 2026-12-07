@@ -264,10 +264,10 @@ def record_source_path(
 
     def errors(targets):
         """逐帧逐臂位置/转角误差，返回 ``{mean,max}``。"""
-        position = np.array([[end_effector_error(measured[k, a], targets[k, a])[0]
-                              for a in range(2)] for k in range(count)])
-        rotation = np.array([[end_effector_error(measured[k, a], targets[k, a])[1]
-                              for a in range(2)] for k in range(count)])
+        error_pairs = [[end_effector_error(measured[k, a], targets[k, a])
+                       for a in range(2)] for k in range(count)]
+        pair_array = np.array(error_pairs, dtype=np.float64)
+        position, rotation = pair_array[..., 0], pair_array[..., 1]
         return {
             "position_mean_m": float(position.mean()),
             "position_max_m": float(position.max()),
@@ -385,10 +385,10 @@ def record_source_path_from_hdf5_states(
         release_step = tracker.release_step
 
     close_start, _, release_start = detect_phase_steps(gripper, held_flags, active_arm=active_arm)
-    position = np.array([[end_effector_error(measured[k, a], targets[k, a])[0]
-                          for a in range(2)] for k in range(count)])
-    rotation = np.array([[end_effector_error(measured[k, a], targets[k, a])[1]
-                          for a in range(2)] for k in range(count)])
+    error_pairs = [[end_effector_error(measured[k, a], targets[k, a])
+                   for a in range(2)] for k in range(count)]
+    pair_array = np.array(error_pairs, dtype=np.float64)
+    position, rotation = pair_array[..., 0], pair_array[..., 1]
     decode_errors = {
         "mode": "hdf5_states",
         "grasp_source": grasp_source,

@@ -1,118 +1,42 @@
-"""工程基础设施路径的唯一来源。
+"""工程根与防越界路径工具。
 
-本模块只保留与工程布局相关的通用根路径（``PROJECT`` / ``DATA`` / ``OUTPUTS`` /
-``RUNS`` / ``CONFIGS`` / ``TESTS`` / ``DOCS`` / ``RETAINED`` / ``CHECK_*``）以及一个
-``make_run_dir`` 预留入口；根目录由本文件位置推导，不依赖进程工作目录。
+本模块只回答一件事：把"工程根"解析成绝对路径，并保证由它拼出的路径不会逃出该根。
+根目录由本文件位置推导（``<project>/wbog/data/config/`` 向上三级），不依赖进程工作
+目录；显式平台根可通过 ``project_root`` 参数覆盖，便于把数据集挂到别处。
 
-episode 数据文件、视频文件与视频起始秒不再由 Python 常量给出，统一由调用方显式传入；
-读种子清单的旧入口已随关抽屉纵切归档，见
-``deprecated/legacy_close_drawer_pipeline_20261127/wbog/data/config/seed_manifest.py``。
-显式平台根可通过 ``resolve_project_paths`` 的 ``project_root`` 参数覆盖，便于数据集挂载到其它位置。
+它不再声明 ``outputs/runs``、``outputs/retained/ep543`` 之类的具体布局常量：那些是各
+调用点自己的约定（例如 CLI 的 ``--out`` 默认值），写在这里只会变成没人读的第二份真源。
 """
 from __future__ import annotations
 
-import time
-from dataclasses import dataclass
 from pathlib import Path
 
 #: 本文件位于 ``<project>/wbog/data/config/``，向上三级即工程根。
 PROJECT = Path(__file__).resolve().parents[3]
 
-DATA = PROJECT / "data" / "behavior"
-OUTPUTS = PROJECT / "outputs"
-RUNS = OUTPUTS / "runs"
-CHECKS = OUTPUTS / "checks"
-MAINTENANCE = OUTPUTS / "maintenance"
-RETAINED = OUTPUTS / "retained"
 
-CONFIGS = PROJECT / "configs"
-TESTS = PROJECT / "tests"
-DOCS = PROJECT / "docs"
-
-#: 已验收运行的保留区成果入口，仅标识路径，不负责读取内容。
-RUN_SOURCE_REPLAY = RETAINED / "ep543" / "source"
-RUN_GENERATE_IDENTITY = RETAINED / "ep543" / "identity" / "generation"
-RUN_GENERATE_XMINUS5CM = RETAINED / "ep543" / "xminus5cm" / "generation"
-RUN_REPLAY_30FPS = RETAINED / "ep543" / "xminus5cm" / "replay"
-RUN_EP577_SOURCE = RETAINED / "ep577" / "source"
-
-CHECK_MODEL = RETAINED / "checks" / "robot_model"
-CHECK_WHOLEBODY = RETAINED / "checks" / "wholebody_control"
-
-
-@dataclass(frozen=True)
-class ProjectPaths:
-    """一组已解析的工程基础设施路径。
-
-    属性:
-      · project: 工程根。
-      · data: BEHAVIOR 数据根。
-      · outputs: 输出根。
-      · runs: 运行输出根。
-      · checks: 检查输出根。
-      · configs: 配置根。
-      · tests: 测试根。
-      · docs: 文档根。
-      · retained: 已验收结果根。
-      · check_model: 机器人模型检查成果目录。
-      · check_wholebody: 全身控制检查成果目录。
-
-    不保留任何 episode 专名；这些由种子清单负责。
-    """
-
-    project: Path
-    data: Path
-    outputs: Path
-    runs: Path
-    checks: Path
-    configs: Path
-    tests: Path
-    docs: Path
-    retained: Path
-    check_model: Path
-    check_wholebody: Path
-
-
-def resolve_project_paths(project_root: str | Path | None = None) -> ProjectPaths:
-    """按工程根或显式平台根解析基础设施路径。
+def resolve_project_root(project_root: str | Path | None = None) -> Path:
+    """解析工程根为绝对路径。
 
     输入: project_root: 显式工程根；None 时使用本模块推导的 ``PROJECT``。
-    输出: 返回一组绝对路径，结果与调用方的工作目录无关。
-    失败行为: 传入相对路径或非目录时抛 ``ValueError``。
+    输出: 返回解析后的绝对路径，结果与调用方的工作目录无关。
+    失败行为: 路径不存在或不是目录时抛 ``ValueError``。
     """
     root = Path(project_root) if project_root is not None else PROJECT
     root = root.expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f"Project root is not a directory: {root}")
-    return ProjectPaths(
-        project=root,
-        data=root / "data" / "behavior",
-        outputs=root / "outputs",
-        runs=root / "outputs" / "runs",
-        checks=root / "outputs" / "checks",
-        configs=root / "configs",
-        tests=root / "tests",
-        docs=root / "docs",
-        retained=root / "outputs" / "retained",
-        check_model=root / "outputs" / "retained" / "checks" / "robot_model",
-        check_wholebody=root / "outputs" / "retained" / "checks" / "wholebody_control",
-    )
+    return root
 
 
-def make_run_dir(root: str | Path, tag: str) -> Path:
-    """按 ``<tag>_<时间戳>`` 建运行目录并预建 ``evidence`` 子目录。
+def resolve_run_root(project_root: str | Path | None = None) -> Path:
+    """解析运行输出根 ``<project>/outputs/runs``。
 
-    输入:
-      · root: 运行输出根，不存在时创建。
-      · tag: 运行目录名前缀。
-    输出: 返回新目录的绝对路径。
-    失败行为: ``root`` 下同名目录已存在时抛 ``FileExistsError``，不复用也不清空。
+    输入: project_root: 显式工程根；None 时使用本模块推导的 ``PROJECT``。
+    输出: 返回 ``outputs/runs`` 的绝对路径；本函数不创建目录。
+    失败行为: 工程根不存在时由 ``resolve_project_root`` 抛 ``ValueError``。
     """
-    base = Path(root).expanduser().resolve()
-    base.mkdir(parents=True, exist_ok=True)
-    path = base / f"{tag}_{time.strftime('%Y%m%d_%H%M%S')}"
-    (path / "evidence").mkdir(parents=True, exist_ok=False)
-    return path
+    return resolve_project_root(project_root) / "outputs" / "runs"
 
 
 def ensure_directory(path: str | Path) -> Path:
@@ -143,12 +67,3 @@ def project_file(root: str | Path, relative_path: str | Path) -> Path:
     if base not in candidate.parents and candidate != base:
         raise ValueError(f"Path escapes project root: {relative_path}")
     return candidate
-
-
-def environment_marker() -> str:
-    """返回当前运行工程根的短标识，供报告使用。
-
-    输出: 返回 ``<project-name>:<absolute-root>`` 字符串。
-    失败行为: 本函数不做 I/O，正常路径不抛异常。
-    """
-    return f"{PROJECT.name}:{PROJECT}"
