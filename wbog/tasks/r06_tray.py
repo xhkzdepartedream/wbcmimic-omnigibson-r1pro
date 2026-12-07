@@ -899,8 +899,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """命令行入口：解析参数、筛选扰动套件（或随机样本）并执行。"""
-    args, unknown = build_parser().parse_known_args(list(argv or []))
+    """命令行入口：解析参数、筛选扰动套件（或随机样本）并执行。
+
+    输入: argv: 命令行参数序列；``None`` 时取 ``sys.argv[1:]``。
+    输出: 成功返回 0。
+    失败行为: 参数非法时 ``argparse`` 退出；标签不存在时抛 ``SystemExit``。
+    """
+    # argv 为 None 时必须让 argparse 自己读 sys.argv[1:]，否则 python -m 调用会静默丢参。
+    args, unknown = build_parser().parse_known_args(None if argv is None else list(argv))
     warn_unknown_arguments(unknown, task_id="r06_tray")
     mode = str(args.mode)
     suite = build_r06_perturbation_suite(args.seed)

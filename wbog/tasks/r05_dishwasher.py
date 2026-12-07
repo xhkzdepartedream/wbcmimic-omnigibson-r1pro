@@ -559,7 +559,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     输出: 成功返回 0。
     失败行为: 参数非法时 ``argparse`` 退出；标签不存在时抛 ``SystemExit``。
     """
-    args, unknown = build_parser().parse_known_args(list(argv or []))
+    # argv 为 None 时必须让 argparse 自己读 sys.argv[1:]，否则 python -m 调用会静默丢参。
+    args, unknown = build_parser().parse_known_args(None if argv is None else list(argv))
     warn_unknown_arguments(unknown, task_id="r05_dishwasher")
     suite = build_r05_perturbation_suite(args.seed)
     if args.tags:

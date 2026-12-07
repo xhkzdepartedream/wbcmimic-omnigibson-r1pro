@@ -1,11 +1,15 @@
 """R06 双杯托盘左手装杯任务的纯逻辑离线单测（不启动 OmniGibson / 不依赖 osqp）。"""
 from __future__ import annotations
 
+import contextlib
 import inspect
+import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -132,6 +136,26 @@ class SharedGeometrySinkTest(unittest.TestCase):
         shared_applied, shared_scale = fit_delta_in_box_shared(*args)
         self.assertTrue(np.allclose(applied, shared_applied))
         self.assertAlmostEqual(scale, shared_scale, places=9)
+class CliArgvBindingTest(unittest.TestCase):
+    """``python -m`` 调用时 argparse 必须自己读 ``sys.argv[1:]``，否则参数被静默丢弃。"""
+
+    def test_main_reads_sys_argv_when_argv_is_none(self) -> None:
+        stdout = io.StringIO()
+        argv = ["r06_tray", "--dry-run", "--mode", "random", "--count", "2", "--seed", "42"]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(stdout):
+            code = r06_tray.main()
+        self.assertEqual(code, 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload["mode"], "random")
+        self.assertEqual(payload["samples"], 2)
+
+    def test_explicit_argv_still_wins_over_sys_argv(self) -> None:
+        stdout = io.StringIO()
+        argv = ["r06_tray", "--mode", "random", "--count", "9"]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(stdout):
+            code = r06_tray.main(["--dry-run", "--mode", "random", "--count", "2"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout.getvalue())["samples"], 2)
 
 
 if __name__ == "__main__":

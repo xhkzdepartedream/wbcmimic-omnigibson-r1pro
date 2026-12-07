@@ -8,10 +8,12 @@ import contextlib
 import inspect
 import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
@@ -360,6 +362,26 @@ class UnknownArgumentWarningTest(unittest.TestCase):
         with contextlib.redirect_stderr(stderr):
             warn_unknown_arguments([], task_id="r06_tray")
         self.assertEqual(stderr.getvalue(), "")
+class CliArgvBindingTest(unittest.TestCase):
+    """``python -m`` 调用时 argparse 必须自己读 ``sys.argv[1:]``，否则参数被静默丢弃。"""
+
+    def test_main_reads_sys_argv_when_argv_is_none(self) -> None:
+        stdout = io.StringIO()
+        argv = ["r05_dishwasher", "--dry-run", "--tags", "r05_place_inner_00"]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(stdout):
+            code = r05.main()
+        self.assertEqual(code, 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertTrue(payload["dry_run"])
+        self.assertEqual(payload["tracks"], 1)
+
+    def test_explicit_argv_still_wins_over_sys_argv(self) -> None:
+        stdout = io.StringIO()
+        with mock.patch.object(sys, "argv", ["r05_dishwasher", "--tags", "r05_place_inner_00"]), \
+                contextlib.redirect_stdout(stdout):
+            code = r05.main(["--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
 
 
 if __name__ == "__main__":
