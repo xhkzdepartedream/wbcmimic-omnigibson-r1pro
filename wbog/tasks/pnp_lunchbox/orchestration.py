@@ -12,7 +12,10 @@ from typing import Any
 
 import numpy as np
 
-from wbog.core.geometry.end_effector_targets import transform_end_effector_targets_per_frame
+from wbog.core.geometry.end_effector_targets import (
+    build_candidate_targets,
+    transform_end_effector_targets_per_frame,
+)
 from wbog.data.storage.json_files import write_json
 from wbog.runtime.robots.r1pro_kinematics import default_guard_spheres, resolve_guard_spheres
 from wbog.runtime.sim.environment import flush_render_pipeline
@@ -26,13 +29,6 @@ from wbog.runtime.sim.trajectory_source import (
     record_source_path_from_hdf5_states,
     save_source_path_npz,
 )
-
-def build_candidate_targets(source_targets: np.ndarray, transforms: np.ndarray) -> np.ndarray:
-    """构造候选双臂目标：左右臂都左乘 D(k)，跟随变换后的轨迹。"""
-    arms = [transform_end_effector_targets_per_frame(source_targets[:, i], transforms)
-            for i in range(source_targets.shape[1])]
-    return np.stack(arms, axis=1)
-
 
 def run_pnp_augmentation(
     env: Any,
