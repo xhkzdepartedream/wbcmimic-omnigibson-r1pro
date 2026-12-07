@@ -1,6 +1,7 @@
 """R06 双杯托盘左手装杯任务的纯逻辑离线单测（不启动 OmniGibson / 不依赖 osqp）。"""
 from __future__ import annotations
 
+import inspect
 import json
 import tempfile
 import unittest
@@ -79,6 +80,12 @@ class R06RegistrationAndCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             rc = r06_tray.main(["--out", tmp, "--all", "--dry-run"])
         self.assertEqual(rc, 0)
+
+    def test_resume_flag_defaults_off(self):
+        """``--resume`` 默认关闭，且 ``run_suite`` 接受该开关（断点续跑不改默认行为）。"""
+        args = r06_tray.build_parser().parse_args(["--out", "/tmp/r06_test_dry"])
+        self.assertFalse(args.resume)
+        self.assertIn("resume", inspect.signature(r06_tray.run_suite).parameters)
 
     def test_active_arm_left_resolution_in_collision(self):
         from wbog.tasks.pnp_lunchbox.collision import _resolve_active_gripper_parts

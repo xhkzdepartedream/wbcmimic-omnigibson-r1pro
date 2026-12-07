@@ -36,7 +36,7 @@ from wbog.core.geometry.rigid_transforms import (
     perturbed_base_pose,
     rotation_z,
 )
-from wbog.data.storage.json_files import write_json
+from wbog.data.storage.json_files import is_completed_track_dir, read_json, write_json
 from wbog.runtime.sim.environment import (
     build_l3_environment_config,
     create_omnigibson_session,
@@ -371,12 +371,14 @@ def run_suite(
     qp_config: str = DEFAULT_QP_CONFIG,
     active_arm: str = "right",
     record_sim_states: bool = False,
+    resume: bool = False,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """在 L3 场景里逐条执行扰动方案并落盘每轨 ``record.json``。
 
     输入: suite: 扰动套件；out_dir: 本批输出目录；recording/source_npz/qp_config 为资产路径；
-        active_arm: 活动臂；dry_run 为真时只回放方案不建仿真。
+        active_arm: 活动臂；resume: 为真时跳过已有完整 ``record.json`` 的轨（断点续跑）；
+        dry_run 为真时只回放方案不建仿真。
     输出: 含搁架检查、障碍摘要与逐轨结果的汇总字典。
     失败行为: 资产缺失或臂名非法时抛 ``FileNotFoundError`` / ``ValueError``。
     """
@@ -437,8 +439,18 @@ def run_suite(
             env, runtime, source, qp_config=qp_config, active_arm=active_arm,
             record_sim_states=record_sim_states)
         summary["obstacles"] = obstacles
+        summary_path = os.path.join(out_dir, "r05_suite.json")
         for item in suite:
             track_dir = os.path.join(out_dir, item.tag)
+            if resume and is_completed_track_dir(
+                    track_dir, require_sim_states=record_sim_states):
+                # 断点续跑：已有完整记录就不再花物理仿真时间，直接回填并标记来源。
+                existing = read_json(os.path.join(track_dir, "record.json"))
+                record = dict(existing) if isinstance(existing, dict) else {}
+                record["resumed"] = True
+                summary["tracks"].append(record)
+                write_json(summary_path, summary)
+                continue
             os.makedirs(track_dir, exist_ok=True)
             session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
             base_init = apply_base_perturbation(runtime, source, item.base_delta_xy_yaw)
@@ -447,6 +459,7 @@ def run_suite(
                 record.update(status="BASE_INIT_UNSTABLE", wbc=None)
                 write_json(os.path.join(track_dir, "record.json"), record)
                 summary["tracks"].append(record)
+                write_json(summary_path, summary)
                 continue
             applied_delta, scale = fit_place_delta(
                 item.place_delta_m, reference_xy, counter_low, counter_high)
@@ -464,6 +477,7 @@ def run_suite(
                 record.update(status="NO_ROOM_FOR_PLACE_DELTA", wbc=None)
                 write_json(os.path.join(track_dir, "record.json"), record)
                 summary["tracks"].append(record)
+                write_json(summary_path, summary)
                 continue
             record["wbc"] = run_controller_trajectory(
                 env, runtime, source, targets, track_dir, PLATE_NAME, COUNTER_NAME,
@@ -477,6 +491,8 @@ def run_suite(
             record["status"] = "EXECUTED"
             write_json(os.path.join(track_dir, "record.json"), record)
             summary["tracks"].append(record)
+            # 每完成一轨就刷新汇总：进程被杀时已跑的轨不会丢。
+            write_json(summary_path, summary)
     write_json(os.path.join(out_dir, "r05_suite.json"), summary)
     return summary
 
@@ -528,6 +544,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--qp-config", default=DEFAULT_QP_CONFIG, help="QP 配置文件")
     parser.add_argument("--active-arm", default="right", choices=("left", "right"))
     parser.add_argument("--dry-run", action="store_true", help="只打印方案不建仿真")
+    parser.add_argument("--resume", action="store_true",
+                        help="跳过已有完整 record.json 的轨（断点续跑，默认关闭）")
     # 通用入口会把跨任务执行开关一并透传过来，任务侧按共享表声明以维持参数契约。
 
     add_shared_execution_arguments(parser, task_side=True)
@@ -554,7 +572,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     result = run_suite(
         suite, out_dir=args.out, recording=args.recording, source_npz=args.source_npz,
         qp_config=args.qp_config, active_arm=args.active_arm,
-        record_sim_states=bool(args.record_sim_states), dry_run=args.dry_run)
+        record_sim_states=bool(args.record_sim_states), resume=bool(args.resume),
+        dry_run=args.dry_run)
     print(json.dumps({"out": args.out, "tracks": len(result["tracks"]),
                       "dry_run": bool(result.get("dry_run"))}, ensure_ascii=False))
     return 0

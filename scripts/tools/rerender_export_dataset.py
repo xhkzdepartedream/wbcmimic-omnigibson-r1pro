@@ -26,6 +26,7 @@ VISIBILITY_FILENAME = "visibility_assessment.json"
 RECORD_FILENAME = "record.json"
 RUN_SUMMARY_FILENAME = "run_summary.json"
 MANIFEST_FILENAME = "export_manifest.json"
+PREVIEW_FILENAME = "vla_preview_grid.png"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -41,6 +42,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="导出的标准数据集路径（不存在则新建，已存在则追加）")
     parser.add_argument("--views", default=",".join(DEFAULT_VIEWS),
                         help="逗号分隔的视角名，缺省 head,left_wrist,right_wrist")
+    parser.add_argument("--expected-views", default="",
+                        help="本轨最终应具备的全部视角（缺省同 --views）；用于分视角多遍合并")
+    parser.add_argument("--preview-out", default="",
+                        help="预览横幅图输出路径；缺省写到 --out-hdf5 同目录的 vla_preview_grid.png")
     parser.add_argument("--width", type=int, default=160, help="重渲染宽度（像素）")
     parser.add_argument("--height", type=int, default=90, help="重渲染高度（像素）")
     parser.add_argument("--stride", type=int, default=1, help="每 stride 帧重渲染一帧")
@@ -49,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--require-grasp", action="store_true",
                         help="跳过 record.json 中 grasp_triggered 为假的失败目录")
     parser.add_argument("--resume", action="store_true",
-                        help="跳过导出文件里已完整写出的同标签候选")
+                        help="跳过已完整写出的同标签候选；已有部分视角时只补渲染缺失视角")
     parser.add_argument("--max-episodes", type=int, default=0,
                         help="最多导出多少条（0 表示不限制）")
     parser.add_argument("--manifest-out", default="",
@@ -191,6 +196,17 @@ def filter_candidates(
     return selected, skipped
 
 
+def resolve_expected_views(args: argparse.Namespace) -> tuple[str, ...]:
+    """取本轨最终应具备的视角集合（``--expected-views`` 缺省时等于 ``--views``）。
+
+    输入: args: 命令行命名空间。
+    输出: 视角元组（去重保序）。
+    失败行为: 两个参数都为空时由 ``parse_views`` 抛 ``ValueError``。
+    """
+    text = str(getattr(args, "expected_views", "") or "").strip()
+    return parse_views(text if text else args.views)
+
+
 def plan_export(args: argparse.Namespace) -> dict[str, Any]:
     """离线生成导出计划：候选筛选、断点跳过与渲染预算预检。
 
@@ -201,17 +217,23 @@ def plan_export(args: argparse.Namespace) -> dict[str, Any]:
     """
     from wbog.data.storage.vla_dataset_export import (
         discover_completed_tags,
+        discover_episode_views,
         validate_render_budget,
     )
 
     views = parse_views(args.views)
+    expected_views = resolve_expected_views(args)
+    exported_views = discover_episode_views(args.out_hdf5) if args.resume else {}
     completed = discover_completed_tags(args.out_hdf5) if args.resume else set()
+    # 已「满足本次请求」的标签：要么已置 complete，要么已含本次 --views 的全部视角。
+    satisfied = {tag for tag, present in exported_views.items()
+                 if set(views) <= present} | completed
     run_dirs = discover_run_dirs(args.run_root)
     candidates = [read_candidate(item) for item in run_dirs]
     selected, skipped = filter_candidates(
         candidates, require_grasp=args.require_grasp,
         filter_visibility=args.filter_visibility,
-        completed_tags=completed, resume=args.resume,
+        completed_tags=satisfied, resume=args.resume,
         max_episodes=args.max_episodes)
     object_count, count_source = (0, "unknown")
     if run_dirs:
@@ -226,6 +248,7 @@ def plan_export(args: argparse.Namespace) -> dict[str, Any]:
         "out_hdf5": str(args.out_hdf5),
         "recording": str(args.recording),
         "views": list(views),
+        "expected_views": list(expected_views),
         "width": int(args.width),
         "height": int(args.height),
         "stride": int(args.stride),
@@ -233,7 +256,9 @@ def plan_export(args: argparse.Namespace) -> dict[str, Any]:
         "selected": [{"tag": item["tag"], "frames": item["frames"],
                       "export_frames": len(range(0, item["frames"], max(1, int(args.stride)))),
                       "grasp_triggered": item["grasp_triggered"],
-                      "visibility_passed": item["visibility_passed"]} for item in selected],
+                      "visibility_passed": item["visibility_passed"],
+                      "missing_views": sorted(set(views) - exported_views.get(item["tag"], set()))
+                      } for item in selected],
         "skipped": skipped,
         "budget": budget,
     }
@@ -269,8 +294,11 @@ def render_candidates(
     """
     import numpy as np
 
+    from wbog.data.storage.json_files import atomic_write_json
     from wbog.data.storage.vla_dataset_export import (
+        discover_episode_views,
         inspect_vla_hdf5,
+        render_vla_preview_grid,
         resolve_triview_sensor_bindings,
         sanitize_rgb_frame,
         validate_render_budget,
@@ -287,6 +315,7 @@ def render_candidates(
     )
 
     views = parse_views(args.views)
+    expected_views = resolve_expected_views(args)
     stride = max(1, int(args.stride))
     out_path = Path(args.out_hdf5)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -295,6 +324,7 @@ def render_candidates(
         "out_hdf5": str(out_path),
         "recording": str(args.recording),
         "views": list(views),
+        "expected_views": list(expected_views),
         "width": int(args.width),
         "height": int(args.height),
         "stride": stride,
@@ -325,20 +355,31 @@ def render_candidates(
                              or getattr(session.env, "sensors", None) or {})
             bindings = resolve_triview_sensor_bindings(robot_sensors, views)
             flush_render_pipeline(session.og, passes=2)
+            # 分视角多遍：先查出每条标签已写出的视角，只补渲染缺失的那几路。
+            exported_views = discover_episode_views(out_path) if args.resume else {}
             manifest["budget"] = budget
             manifest["sensor_bindings"] = {view: name for view, (name, _) in bindings.items()}
             manifest["sensors_meta"] = export_robot_sensors_metadata(session.robot)
             for item in selected:
                 started = time.time()
                 run_dir = Path(item["dir"])
+                tag = item["tag"]
+                present = exported_views.get(tag, set())
+                missing = [view for view in views if view not in present]
+                if args.resume and not missing:
+                    manifest["skipped"].append({"tag": tag, "reason": "already_exported"})
+                    continue
                 try:
+                    for view in missing:
+                        if view not in bindings:
+                            raise KeyError(f"视角 {view!r} 未绑定到任何机载相机")
                     with np.load(run_dir / STATES_FILENAME) as payload:
                         states = np.asarray(payload["state"])
                         sizes = np.asarray(payload["state_size"])
                         actions = np.asarray(payload["action"])
                         q21 = np.asarray(payload["q21"])
                     indices = list(range(0, int(states.shape[0]), stride))
-                    frames_by_view: dict[str, list[Any]] = {view: [] for view in views}
+                    frames_by_view: dict[str, list[Any]] = {view: [] for view in missing}
                     for position, index in enumerate(indices):
                         flat = states[index][:int(sizes[index])]
                         session.og.sim.load_state(
@@ -348,13 +389,13 @@ def render_candidates(
                             flush_render_pipeline(session.og, passes=3)
                         else:
                             session.og.sim.render()
-                        for view, (_, sensor) in bindings.items():
+                        for view in missing:
                             frames_by_view[view].append(sanitize_rgb_frame(
-                                _sensor_rgb(sensor),
+                                _sensor_rgb(bindings[view][1]),
                                 expected_hw=(int(args.height), int(args.width))))
                     write_vla_demo_hdf5(
                         out_path,
-                        source_tag=item["tag"],
+                        source_tag=tag,
                         actions=actions[indices],
                         q21=q21[indices],
                         states=states[indices],
@@ -362,24 +403,36 @@ def render_candidates(
                         obs_rgb_by_view=frames_by_view,
                         metadata={"run_dir": str(run_dir), "frames": len(indices),
                                   "stride": stride, "source_frames": int(states.shape[0])},
-                        sensors_meta=manifest["sensors_meta"])
+                        sensors_meta=manifest["sensors_meta"],
+                        expected_views=expected_views)
+                    exported_views[tag] = present | set(missing)
                     manifest["episodes"].append({
-                        "tag": item["tag"],
+                        "tag": tag,
                         "exported_frames": len(indices),
                         "source_frames": int(states.shape[0]),
+                        "merged_into_existing": bool(present),
+                        "rendered_views": list(missing),
                         "seconds": round(time.time() - started, 2),
                     })
                 except Exception as error:  # noqa: BLE001 - 单轨失败不拖垮整批
                     manifest["failed"].append({
-                        "tag": item["tag"], "error": f"{type(error).__name__}: {error}"})
+                        "tag": tag, "error": f"{type(error).__name__}: {error}"})
+                # 每处理完一轨就落盘：中断后仍能看到已成功/已失败的轨。
+                atomic_write_json(manifest_path, manifest)
             manifest["inspection"] = inspect_vla_hdf5(out_path) if out_path.is_file() else None
+            if out_path.is_file():
+                preview_text = str(getattr(args, "preview_out", "") or "").strip()
+                preview_path = (Path(preview_text) if preview_text
+                                else out_path.parent / PREVIEW_FILENAME)
+                try:
+                    manifest["preview"] = render_vla_preview_grid(out_path, preview_path)
+                except (FileNotFoundError, ValueError) as error:
+                    manifest["preview_error"] = f"{type(error).__name__}: {error}"
             manifest["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-            manifest_path.write_text(
-                json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+            atomic_write_json(manifest_path, manifest)
     except BaseException:
         manifest["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        manifest_path.write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_json(manifest_path, manifest)
         raise
     return manifest
 
@@ -401,15 +454,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         plan = plan_export(args)
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return 0
-    from wbog.data.storage.vla_dataset_export import discover_completed_tags
+    from wbog.data.storage.vla_dataset_export import discover_completed_tags, discover_episode_views
 
+    views = parse_views(args.views)
+    exported_views = discover_episode_views(args.out_hdf5) if args.resume else {}
     completed = discover_completed_tags(args.out_hdf5) if args.resume else set()
+    satisfied = {tag for tag, present in exported_views.items()
+                 if set(views) <= present} | completed
     run_dirs = discover_run_dirs(args.run_root)
     candidates = [read_candidate(item) for item in run_dirs]
     selected, skipped = filter_candidates(
         candidates, require_grasp=args.require_grasp,
         filter_visibility=args.filter_visibility,
-        completed_tags=completed, resume=args.resume,
+        completed_tags=satisfied, resume=args.resume,
         max_episodes=args.max_episodes)
     if not selected:
         print(json.dumps({"dry_run": False, "selected": [], "skipped": skipped},

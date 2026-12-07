@@ -48,7 +48,7 @@ from wbog.core.geometry.random_init import (
     rotated_yaw_quaternion_xyzw,
     sample_random_init_suite,
 )
-from wbog.data.storage.json_files import write_json
+from wbog.data.storage.json_files import is_completed_track_dir, read_json, write_json
 from wbog.runtime.sim.environment import (
     build_l3_environment_config,
     create_omnigibson_session,
@@ -566,6 +566,7 @@ def run_suite(
     camera: str = "none",
     save_all_frames: bool = False,
     record_sim_states: bool = False,
+    resume: bool = False,
     dry_run: bool = False,
     mode: str = "suite",
     count: int = DEFAULT_RANDOM_COUNT,
@@ -701,6 +702,19 @@ def run_suite(
         summary["obstacles"] = obstacles
         summary["tray_box_xy"] = [[float(tray_low[0]), float(tray_low[1])],
                                   [float(tray_high[0]), float(tray_high[1])]]
+        summary_path = os.path.join(out_dir, "r06_suite.json")
+
+        def _resumed_record(tag: str) -> dict[str, Any] | None:
+            """断点续跑：已有完整记录时直接复用，不再重跑物理仿真（默认关闭）。"""
+            if not resume:
+                return None
+            track_dir = os.path.join(out_dir, tag)
+            if not is_completed_track_dir(track_dir, require_sim_states=record_sim_states):
+                return None
+            existing = read_json(os.path.join(track_dir, "record.json"))
+            record = dict(existing) if isinstance(existing, dict) else {}
+            record["resumed"] = True
+            return record
 
         def _execute_track(tag: str, pick_init: dict[str, Any], place_delta: Sequence[float],
                            base_delta: Sequence[float], meta: dict[str, Any]) -> dict[str, Any]:
@@ -753,6 +767,9 @@ def run_suite(
         def _execute_one(tag: str, pick_delta: Sequence[float], place_delta: Sequence[float],
                          base_delta: Sequence[float], meta: dict[str, Any]) -> dict[str, Any]:
             """套装模式单轨：先把杯子按 ``pick_delta`` 平移沉降，再交给 ``_execute_track``。"""
+            cached = _resumed_record(tag)
+            if cached is not None:
+                return cached
             session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
             applied_pick, pick_scale = fit_delta_in_box(
                 pick_delta, source_start_pose[:2, 3], cup_counter_low, cup_counter_high,
@@ -765,6 +782,9 @@ def run_suite(
 
         def _execute_random(proposal: Any) -> dict[str, Any]:
             """随机模式单轨：按样本瞬移+旋转杯子、四阶段落定校验，再交给 ``_execute_track``。"""
+            cached = _resumed_record(proposal.tag)
+            if cached is not None:
+                return cached
             session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
             base_orn = to_numpy(cup.get_orientation())
             target_orn = rotated_yaw_quaternion_xyzw(proposal.pick_yaw_deg, base_orn)
@@ -818,7 +838,9 @@ def run_suite(
             }
             for proposal in proposals:
                 summary["tracks"].append(_execute_random(proposal))
-            write_json(os.path.join(out_dir, "r06_suite.json"), summary)
+                # 每完成一轨就刷新汇总：进程被杀时已跑的轨不会丢。
+                write_json(summary_path, summary)
+            write_json(summary_path, summary)
             return summary
 
         summary["mode"] = "suite"
@@ -826,14 +848,16 @@ def run_suite(
             summary["baseline_wbc"] = _execute_one(
                 "baseline_wbc", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0),
                 {"tag": "baseline_wbc", "group": "baseline"})
+            write_json(summary_path, summary)
         for item in suite:
             rec = _execute_one(
                 item.tag, item.pick_delta_m, item.place_delta_m, item.base_delta_xy_yaw,
                 item.summary())
             summary["tracks"].append(rec)
+            write_json(summary_path, summary)
 
         # 在 safe_simulation_shutdown 退出前落盘汇总，避免 Kit 关停截断。
-        write_json(os.path.join(out_dir, "r06_suite.json"), summary)
+        write_json(summary_path, summary)
     return summary
 
 
@@ -855,6 +879,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--active-arm", default="left", choices=("left", "right"))
     parser.add_argument("--camera", default="none", help="回放相机：none / base / center / world")
     parser.add_argument("--dry-run", action="store_true", help="只打印扰动套件或随机样本不建仿真")
+    parser.add_argument("--resume", action="store_true",
+                        help="跳过已有完整 record.json 的轨（断点续跑，默认关闭）")
     parser.add_argument("--mode", default="suite", choices=("suite", "random"),
                         help="suite=确定性扰动套件（默认，旧用法逐位一致）；random=连续随机初态")
     parser.add_argument("--count", type=int, default=DEFAULT_RANDOM_COUNT,
@@ -903,6 +929,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         camera=args.camera,
         save_all_frames=bool(args.save_all_frames),
         record_sim_states=bool(args.record_sim_states),
+        resume=bool(args.resume),
         dry_run=args.dry_run,
         mode=mode,
         count=int(args.count),

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 import io
 import json
 import tempfile
@@ -259,6 +260,12 @@ class CliAndRegistryTest(unittest.TestCase):
 
     def test_dry_run_returns_zero(self) -> None:
         self.assertEqual(r05.main(["--dry-run", "--all", "--out", "/tmp/r05_test_dry"]), 0)
+
+    def test_resume_flag_defaults_off(self) -> None:
+        """``--resume`` 默认关闭，且 ``run_suite`` 接受该开关（断点续跑不改默认行为）。"""
+        args = r05.build_parser().parse_args(["--out", "/tmp/r05_test_dry"])
+        self.assertFalse(args.resume)
+        self.assertIn("resume", inspect.signature(r05.run_suite).parameters)
 
     def test_tag_filter_selects_subset(self) -> None:
         suite = r05.build_r05_perturbation_suite(seed=0)

@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 
 from wbog.data.storage.json_files import (
+    atomic_write_json,
+    is_completed_track_dir,
     json_fallback,
     read_json,
     to_numpy_array,
@@ -69,6 +71,57 @@ class JsonFilesTests(unittest.TestCase):
         """
         with self.assertRaises((TypeError, ValueError)):
             to_numpy_array("not-a-number")
+
+
+class AtomicWriteAndResumeGateTests(unittest.TestCase):
+    """原子写盘与「这一轨能否跳过」判定的测试。"""
+
+    def test_atomic_write_leaves_no_temp_and_overwrites(self):
+        """原子写覆盖旧内容，且同目录不留临时文件。"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "nested" / "summary.json"
+            atomic_write_json(path, {"n": 1})
+            atomic_write_json(path, {"n": 2})
+            self.assertEqual(read_json(path), {"n": 2})
+            leftovers = [item.name for item in path.parent.iterdir() if item.name != path.name]
+            self.assertEqual(leftovers, [])
+
+    def test_atomic_write_failure_keeps_previous_content(self):
+        """循环引用导致序列化失败时，旧文件保持完整、临时文件被清掉。"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "summary.json"
+            atomic_write_json(path, {"n": 1})
+            circular: list = []
+            circular.append(circular)
+            with self.assertRaises(ValueError):
+                atomic_write_json(path, {"bad": circular})
+            self.assertEqual(read_json(path), {"n": 1})
+            self.assertEqual([item.name for item in Path(directory).iterdir()], [path.name])
+
+    def test_completed_track_dir_requires_wbc_dict(self):
+        """只有 record.json 存在且 wbc 为字典时才算完成；损坏 JSON 与非字典 wbc 判否。"""
+        with tempfile.TemporaryDirectory() as directory:
+            track = Path(directory) / "track_a"
+            self.assertFalse(is_completed_track_dir(track))
+            track.mkdir()
+            (track / "record.json").write_text("{半截", encoding="utf-8")
+            self.assertFalse(is_completed_track_dir(track))
+            write_json(track / "record.json", {"status": "EXECUTED", "wbc": None})
+            self.assertFalse(is_completed_track_dir(track))
+            write_json(track / "record.json", {"status": "EXECUTED", "wbc": {"frames": 3}})
+            self.assertTrue(is_completed_track_dir(track))
+
+    def test_completed_track_dir_requires_sim_states_when_asked(self):
+        """require_sim_states 时缺空 npz 不跳过，有内容才跳过。"""
+        with tempfile.TemporaryDirectory() as directory:
+            track = Path(directory) / "track_b"
+            write_json(track / "record.json", {"wbc": {"frames": 1}})
+            self.assertTrue(is_completed_track_dir(track))
+            self.assertFalse(is_completed_track_dir(track, require_sim_states=True))
+            (track / "sim_states.npz").write_bytes(b"")
+            self.assertFalse(is_completed_track_dir(track, require_sim_states=True))
+            (track / "sim_states.npz").write_bytes(b"PK\x03\x04payload")
+            self.assertTrue(is_completed_track_dir(track, require_sim_states=True))
 
 
 if __name__ == "__main__":

@@ -26,7 +26,9 @@ from wbog.data.storage.vla_dataset_export import (
     DATASET_FORMAT,
     RenderBudgetError,
     discover_completed_tags,
+    discover_episode_views,
     inspect_vla_hdf5,
+    render_vla_preview_grid,
     resolve_triview_sensor_bindings,
     sanitize_rgb_frame,
     validate_render_budget,
@@ -288,6 +290,57 @@ class VlaHdf5Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._write("rand_00")
 
+    def _write_views(self, tag: str, views, *, expected=None, frames: int = 3) -> str:
+        """按指定视角写一条 demo（多遍合并用）。"""
+        return write_vla_demo_hdf5(
+            self.path, source_tag=tag,
+            actions=np.zeros((frames, 23), dtype=np.float32),
+            q21=np.zeros((frames, 21)),
+            states=np.ones((frames, 8), dtype=np.float32),
+            state_sizes=np.full(frames, 8),
+            obs_rgb_by_view={view: [np.full((4, 5, 3), 7, dtype=np.uint8)
+                                    for _ in range(frames)] for view in views},
+            expected_views=expected)
+
+    def test_multi_pass_views_merge_into_single_demo(self):
+        """分视角多遍写同一标签：复用同一个 demo_k，覆盖全 expected 后才置 complete。"""
+        self._write_views("rand_00", ["head"], expected=["head", "left_wrist"])
+        self.assertEqual(discover_completed_tags(self.path), set())
+        self.assertEqual(discover_episode_views(self.path), {"rand_00": {"head"}})
+        self._write_views("rand_00", ["left_wrist"], expected=["head", "left_wrist"])
+        self.assertEqual(discover_completed_tags(self.path), {"rand_00"})
+        self.assertEqual(discover_episode_views(self.path),
+                         {"rand_00": {"head", "left_wrist"}})
+        report = inspect_vla_hdf5(self.path)
+        self.assertEqual(report["n_episodes"], 1)
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(sorted(report["episodes"][0]["views"]), ["head", "left_wrist"])
+
+    def test_multi_pass_rejects_frame_mismatch(self):
+        """多遍合并时帧数不一致直接拒绝，不拼出半真半假的数据集。"""
+        self._write_views("rand_00", ["head"], expected=["head", "left_wrist"])
+        with self.assertRaises(ValueError):
+            self._write_views("rand_00", ["left_wrist"],
+                              expected=["head", "left_wrist"], frames=4)
+
+    def test_preview_grid_tiles_complete_episodes(self):
+        """预览图按「行=episode、列=视角」拼图，尺寸与帧尺寸一致。"""
+        for tag in ("rand_00", "rand_01"):
+            self._write_views(tag, ["head", "left_wrist"])
+        out = Path(self._tmp.name) / "preview" / "grid.png"
+        summary = render_vla_preview_grid(self.path, out)
+        self.assertEqual(summary["size"], [10, 8])
+        self.assertEqual(summary["rows"], 2)
+        self.assertEqual(summary["columns"], 2)
+        self.assertEqual(summary["views"], ["head", "left_wrist"])
+        self.assertTrue(out.is_file())
+
+    def test_preview_grid_requires_complete_episode(self):
+        """没有任何完整 episode 时预览图抛 ``ValueError``（不生成空图）。"""
+        self._write_views("rand_00", ["head"], expected=["head", "left_wrist"])
+        with self.assertRaises(ValueError):
+            render_vla_preview_grid(self.path, Path(self._tmp.name) / "grid.png")
+
     def test_frame_mismatch_rejected(self):
         """各数组帧数不一致时拒绝写入（不产生半真半假的数据集）。"""
         with self.assertRaises(ValueError):
@@ -397,6 +450,27 @@ class ExportDryRunTest(unittest.TestCase):
         plan = json.loads(buffer.getvalue())
         self.assertEqual([item["tag"] for item in plan["selected"]], ["rand_01"])
         self.assertEqual(plan["skipped"], [{"tag": "rand_00", "reason": "already_exported"}])
+
+    def test_dry_run_resume_merges_partial_views(self):
+        """``--resume`` 下已含部分视角的标签不跳过，而是只补缺失视角并报 missing_views。"""
+        self._make_run("rand_00")
+        self._make_run("rand_01")
+        write_vla_demo_hdf5(
+            self.out, source_tag="rand_00",
+            actions=np.zeros((2, 23)), q21=np.zeros((2, 21)),
+            states=np.ones((2, 8)), state_sizes=np.full(2, 8),
+            obs_rgb_by_view={"head": [np.zeros((2, 2, 3), dtype=np.uint8)] * 2},
+            expected_views=["head", "left_wrist"])
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            exporter.main(self.args_base + ["--resume", "--views", "head,left_wrist",
+                                            "--expected-views", "head,left_wrist"])
+        plan = json.loads(buffer.getvalue())
+        self.assertEqual([item["tag"] for item in plan["selected"]], ["rand_00", "rand_01"])
+        self.assertEqual(plan["selected"][0]["missing_views"], ["left_wrist"])
+        self.assertEqual(plan["selected"][1]["missing_views"], ["head", "left_wrist"])
+        self.assertEqual(plan["skipped"], [])
+        self.assertEqual(plan["expected_views"], ["head", "left_wrist"])
 
     def test_dry_run_max_episodes(self):
         """``--max-episodes`` 截断并给多余候选标注原因。"""

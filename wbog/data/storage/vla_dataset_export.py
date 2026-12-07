@@ -216,6 +216,47 @@ def discover_completed_tags(hdf5_path: str | Path) -> set[str]:
     return tags
 
 
+def _demo_view_names(demo: Any) -> set[str]:
+    """返回一条 demo 已写出的视角名集合（只认 ``obs/rgb_<view>``）。"""
+    obs = demo.get("obs")
+    if obs is None:
+        return set()
+    return {str(name)[len("rgb_"):] for name in obs if str(name).startswith("rgb_")}
+
+
+def discover_episode_views(hdf5_path: str | Path) -> dict[str, set[str]]:
+    """扫描已有导出文件，返回每个 ``source_tag`` 已写出的视角集合（分视角多遍合并用）。
+
+    算法与依据:
+      · 视角是逐遍追加的：第一遍只渲染 3 路相机里的一部分，后续遍补写其余视角；因此续跑端
+        不能只看 ``complete``，必须知道「这条 demo 已经有哪些视角」才能只补缺失的；
+      · 与 ``discover_completed_tags`` 不同，本函数不过滤 ``complete``：未完成的组恰恰是
+        最需要知道缺哪些视角的对象；
+      · 文件不存在时返回空字典（首跑语义），不抛错。
+    输入: hdf5_path: 导出 HDF5 路径（可以尚不存在）。
+    输出: ``{source_tag: {view, ...}}``；无 ``source_tag`` 属性的组不计入。
+    失败行为: 文件存在但不是合法 HDF5 时，``h5py`` 的异常原样抛出。
+    """
+    path = Path(hdf5_path)
+    if not path.exists():
+        return {}
+    h5py = _h5py()
+    views_by_tag: dict[str, set[str]] = {}
+    with h5py.File(path, "r") as handle:
+        data = handle.get("data")
+        if data is None:
+            return views_by_tag
+        for name in data:
+            if not str(name).startswith("demo_"):
+                continue
+            demo = data[name]
+            tag = demo.attrs.get("source_tag")
+            if tag is None:
+                continue
+            views_by_tag.setdefault(str(tag), set()).update(_demo_view_names(demo))
+    return views_by_tag
+
+
 def _as_frame_stack(obs_rgb_by_view: Mapping[str, Any]) -> dict[str, np.ndarray]:
     """把各视角的帧序列规整成 ``(T, H, W, 3) uint8``，并校验帧数一致。"""
     stacks: dict[str, np.ndarray] = {}
@@ -241,8 +282,9 @@ def write_vla_demo_hdf5(
     obs_rgb_by_view: Mapping[str, Any],
     metadata: Mapping[str, Any] | None = None,
     sensors_meta: Mapping[str, Any] | None = None,
+    expected_views: Sequence[str] | None = None,
 ) -> str:
-    """以 append 模式写一条 demo，全部数据集落完后才置 ``complete=True``。
+    """以 append 模式写一条 demo；同一标签可分多遍补齐视角，全部就位后才置 ``complete=True``。
 
     算法与依据:
       · 目录布局固定为 ``data/demo_<idx>/{action,state,state_size,obs/{q21,rgb_<view>}}``，
@@ -250,15 +292,23 @@ def write_vla_demo_hdf5(
       · 序列化状态是变长向量，按本轨最大长度右侧补零成 ``(T, S)``，真实长度另存 ``state_size``；
       · 先写数据集、后写完成标记：半途中断只会留下 ``complete`` 缺失/False 的组，
         ``discover_completed_tags`` 因此不会把它当成已导出；
+      · 分视角多遍：大场景单遍挂不下全部相机（RTX 描述符上限），所以同一 ``source_tag``
+        允许在已有 demo 组上追加本次新视角；已有视角一律不覆盖，帧数不一致直接拒绝，
+        只有 ``obs/rgb/`` 覆盖全部 ``expected_views`` 时才算 ``complete``；
       · 根组 ``data`` 的 ``n_episodes`` 每次重算，``format`` 固定成本模块的格式标识。
     输入:
       · hdf5_path: 导出文件路径（不存在则新建）。
-      · source_tag: 本轨标签（断点续跑的去重键）。
+      · source_tag: 本轨标签（断点续跑与多遍合并的去重键）。
       · actions/q21/states/state_sizes: 逐帧数组，帧数必须一致。
       · obs_rgb_by_view: 视角名到帧序列的映射（每帧可为 RGBA/浮点，由本模块清洗）。
       · metadata/sensors_meta: 可选的 JSON 可序列化附加信息（写入 demo 组属性）。
+      · expected_views: 本轨最终应当具备的全部视角；``None`` 表示就是本次传入的视角键
+        （与旧行为逐字一致）。
     输出: 写出的文件路径（字符串）。
-    失败行为: 帧数不一致、视角帧为空、尺寸不一致或标签重复时抛 ``ValueError``。
+    失败行为:
+      · 帧数不一致、视角帧为空、尺寸不一致、``expected_views`` 为空时抛 ``ValueError``；
+      · 同一标签已完整导出（``complete=True`` 且已覆盖 ``expected_views``）时抛 ``ValueError``；
+      · 已有 demo 帧数与本遍不一致时抛 ``ValueError``（绝不拼出半真半假的数据集）。
     """
     tag = str(source_tag)
     if not tag:
@@ -284,6 +334,12 @@ def write_vla_demo_hdf5(
     for view, stack in stacks.items():
         if int(stack.shape[0]) != frames:
             raise ValueError(f"视角 {view!r} 帧数 {stack.shape[0]} 与 action 帧数 {frames} 不一致")
+    if expected_views is None:
+        expected = tuple(sorted(stacks))
+    else:
+        expected = tuple(dict.fromkeys(str(view) for view in expected_views))
+    if not expected:
+        raise ValueError("expected_views 不能为空")
 
     path = Path(hdf5_path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -292,16 +348,41 @@ def write_vla_demo_hdf5(
         data = handle.get("data")
         if data is None:
             data = handle.create_group("data")
-        existing = [name for name in data if str(name).startswith("demo_")]
-        for name in existing:
-            if str(data[name].attrs.get("source_tag", "")) == tag and bool(
-                    data[name].attrs.get("complete", False)):
-                raise ValueError(f"标签 {tag!r} 已在 {path} 中完整导出（{name}）")
+        existing = [str(name) for name in data if str(name).startswith("demo_")]
+        same_tag = next(
+            (name for name in existing
+             if str(data[name].attrs.get("source_tag", "")) == tag), None)
+        if same_tag is not None:
+            demo = data[same_tag]
+            stored_frames = int(demo.attrs.get("frames", -1))
+            if stored_frames != frames or int(demo["action"].shape[0]) != frames:
+                raise ValueError(
+                    f"标签 {tag!r} 已有 demo 的帧数（{stored_frames}）与本遍（{frames}）不一致，"
+                    "拒绝合并")
+            present = _demo_view_names(demo)
+            if bool(demo.attrs.get("complete", False)) and set(expected) <= present:
+                raise ValueError(f"标签 {tag!r} 已在 {path} 中完整导出（{same_tag}）")
+            added = [view for view in sorted(stacks) if view not in present]
+            obs = demo.get("obs")
+            if obs is None:
+                obs = demo.create_group("obs")
+            for view in added:
+                obs.create_dataset(f"rgb_{view}", data=stacks[view].astype(np.uint8),
+                                   compression="gzip", compression_opts=4)
+            merged = present | set(added)
+            demo.attrs["views"] = json.dumps(sorted(merged), ensure_ascii=False)
+            demo.attrs["expected_views"] = json.dumps(sorted(expected), ensure_ascii=False)
+            handle.flush()
+            demo.attrs["complete"] = bool(set(expected) <= merged)
+            data.attrs["format"] = DATASET_FORMAT
+            data.attrs["n_episodes"] = len(existing)
+            return str(path)
         demo = data.create_group(f"demo_{len(existing)}")
         demo.attrs["source_tag"] = tag
         demo.attrs["complete"] = False
         demo.attrs["frames"] = frames
         demo.attrs["views"] = json.dumps(sorted(stacks), ensure_ascii=False)
+        demo.attrs["expected_views"] = json.dumps(sorted(expected), ensure_ascii=False)
         if metadata is not None:
             demo.attrs["metadata"] = json.dumps(dict(metadata), ensure_ascii=False)
         if sensors_meta is not None:
@@ -315,7 +396,7 @@ def write_vla_demo_hdf5(
             obs.create_dataset(f"rgb_{view}", data=stack.astype(np.uint8),
                               compression="gzip", compression_opts=4)
         handle.flush()
-        demo.attrs["complete"] = True
+        demo.attrs["complete"] = bool(set(expected) <= set(stacks))
         data.attrs["format"] = DATASET_FORMAT
         data.attrs["n_episodes"] = len([n for n in data if str(n).startswith("demo_")])
     return str(path)
@@ -403,6 +484,89 @@ def inspect_vla_hdf5(hdf5_path: str | Path) -> dict[str, Any]:
     }
 
 
+def render_vla_preview_grid(hdf5_path: str | Path, out_png: str | Path, *,
+                            max_episodes: int = 3) -> dict[str, Any]:
+    """把已完成 episode 的中段帧拼成「行=episode、列=视角」的预览横幅图（纯离线）。
+
+    算法与依据:
+      · 质检只靠 inspect 的数字很难看出相机是否对着地板，一张网格图能在不重渲的情况下
+        把「视角数量、对齐、是否全黑」三件事一眼看穿；
+      · 只读 ``complete=True`` 的组、只取每轨中间那一帧：中途帧最能代表稳定操作阶段，
+        且只取一帧才能把内存控制在 (max_episodes × 视角数) 张图；
+      · 不同视角分辨率不一致时以首个可用帧为基准做 NEAREST 缩放，缺视角的格子留黑，
+        不因为个别视角缺帧而整图失败；
+      · 全程只用 numpy + PIL，不导入 omnigibson，因此能在无仿真器的机器上跑。
+    输入:
+      · hdf5_path: 导出 HDF5 路径；out_png: 输出 PNG 路径（父目录自动创建）。
+      · max_episodes: 最多拼几行（必须为正整数）。
+    输出: ``{path, episodes, episode_names, views, rows, columns, tile_hw, size}``；
+      ``size`` 为 ``[宽, 高]`` 像素。
+    失败行为: 文件不存在抛 ``FileNotFoundError``；``max_episodes`` 非正、没有 data 组、
+      或没有任何可预览的 ``obs/rgb_*`` 数据集时抛 ``ValueError``。
+    """
+    path = Path(hdf5_path)
+    if not path.exists():
+        raise FileNotFoundError(str(path))
+    if int(max_episodes) <= 0:
+        raise ValueError("max_episodes 必须为正整数")
+    h5py = _h5py()
+    rows: list[tuple[str, dict[str, np.ndarray]]] = []
+    with h5py.File(path, "r") as handle:
+        data = handle.get("data")
+        if data is None:
+            raise ValueError(f"{path} 缺少 data 组")
+        for name in sorted(str(item) for item in data):
+            if not name.startswith("demo_") or len(rows) >= int(max_episodes):
+                continue
+            demo = data[name]
+            if not bool(demo.attrs.get("complete", False)):
+                continue
+            obs = demo.get("obs")
+            if obs is None:
+                continue
+            tiles: dict[str, np.ndarray] = {}
+            for key in sorted(str(item) for item in obs):
+                if not key.startswith("rgb_"):
+                    continue
+                array = np.asarray(obs[key][()])
+                if array.ndim != 4 or int(array.shape[0]) == 0:
+                    continue
+                tiles[key[len("rgb_"):]] = array[int(array.shape[0]) // 2]
+            if tiles:
+                rows.append((name, tiles))
+    if not rows:
+        raise ValueError(f"{path} 没有可预览的 episode（缺 complete 标记或 obs/rgb_*）")
+    views = sorted({view for _, tiles in rows for view in tiles})
+    first = next(iter(rows[0][1].values()))
+    tile_h, tile_w = int(first.shape[0]), int(first.shape[1])
+    from PIL import Image
+
+    canvas = np.zeros((tile_h * len(rows), tile_w * len(views), 3), dtype=np.uint8)
+    for row_index, (_, tiles) in enumerate(rows):
+        for column_index, view in enumerate(views):
+            tile = tiles.get(view)
+            if tile is None:
+                continue
+            if tile.shape[:2] != (tile_h, tile_w):
+                tile = np.asarray(Image.fromarray(tile).resize((tile_w, tile_h), Image.NEAREST))
+            top = row_index * tile_h
+            left = column_index * tile_w
+            canvas[top:top + tile_h, left:left + tile_w] = tile[:tile_h, :tile_w]
+    out_path = Path(out_png)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(canvas).save(out_path)
+    return {
+        "path": str(out_path),
+        "episodes": len(rows),
+        "episode_names": [name for name, _ in rows],
+        "views": views,
+        "rows": len(rows),
+        "columns": len(views),
+        "tile_hw": [tile_h, tile_w],
+        "size": [tile_w * len(views), tile_h * len(rows)],
+    }
+
+
 __all__ = [
     "DATASET_FORMAT",
     "DEFAULT_HD_HEIGHT",
@@ -411,7 +575,9 @@ __all__ = [
     "MAX_SINGLE_PASS_PRODUCTS_WITH_LARGE_SCENE",
     "RenderBudgetError",
     "discover_completed_tags",
+    "discover_episode_views",
     "inspect_vla_hdf5",
+    "render_vla_preview_grid",
     "resolve_triview_sensor_bindings",
     "sanitize_rgb_frame",
     "validate_render_budget",
