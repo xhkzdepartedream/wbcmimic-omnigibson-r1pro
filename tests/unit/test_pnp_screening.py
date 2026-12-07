@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from wbog.tasks.pnp_lunchbox.controller import build_delta_profile
+from wbog.core.geometry.end_effector_targets import build_delta_profile
 from wbog.tasks.pnp_lunchbox.screen import (
     _horizontal_distance,
     _pick_single,

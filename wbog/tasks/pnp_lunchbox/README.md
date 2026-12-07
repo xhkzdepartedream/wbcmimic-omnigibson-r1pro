@@ -39,13 +39,15 @@ robot.control_enabled = False
 |---|---|
 | `run_augmented.py` | 命令行入口：参数解析、相机装配、恢复源起点帧、调用 `run_pnp_augmentation` |
 | `orchestration.py` | 编排：源路径回放 → WBC 基线 → 逐候选沉降与执行 → `comparison.json` |
-| `controller.py` | PnP 专属 QP 配置装配 `build_qp_config`，并转出通用层的位移剖面、候选目标与逐路点跟踪 |
 | `settle_check.py` | 候选初态：从基线快照恢复、放置物体、沉降 60 步、合法性检查与 `record.json`（支撑判定原语实现在 `scene_probe`） |
 | `screen.py` | 两阶段 OBB 候选筛查（离线、不启动仿真）：足迹栅格 + 盒 AABB 净空 + 臂展可达 + 预抓取/搬运段碰撞预筛 + 确定性多候选采样 |
 | `countertop_random.py` | 台面随机候选采样（离线）：在 `core/geometry/random_init` 采样基元上叠加台面高度带、走廊可达与 `elevated` 规则 |
-| `collision.py` | PnP 实体名与薄壳转出：执行期只读接触采样与离线碰撞裁判实现在 `wbog/evaluation/collision_assessment.py`（PhysX 接触记录优先、几何 OBB 回退），CLI 入口 `python -m wbog.tasks.pnp_lunchbox.collision` 不变 |
 
-本包平铺组织，不再划分子包；环境装配与源路径解码已下沉到通用层：
+本包平铺组织，不再划分子包；执行外壳与评估外壳（`controller.py` / `collision.py`）已删除，
+调用方直连 `core/geometry/end_effector_targets`、`data/config/qp_config_loader`、
+`runtime/sim/trajectory_stepper` 与 `evaluation/collision_assessment`；
+任务身份常量（对象名、盒名、砧板名）集中在包级 `__init__`。
+环境装配与源路径解码已下沉到通用层：
 环境/相机在 `wbog/runtime/sim/environment.py` 与 `camera_specs.py`，
 23 维动作解码、抓取/释放步与阶段检测在 `wbog/runtime/sim/trajectory_source.py`，
 场景障碍与接触采样在 `wbog/runtime/sim/scene_probe.py`。
@@ -65,10 +67,9 @@ python -m wbog.tasks.pnp_lunchbox.screen \
   --source-path outputs/runs/<源回放>/source_path.npz \
   --count 5 --min-spacing 0.10 --out /tmp/new_candidates_5.json
 
-# 离线碰撞裁判：对历史 run 复核两阶段接触
-python -m wbog.tasks.pnp_lunchbox.collision \
-  outputs/runs/<run>/cand_board_00 --geom <场景几何 JSON> \
-  --out /tmp/assess.json
+# 离线碰撞裁判：对历史 run 复核两阶段接触（走任务注册表，默认实体名由包级常量提供）
+python -m scripts.eval.assess_run --task pnp_lunchbox \
+  outputs/runs/<run>/cand_board_00 -- --geom <场景几何 JSON> --out /tmp/assess.json
 
 # 2) 先验证源目标解码与 WBC 基线
 python -m wbog.tasks.pnp_lunchbox.run_augmented --out outputs/runs/pnp_augmented_<ts> \

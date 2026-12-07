@@ -12,8 +12,11 @@ import numpy as np
 
 import wbog.runtime.sim.trajectory_stepper as flow
 from wbog.runtime.sim.trajectory_source import DecodedSourcePath
-from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
-from wbog.tasks.pnp_lunchbox.controller import QpRequest, run_controller_trajectory
+from wbog.runtime.sim.trajectory_stepper import (
+    ExecutionConfig,
+    QpRequest,
+    run_controller_trajectory,
+)
 
 
 class _Object:

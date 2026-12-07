@@ -20,15 +20,13 @@ from wbog.core.control.qp_config import (
     apply_qp_overrides,
     resolve_qp_preset,
 )
+from wbog.core.geometry.end_effector_targets import build_delta_profile
 from wbog.data.config.qp_config_loader import (
+    build_qp_bundle,
+    build_qp_config,
     load_qp_config_yaml,
     qp_bundle_snapshot,
     resolve_qp_config_bundle,
-)
-from wbog.tasks.pnp_lunchbox.controller import (
-    build_delta_profile,
-    build_qp_bundle,
-    build_qp_config,
 )
 from wbog.runtime.sim import camera_specs as cameras
 from wbog.runtime.sim.trajectory_source import detect_phase_steps
@@ -210,7 +208,7 @@ class MobilePnpHooksAndCameraTests(unittest.TestCase):
     def test_repo_pink_t11_upright_yaml_and_chest_pitch_posture_summary(self):
         """pink_t11_upright.yaml 可加载且 write_posture_artifacts 落盘 chest_pitch_deg 统计。"""
         import json
-        from wbog.tasks.pnp_lunchbox.controller import write_posture_artifacts
+        from wbog.runtime.sim.trajectory_stepper import write_posture_artifacts
 
         yaml_path = REPO_ROOT / "configs" / "control" / "pink_t11_upright.yaml"
         bundle = load_qp_config_yaml(yaml_path)

@@ -21,13 +21,13 @@ from wbog.core.geometry.oriented_boxes import (
     open_top_box_walls,
     poses_aabb_bounds,
 )
-from .collision import (
+from wbog.core.geometry.end_effector_targets import build_delta_profile
+from wbog.evaluation.collision_assessment import (
     BOX_WALL_THICKNESS_M,
     GRIPPER_HALF_EXTENTS_M,
     GRIPPER_LOCAL_OFFSET_M,
     PRE_GRASP_EXEMPT_FRAMES,
 )
-from .controller import build_delta_profile
 
 BOX_MARGIN = 0.02
 """手／物体与盒子 AABB 的安全余量，单位 m。"""

@@ -3,8 +3,9 @@
 本模块承接旧 ``util.py`` 的 ``write_json`` / ``read_json`` / ``_fallback`` 以及
 ``seed_scene.array`` 的通用数值转换语义：``to_numpy_array`` 把 torch 张量或数组统一
 转成 float64 NumPy 数组，``write_json`` 用同一套 fallback 把 NumPy 标量/数组写成
-可序列化 JSON。``atomic_write_json`` 在同目录临时文件写完后 ``os.replace`` 原子替换，
-``is_completed_track_dir`` 是长批量断点续跑的唯一「这一轨能不能跳过」判定。
+可序列化 JSON，默认走「同目录临时文件 + ``os.replace``」原子替换（``atomic=False``
+才退回直写），``atomic_write_json`` 只是它的薄别名。``is_completed_track_dir`` 是
+长批量断点续跑的唯一「这一轨能不能跳过」判定。
 不依赖任何 seed 模块，不创建环境，不在导入时读写文件。
 """
 from __future__ import annotations
@@ -45,19 +46,41 @@ def json_fallback(obj: Any) -> Any:
     return repr(obj)
 
 
-def write_json(path: str | Path, obj: Any) -> Path:
-    """把对象写成缩进 JSON 文件，自动建父目录。
+def write_json(path: str | Path, obj: Any, *, atomic: bool = True) -> Path:
+    """把对象写成缩进 JSON 文件，自动建父目录；默认原子替换。
 
+    算法与依据:
+      · 长批量（逐轨跑几十分钟）中途崩溃时，直接覆盖写会留下半截 JSON，续跑端无法区分
+        「没写完」与「写完了」，因此默认写盘对读者必须是原子的；
+      · 临时文件与目标同目录，``os.replace`` 在同一文件系统上才是原子重命名（跨目录不一定）；
+      · 失败时清掉临时文件，目标文件保持上一次的完整内容。
     输入:
       · path: 目标文件路径。
       · obj: 任意可被 ``json_fallback`` 处理的对象。
+      · atomic: 默认 ``True``；仅当调用方明确接受半截文件风险（如进程内临时夹具）才传 ``False``。
     输出: 返回写入的文件路径。
-    失败行为: 目标不可写或对象含循环引用时向上抛出 ``OSError`` 或 ``TypeError``。
+    失败行为: 目标不可写或对象含循环引用时向上抛出 ``OSError`` / ``TypeError``；
+      原子路径下不留下临时文件。
     """
     file_path = Path(path)
-    os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
-    with open(file_path, "w", encoding="utf-8") as handle:
-        json.dump(obj, handle, indent=2, ensure_ascii=False, default=json_fallback)
+    directory = os.path.dirname(os.path.abspath(file_path))
+    os.makedirs(directory, exist_ok=True)
+    if not atomic:
+        with open(file_path, "w", encoding="utf-8") as handle:
+            json.dump(obj, handle, indent=2, ensure_ascii=False, default=json_fallback)
+        return file_path
+    handle_fd, temp_name = tempfile.mkstemp(
+        prefix=f".{file_path.name}.", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(handle_fd, "w", encoding="utf-8") as handle:
+            json.dump(obj, handle, indent=2, ensure_ascii=False, default=json_fallback)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, file_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp_name)
+        raise
     return file_path
 
 
@@ -73,35 +96,13 @@ def read_json(path: str | Path) -> Any:
 
 
 def atomic_write_json(path: str | Path, obj: Any) -> Path:
-    """原子写 JSON：同目录临时文件写完并 ``fsync`` 后 ``os.replace`` 覆盖目标。
+    """``write_json(..., atomic=True)`` 的显式别名，保留给强调原子性的调用点。
 
-    算法与依据:
-      · 长批量（逐轨跑几十分钟）中途崩溃时，直接覆盖写会留下半截 JSON，续跑端无法区分
-        「没写完」与「写完了」，因此写入必须对读者是原子的；
-      · 临时文件与目标同目录，``os.replace`` 在同一文件系统上才是原子重命名（跨目录不一定）；
-      · 失败时清掉临时文件，目标文件保持上一次的完整内容。
-    输入:
-      · path: 目标文件路径（父目录不存在会自动创建）。
-      · obj: 任意可被 ``json_fallback`` 处理的对象。
+    输入: path: 目标文件路径；obj: 任意可被 ``json_fallback`` 处理的对象。
     输出: 返回写入的文件路径。
-    失败行为: 目标不可写或对象不可序列化时向上抛出 ``OSError`` / ``TypeError``，且不留下临时文件。
+    失败行为: 同 ``write_json``。
     """
-    file_path = Path(path)
-    directory = os.path.dirname(os.path.abspath(file_path))
-    os.makedirs(directory, exist_ok=True)
-    handle_fd, temp_name = tempfile.mkstemp(
-        prefix=f".{file_path.name}.", suffix=".tmp", dir=directory)
-    try:
-        with os.fdopen(handle_fd, "w", encoding="utf-8") as handle:
-            json.dump(obj, handle, indent=2, ensure_ascii=False, default=json_fallback)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp_name, file_path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(temp_name)
-        raise
-    return file_path
+    return write_json(path, obj, atomic=True)
 
 
 def is_completed_track_dir(track_dir: str | Path, *, require_sim_states: bool = False) -> bool:

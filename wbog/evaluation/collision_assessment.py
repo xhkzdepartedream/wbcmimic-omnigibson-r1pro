@@ -5,7 +5,7 @@
 
 任务无关：目标物与支撑盒的名字由调用方以 ``object_name`` / ``box_name`` 传入，
 几何回退分支再经 ``geometry_object_name`` / ``geometry_box_name`` 取几何键；任务包只
-负责提供自己的默认实体名（见 ``wbog.tasks.pnp_lunchbox.collision``）。
+负责提供自己的默认实体名（见 ``wbog/tasks/task_registry.py`` 的任务注册项）。
 
 两阶段接触语义（活动夹爪贴合 vs 非活动部位撞物）由 ``contact_semantics`` 负责，
 本模块只读取 run 目录、切分阶段、回填步号与给出最早违例。
@@ -20,29 +20,21 @@ from typing import Any, Iterable, Mapping, Sequence
 import numpy as np
 
 from wbog.core.geometry.oriented_boxes import (
-    Obb,
     obb_from_aabb,
     obb_from_pose,
     obb_intersects,
-    obb_sweep_intersects,
     open_top_box_walls,
 )
+from wbog.data.storage.json_files import write_json
 from wbog.evaluation.contact_semantics import (
     BASE_TILT_TOL_DEG,
     STAGE1_BOX_DISP_TOL_M,
     STAGE1_OBJECT_DISP_TOL_M,
     STAGE1_OBJECT_DISP_WARN_M,
     STAGE2_BOX_DISP_TOL_M,
+    AssessmentOutcome,
     evaluate_two_stage_contact_semantics,
 )
-from wbog.runtime.sim.scene_probe import (
-    classify_robot_contact_part as _gripper_part,
-    link_object_map,
-    object_for_prim,
-    sample_body_contacts,
-)
-from wbog.data.storage.json_files import write_json
-from wbog.evaluation.outcome import AssessmentOutcome
 
 GRIPPER_HALF_EXTENTS_M = (0.05, 0.05, 0.05)
 """夹爪实体 OBB 半尺寸（米）；远端真实 source_path.npz 自检校准：原 (0.06,0.05,0.07) 在 dxy=0 时误报 80 次侧壁撞击，缩小后为 0。"""
@@ -65,19 +57,6 @@ PRE_GRASP_EXEMPT_FRAMES = 80
 """
 SAME_BODY_POSE_ATOL = 1e-6
 """同体兜底判定的位姿重合容差（米）：同一刚体的 object_pose 与 box_pose 逐元相等。"""
-
-
-def sample_pnp_contacts(env: Any, robot: Any, sand: Any, box: Any,
-                        link_map: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """向后兼容转发：按 PnP 三组（机器人／被搬运物／放置容器）采样当前步接触对。
-
-    实现已下沉到 ``wbog.runtime.sim.scene_probe.sample_body_contacts``，返回结构与
-    降级语义不变；``box`` 允许为 ``None``（此时 ``robot_box`` / ``object_box`` 恒 False）。
-
-    输入: link_map: 可选的 ``link_object_map(env)`` 缓存；单轨迹内复用一次构建结果。
-    失败行为: 无 omnigibson 或 API 异常时返回 ``available=False``，不伪装为通过。
-    """
-    return sample_body_contacts(env, robot, sand, box, link_map=link_map)
 
 
 def _max_displacement(poses: np.ndarray, reference: np.ndarray, indices: Iterable[int]) -> float:
@@ -129,7 +108,7 @@ def _read_npz(path: str) -> dict[str, np.ndarray]:
         return {key: loaded[key] for key in loaded.files}
 
 
-def _load_record(run_dir: str, override: Mapping[str, Any] | None) -> dict[str, Any]:
+def load_record(run_dir: str, override: Mapping[str, Any] | None) -> dict[str, Any]:
     """合并 record.json 的阶段边界与显式覆盖，兼容嵌套与扁平两种格式。
 
     真实候选 record.json 把边界放在 ``record["wbc"]`` / ``record["timing"]``，
@@ -182,7 +161,7 @@ def _load_record(run_dir: str, override: Mapping[str, Any] | None) -> dict[str, 
     return record
 
 
-def _phase_indices(count: int, record: Mapping[str, Any],
+def phase_indices(count: int, record: Mapping[str, Any],
                    source_index: np.ndarray | None = None) -> tuple[list[int], list[int]]:
     """按 ``source_index`` 的实际帧号切分接近段与搬运段。
 
@@ -259,7 +238,7 @@ def _geometry_assess(data: Mapping[str, np.ndarray], geometry: Mapping[str, Any]
     walls = {name: wall for name, wall in open_top_box_walls(
         box_min, box_max, BOX_WALL_THICKNESS_M).items()
              if name != "bottom"}
-    stage1_idx, stage2_idx = _phase_indices(count, record, source_index)
+    stage1_idx, stage2_idx = phase_indices(count, record, source_index)
     first: dict[str, Any] | None = None
     stage1_hits: list[dict[str, Any]] = []
     stage2_hits: list[dict[str, Any]] = []
@@ -462,7 +441,7 @@ def assess_run_collisions(
         "base_tilt_tol_deg": float(base_tilt_tol_deg),
     }
     data = _read_npz(os.path.join(run_dir, "trajectory.npz"))
-    record = _load_record(run_dir, {
+    record = load_record(run_dir, {
         "close_start": close_start, "grasp_step": grasp_step, "release_step": release_step})
     same_body_flag, same_body_source, body_roles = _resolve_same_body(
         data, record, object_name=object_name, box_name=box_name, same_body=same_body)
@@ -509,7 +488,7 @@ def assess_run_collisions(
     object_contact = flag("contact_robot_object")
     object_box_contact = flag("contact_object_box")
     source_index = np.asarray(data.get("source_index", np.arange(count)))[:count]
-    stage1_idx, stage2_idx = _phase_indices(count, record, source_index)
+    stage1_idx, stage2_idx = phase_indices(count, record, source_index)
     box_poses = np.asarray(data.get("box_pose", np.zeros((count, 4, 4))))[:count]
     object_poses = np.asarray(data.get("object_pose", np.zeros((count, 4, 4))))[:count]
     box_disp1 = _max_displacement(box_poses, box_poses[0][:3, 3], stage1_idx)
@@ -626,7 +605,7 @@ def _add_assess_arguments(parser: argparse.ArgumentParser) -> None:
                         help="覆盖阶段一目标物位移硬容差（米）；缺省沿用通用常量 STAGE1_OBJECT_DISP_TOL_M")
 
 
-def _resolve_active_gripper_parts(run_dir: str, active_arm: str | None) -> tuple[str, ...]:
+def resolve_active_gripper_parts(run_dir: str, active_arm: str | None) -> tuple[str, ...]:
     """按显式参数或 record.json 解析阶段一允许贴合目标物的活动夹爪部位名。"""
     arm = active_arm
     if arm is None:
@@ -671,7 +650,7 @@ def _assess_from_args(run_dir: str, args: argparse.Namespace, *,
         "object_name": getattr(args, "object_name", None),
         "box_name": getattr(args, "box_name", None),
         "same_body": getattr(args, "same_body", None),
-        "active_gripper_parts": _resolve_active_gripper_parts(
+        "active_gripper_parts": resolve_active_gripper_parts(
             run_dir, getattr(args, "active_arm", None)),
     }
     if geometry is not None:

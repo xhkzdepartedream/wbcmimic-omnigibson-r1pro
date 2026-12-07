@@ -14,7 +14,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
-from wbog.evaluation.outcome import AssessmentOutcome
+from wbog.evaluation.contact_semantics import AssessmentOutcome
 
 
 @dataclass(frozen=True)
@@ -154,6 +154,23 @@ _TASK_RUN_ENTRIES: dict[str, TaskRunEntry] = {}
 _TASK_ASSESS_ENTRIES: dict[str, TaskAssessEntry] = {}
 
 
+def strip_passthrough_separator(extra: Sequence[str]) -> list[str]:
+    """去掉 ``parse_known_args`` 留在余参首位的字面 ``--``。
+
+    算法与依据:
+      · argparse 把首个 ``--`` 之后的参数全部当作位置参数，因此余参可能以 ``--`` 开头；
+        原样拼给下游 ``parse_args`` 会让下游把后面的选项误判为位置参数并报错；
+      · 通用入口（``scripts/pipeline/run_task.py``）与评估入口（``scripts/eval/assess_run.py``）
+        透传参数的时机完全相同，因此这里只有一份实现。
+    输入: extra: ``parse_known_args`` 返回的余参序列。
+    输出: 去掉首个 ``--`` 后的新列表，不修改输入。
+    """
+    forwarded = list(extra)
+    if forwarded and forwarded[0] == "--":
+        forwarded = forwarded[1:]
+    return forwarded
+
+
 def register_task_cli(
     task_id: str,
     *,
@@ -251,9 +268,14 @@ def _pnp_lunchbox_assess_entry(run_dir: str, argv: Sequence[str]) -> AssessmentO
     输出: 返回含判定载荷、落盘路径与是否通过的 ``AssessmentOutcome``。
     失败行为: 几何缺失或参数非法时由评估器抛 ``ValueError`` / ``OSError``。
     """
-    from wbog.tasks.pnp_lunchbox.collision import assess_with_overrides
+    from wbog.evaluation.collision_assessment import assess_with_overrides
+    from wbog.tasks.pnp_lunchbox import BOX_NAME, OBJECT_NAME
 
-    return assess_with_overrides(run_dir, argv)
+    return assess_with_overrides(
+        run_dir, argv,
+        default_object_name=OBJECT_NAME, default_box_name=BOX_NAME,
+        prog="pnp_collision",
+    )
 
 
 register_task_cli(

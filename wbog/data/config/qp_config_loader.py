@@ -5,24 +5,22 @@
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import yaml
 
 from wbog.core.control.qp_config import (
-    QP_OVERRIDE_ALIASES,
+    QP_OVERRIDE_FIELD_NAMES,
+    VELOCITY_DIM,
     WholeBodyQpConfig,
     apply_qp_overrides,
-    normalize_qp_override_keys,
     resolve_qp_preset,
+    validate_qp_override_keys,
 )
 
 _META_KEYS = frozenset({"preset", "overrides", "frozen", "description"})
-_QP_FIELD_NAMES = frozenset(item.name for item in fields(WholeBodyQpConfig))
-#: 顶层允许直接书写的键：正式字段名与兼容别名（如 `base_yaw_multiplier`）。
-_ALLOWED_TOP_KEYS = _QP_FIELD_NAMES | frozenset(QP_OVERRIDE_ALIASES)
 
 
 @dataclass(frozen=True)
@@ -32,7 +30,7 @@ class QpConfigBundle:
     属性:
       · config: 最终生效的 `WholeBodyQpConfig`。
       · preset: 生效预设名（未用预设时为 `None`）。
-      · frozen: 冻结为零速度的列索引元组（升序去重，范围 0..20）。
+      · frozen: 冻结为零速度的列索引元组（升序去重，范围 `0..VELOCITY_DIM-1`）。
       · overrides: 相对基础预设/默认叠加的覆盖键值映射（用于产物留档与复现）。
       · source_path: 加载来源 YAML 的绝对路径，未用 YAML 时为 `None`。
     """
@@ -53,7 +51,7 @@ def _parse_frozen_columns(raw: Any) -> tuple[int, ...]:
     """校验并归一化 `frozen` 关节列索引列表。
 
     输入: raw: YAML 或调用方传入的序列（允许 `None`）。
-    输出: 升序去重的整数元组，元素均满足 `0 <= col < 21`。
+    输出: 升序去重的整数元组，元素均满足 `0 <= col < VELOCITY_DIM`。
     失败行为: 非序列、含布尔/非整数或越界列号时抛 `ValueError`。
     """
     if raw is None:
@@ -63,9 +61,11 @@ def _parse_frozen_columns(raw: Any) -> tuple[int, ...]:
     cols: set[int] = set()
     for item in raw:
         if isinstance(item, bool) or not isinstance(item, int):
-            raise ValueError(f"frozen entries must be integers in 0..20, got {item!r}")
-        if not 0 <= item < 21:
-            raise ValueError(f"frozen column index out of range 0..20: {item}")
+            raise ValueError(
+                f"frozen entries must be integers in 0..{VELOCITY_DIM - 1}, got {item!r}")
+        if not 0 <= item < VELOCITY_DIM:
+            raise ValueError(
+                f"frozen column index out of range 0..{VELOCITY_DIM - 1}: {item}")
         cols.add(item)
     return tuple(sorted(cols))
 
@@ -75,8 +75,8 @@ def _extract_yaml_fields(data: Mapping[str, Any]) -> tuple[str | None, dict[str,
 
     算法与依据:
       · 支持显式 `overrides:` 子块，也支持把合法 `WholeBodyQpConfig` 字段（含 `base_yaw_multiplier` 等兼容别名）直接写在顶层，两种写法并存时禁止同键重复。
-      · 顶层出现既非元字段（`preset`/`overrides`/`frozen`/`description`）也非合法 QP 字段/别名的键时立即报错。
-      · 合并后的覆盖映射统一经 `normalize_qp_override_keys` 把别名规整为正式字段名，下游只见正式名。
+      · 顶层白名单、别名归一化与未知键报错统一由 `wbog.core.control.qp_config.validate_qp_override_keys` 负责（与显式覆盖同一条通路，本层不再维护第二份白名单）。
+      · 合并后的覆盖映射经统一校验器把别名规整为正式字段名，下游只见正式名。
     输入: data: `yaml.safe_load` 得到的映射。
     输出: `(preset, overrides, frozen)` 三元组，`overrides` 键名为正式字段名。
     失败行为: 结构非映射、重复定义同一字段、含未知键或同一字段同时以别名与正式名给出时抛 `ValueError`。
@@ -98,20 +98,14 @@ def _extract_yaml_fields(data: Mapping[str, Any]) -> tuple[str | None, dict[str,
         raise ValueError(f"overrides must be a mapping, got {type(overrides_block).__name__}")
 
     top_overrides: dict[str, Any] = {}
-    unknown_keys: list[str] = []
     for key, value in data.items():
         if key in _META_KEYS:
             continue
-        if key in _ALLOWED_TOP_KEYS:
-            if key in overrides:
-                raise ValueError(f"Duplicate QP field defined both at top-level and in overrides: {key!r}")
-            top_overrides[key] = value
-        else:
-            unknown_keys.append(str(key))
-    if unknown_keys:
-        raise ValueError(f"Unknown keys in QP YAML config: {sorted(unknown_keys)}")
+        if key in overrides:
+            raise ValueError(f"Duplicate QP field defined both at top-level and in overrides: {key!r}")
+        top_overrides[key] = value
     merged_overrides = {**top_overrides, **overrides}
-    normalized = normalize_qp_override_keys(merged_overrides)
+    normalized = validate_qp_override_keys(merged_overrides)
     return preset, normalized, frozen
 
 
@@ -136,6 +130,15 @@ def load_qp_config_yaml(path: str | Path) -> QpConfigBundle:
         overrides=overrides,
         source_path=str(yaml_path.resolve()),
     )
+
+
+def build_qp_config(*args: Any, **kwargs: Any) -> WholeBodyQpConfig:
+    """便利入口：返回 ``build_qp_bundle(*args, **kwargs).config``（只要配置对象时用）。
+
+    输入/输出: 参数与 ``build_qp_bundle`` 完全一致；返回其 ``config`` 字段。
+    失败行为: 同 ``build_qp_bundle``。
+    """
+    return build_qp_bundle(*args, **kwargs).config
 
 
 def resolve_qp_config_bundle(

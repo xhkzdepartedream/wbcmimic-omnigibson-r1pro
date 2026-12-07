@@ -279,6 +279,126 @@ class CliAndRegistryTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             r05.main(["--tags", "no_such_tag", "--dry-run", "--out", "/tmp/r05_test_dry"])
 
+    def test_tracks_record_initial_state_legal(self) -> None:
+        """每轨 ``record.json`` 都写明初态合法性：正常执行 True，基座不稳 False。
+
+        仿真侧全部替身化：会话由 ``open_l3_task_session`` 的假上下文给出，
+        基座扰动按轨返回稳定/不稳两种结论，其余几何与执行辅助一律打桩。
+        """
+        class _FakeSim:
+            def load_state(self, *args, **kwargs) -> None:
+                return None
+
+            def dump_state(self, serialized: bool = False) -> dict:
+                return {"fake": True}
+
+        fake_session = SimpleNamespace(
+            og=SimpleNamespace(sim=_FakeSim()),
+            env=object(), runtime=object(), missing_classes={"mmb": "fake"})
+
+        @contextlib.contextmanager
+        def fake_session_cm(*args, **kwargs):
+            yield fake_session
+
+        suite = [
+            r05.Perturbation(tag="ok", group="base_only",
+                             place_delta_m=(0.0, 0.0, 0.0), base_delta_xy_yaw=(0.0, 0.0, 0.0)),
+            r05.Perturbation(tag="unstable", group="base_only",
+                             place_delta_m=(0.0, 0.0, 0.0), base_delta_xy_yaw=(0.0, 0.05, 6.0)),
+        ]
+        basis = [{"passed": True}, {"passed": False}]
+        with tempfile.TemporaryDirectory() as directory:
+            recording = Path(directory) / "demo.hdf5"
+            source_npz = Path(directory) / "source.npz"
+            recording.write_bytes(b"hdf5")
+            source_npz.write_bytes(b"npz")
+            with mock.patch.object(r05, "open_l3_task_session", fake_session_cm), \
+                    mock.patch.object(r05, "load_source_path_npz", lambda path: object()), \
+                    mock.patch.object(r05, "load_recording_frame", lambda *a, **k: {}), \
+                    mock.patch.object(r05, "scene_object_by_name",
+                                      lambda env, name: SimpleNamespace(aabb=None)), \
+                    mock.patch.object(r05, "install_rack", lambda *a, **k: {"dz_m": 0.0}), \
+                    mock.patch.object(r05, "check_rack",
+                                      lambda *a, **k: {"passed": True, "dz_m": 0.0}), \
+                    mock.patch.object(r05, "aabb_min_max",
+                                      lambda aabb: ((-5.0, -5.0, 0.0), (5.0, 5.0, 0.8))), \
+                    mock.patch.object(r05, "SOURCE_LANDING_XY", (0.0, 0.0, 0.0)), \
+                    mock.patch.object(r05, "build_execution_config", lambda *a, **k: ({}, {})), \
+                    mock.patch.object(r05, "apply_base_perturbation",
+                                      lambda *a, **k: basis.pop(0)), \
+                    mock.patch.object(r05, "fit_place_delta",
+                                      lambda *a, **k: (np.zeros(3), 1.0)), \
+                    mock.patch.object(r05, "candidate_targets", lambda *a, **k: {}), \
+                    mock.patch.object(r05, "place_target_margin", lambda *a, **k: 0.05), \
+                    mock.patch.object(
+                        __import__("wbog.runtime.sim.trajectory_stepper",
+                                   fromlist=["x"]),
+                        "run_controller_trajectory",
+                        lambda *a, **k: {"final_object_pos": None}):
+                summary = r05.run_suite(
+                    suite, out_dir=str(Path(directory) / "out"),
+                    recording=str(recording), source_npz=str(source_npz))
+
+            tracks = {item["track"]["tag"]: item for item in summary["tracks"]}
+            self.assertEqual(tracks["ok"]["status"], "EXECUTED")
+            self.assertIs(tracks["ok"]["initial_state_legal"], True)
+            self.assertEqual(tracks["unstable"]["status"], "BASE_INIT_UNSTABLE")
+            self.assertIs(tracks["unstable"]["initial_state_legal"], False)
+            on_disk = json.loads(
+                (Path(directory) / "out" / "unstable" / "record.json").read_text(encoding="utf-8"))
+            self.assertIs(on_disk["initial_state_legal"], False)
+
+    def test_resume_backfills_initial_state_legal_for_old_records(self) -> None:
+        """续跑时旧 record 缺 ``initial_state_legal``，就地按基座扰动的 ``passed`` 回填。"""
+        with tempfile.TemporaryDirectory() as directory:
+            track_dir = Path(directory) / "out" / "old"
+            track_dir.mkdir(parents=True)
+            (track_dir / "record.json").write_text(json.dumps({
+                "track": {"tag": "old"}, "base_init": {"passed": False}, "wbc": {},
+                "status": "EXECUTED",
+            }), encoding="utf-8")
+            recording = Path(directory) / "demo.hdf5"
+            source_npz = Path(directory) / "source.npz"
+            recording.write_bytes(b"hdf5")
+            source_npz.write_bytes(b"npz")
+
+            class _FakeSim:
+                def load_state(self, *args, **kwargs) -> None:
+                    return None
+
+                def dump_state(self, serialized: bool = False) -> dict:
+                    return {"fake": True}
+
+            @contextlib.contextmanager
+            def fake_session_cm(*args, **kwargs):
+                yield SimpleNamespace(og=SimpleNamespace(sim=_FakeSim()), env=object(),
+                                      runtime=object(), missing_classes={})
+
+            suite = [r05.Perturbation(tag="old", group="base_only",
+                                      place_delta_m=(0.0, 0.0, 0.0),
+                                      base_delta_xy_yaw=(0.0, 0.0, 0.0))]
+            with mock.patch.object(r05, "open_l3_task_session", fake_session_cm), \
+                    mock.patch.object(r05, "load_source_path_npz", lambda path: object()), \
+                    mock.patch.object(r05, "load_recording_frame", lambda *a, **k: {}), \
+                    mock.patch.object(r05, "scene_object_by_name",
+                                      lambda env, name: SimpleNamespace(aabb=None)), \
+                    mock.patch.object(r05, "install_rack", lambda *a, **k: {"dz_m": 0.0}), \
+                    mock.patch.object(r05, "check_rack",
+                                      lambda *a, **k: {"passed": True, "dz_m": 0.0}), \
+                    mock.patch.object(r05, "aabb_min_max",
+                                      lambda aabb: ((-5.0, -5.0, 0.0), (5.0, 5.0, 0.8))), \
+                    mock.patch.object(r05, "SOURCE_LANDING_XY", (0.0, 0.0, 0.0)), \
+                    mock.patch.object(r05, "build_execution_config", lambda *a, **k: ({}, {})), \
+                    mock.patch.object(r05, "apply_base_perturbation",
+                                      lambda *a, **k: {"passed": True}):
+                summary = r05.run_suite(
+                    suite, out_dir=str(Path(directory) / "out"), resume=True,
+                    recording=str(recording), source_npz=str(source_npz))
+
+            record = summary["tracks"][0]
+            self.assertTrue(record["resumed"])
+            self.assertIs(record["initial_state_legal"], False)
+
     def test_registered_in_task_registry(self) -> None:
         self.assertIn("r05_dishwasher", registered_run_tasks())
         self.assertTrue(callable(task_run_entry("r05_dishwasher")))

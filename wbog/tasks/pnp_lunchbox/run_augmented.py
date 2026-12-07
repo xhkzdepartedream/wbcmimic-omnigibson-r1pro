@@ -38,8 +38,7 @@ from wbog.data.storage.behavior_hdf5_demonstrations import (  # noqa: E402
     load_hdf5_prefix_states,
 )
 from wbog.data.storage.json_files import read_json, write_json  # noqa: E402
-from wbog.runtime.sim.trajectory_stepper import ExecutionConfig  # noqa: E402
-from wbog.tasks.pnp_lunchbox.controller import QpRequest  # noqa: E402
+from wbog.runtime.sim.trajectory_stepper import ExecutionConfig, QpRequest  # noqa: E402
 from wbog.tasks.pnp_lunchbox.orchestration import run_pnp_augmentation  # noqa: E402
 from wbog.runtime.sim.trajectory_source import load_source_path_npz  # noqa: E402
 from wbog.tasks.task_registry import add_shared_execution_arguments  # noqa: E402
@@ -51,10 +50,12 @@ from wbog.data.storage.prefix_cache import (  # noqa: E402
     store_source_entry,
 )
 from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime  # noqa: E402
+from wbog.tasks.pnp_lunchbox import BOARD_NAME, BOX_NAME, OBJECT_NAME  # noqa: E402
 
-DEFAULT_OBJECT = "club_sandwich_209"
-DEFAULT_BOX = "packing_box_210"
-DEFAULT_BOARD = "chopping_board_211"
+# 任务身份真源在包级 ``__init__``：CLI 默认值只是同名的本地别名。
+DEFAULT_OBJECT = OBJECT_NAME
+DEFAULT_BOX = BOX_NAME
+DEFAULT_BOARD = BOARD_NAME
 DEFAULT_CANDIDATES = "outputs/runs/pnp_tabletop_random_20261123/comparison.json"
 # 汇总 JSON 同时写文件：退出时 Kit 会接管标准输出，缓冲区里的打印可能丢失。
 SUMMARY_NAME = "run_summary.json"

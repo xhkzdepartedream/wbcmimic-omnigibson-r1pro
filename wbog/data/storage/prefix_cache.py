@@ -53,7 +53,7 @@ def entry_dir(root: str | os.PathLike[str], digest: str) -> Path:
 
 
 def write_meta(root: str | os.PathLike[str], digest: str, meta: Mapping[str, Any]) -> Path:
-    """写入条目元信息；``meta.json`` 是“条目可用”的唯一判据，必须最后写。
+    """写入条目元信息；``meta.json`` 是“条目可用”的唯一判据，必须最后写且原子落盘。
 
     输入: root/digest 见 ``entry_dir``；meta: 任意可 JSON 化的元信息，本函数补写
         ``format`` 与 ``digest`` 两个字段。
@@ -65,8 +65,8 @@ def write_meta(root: str | os.PathLike[str], digest: str, meta: Mapping[str, Any
     payload = dict(meta)
     payload["format"] = FORMAT_VERSION
     payload["digest"] = digest
-    with open(target / META_NAME, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, ensure_ascii=False, sort_keys=True)
+    # 复用公共写盘：meta.json 是「条目可用」的唯一判据，半截文件会让续跑把坏条当命中。
+    write_json(target / META_NAME, payload)
     return target
 
 

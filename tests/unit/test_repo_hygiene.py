@@ -81,7 +81,7 @@ def cross_task_imports(source: str, own_task: str) -> list[str]:
     return hits
 
 
-EXECUTION_ROLE_STEMS = frozenset({"controller", "orchestration", "run_augmented"})
+EXECUTION_ROLE_STEMS = frozenset({"orchestration", "run_augmented"})
 ASSESSMENT_ROLE_STEMS = frozenset({"collision"})
 
 
@@ -115,7 +115,7 @@ def assessment_imports(source: str, own_task: str = "") -> list[str]:
         ``wbog.tasks.<task>.assessment...`` 或相对 ``..assessment`` 及更深）。
       · 平铺布局：模块末段（或 ``from . import X`` 的 ``X``）属于
         ``ASSESSMENT_ROLE_STEMS`` 即命中，与目录层级无关。
-      · 其余相对导入（如 ``from .controller import ...``）与通用层导入放行。
+      · 其余相对导入（如 ``from .screen import ...``）与通用层导入放行。
     输出: 命中的模块名（相对导入保留前导点）；无命中返回空列表。
     """
     hits: list[str] = []
@@ -322,7 +322,7 @@ class TestRepoHygiene(unittest.TestCase):
 
         输入:
           · ``wbog/tasks/*/execution/**/*.py``（子包布局）；
-          · ``wbog/tasks/*/{controller,orchestration,run_augmented}.py``（平铺布局）。
+          · ``wbog/tasks/*/{orchestration,run_augmented}.py``（平铺布局）。
         过程:
           · 先自测检查器（子包相对/绝对路径、平铺模块名、``from . import collision`` 均命中，
             同层非评估模块与通用层导入放行），再逐文件收集评估角色导入。
@@ -340,11 +340,11 @@ class TestRepoHygiene(unittest.TestCase):
         )
         self.assertEqual(assessment_imports("from .collision import judge"), [".collision"])
         self.assertEqual(
-            assessment_imports("from wbog.tasks.pnp_lunchbox.collision import judge"),
-            ["wbog.tasks.pnp_lunchbox.collision"],
+            assessment_imports("from wbog.tasks.r05_dishwasher.collision import judge"),
+            ["wbog.tasks.r05_dishwasher.collision"],
         )
         self.assertEqual(assessment_imports("from . import collision"), [".collision"])
-        self.assertEqual(assessment_imports("from .controller import build_delta_profile"), [])
+        self.assertEqual(assessment_imports("from .screen import delta_profile"), [])
         self.assertEqual(assessment_imports("from . import helper"), [])
         self.assertEqual(
             assessment_imports("from wbog.runtime.sim.scene_probe import x"), [])

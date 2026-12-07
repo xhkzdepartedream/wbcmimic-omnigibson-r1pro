@@ -7,21 +7,32 @@ import unittest
 import numpy as np
 
 import wbog.runtime.sim.trajectory_stepper as flow
-from wbog.tasks.pnp_lunchbox.collision import (
-    assess_run_collisions,
+from wbog.core.geometry.oriented_boxes import (
     obb_from_aabb,
     obb_from_pose,
     obb_intersects,
     open_top_box_walls,
 )
+from wbog.evaluation.collision_assessment import assess_run_collisions
+from wbog.tasks.pnp_lunchbox import BOX_NAME as DEFAULT_BOX, OBJECT_NAME as DEFAULT_OBJECT
 from wbog.tasks.pnp_lunchbox.screen import (
     _sweep_poses_hit_any,
     _two_stage_hit,
     delta_profile,
 )
 from wbog.runtime.sim.trajectory_source import DecodedSourcePath
-from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
-from wbog.tasks.pnp_lunchbox.controller import run_controller_trajectory
+from wbog.runtime.sim.trajectory_stepper import ExecutionConfig, run_controller_trajectory
+
+
+def assess_pnp_run(run_dir, **kwargs):
+    """以 PnP 默认实体名调用通用碰撞判定（历史上的 PnP 外壳已删除，默认名只剩一处真源）。
+
+    输入: run_dir 与 ``assess_run_collisions`` 同名参数。
+    输出: 判定字典；未显式给出几何回退键名时用 ``club_sandwich_209`` / ``packing_box_210``。
+    """
+    kwargs.setdefault("geometry_object_name", DEFAULT_OBJECT)
+    kwargs.setdefault("geometry_box_name", DEFAULT_BOX)
+    return assess_run_collisions(run_dir, **kwargs)
 
 
 def _pose(position, rotation=None):
@@ -413,7 +424,7 @@ class AssessRunCollisionTest(unittest.TestCase):
         """阶段 1 碰盒则失败。"""
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, box_contact=[True] + [False] * 9)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertFalse(result["passed"])
         self.assertFalse(result["stage1"]["box_clear"])
         self.assertEqual(result["mode"], "physx_contacts")
@@ -422,7 +433,7 @@ class AssessRunCollisionTest(unittest.TestCase):
         """闭爪前碰三明治则失败。"""
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, object_contact=[False, True] + [False] * 8)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertFalse(result["passed"])
         self.assertFalse(result["stage1"]["object_clear"])
 
@@ -432,7 +443,7 @@ class AssessRunCollisionTest(unittest.TestCase):
             contact = np.zeros(10, bool)
             contact[6] = True
             _write_run(d, box_contact=contact)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertFalse(result["passed"])
         self.assertFalse(result["stage2"]["box_clear"])
 
@@ -442,7 +453,7 @@ class AssessRunCollisionTest(unittest.TestCase):
             contact = np.zeros(10, bool)
             contact[8] = True
             _write_run(d, object_box_contact=contact)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertTrue(result["passed"])
         self.assertEqual(result["stage2"]["pre_release_object_box_steps"], [])
 
@@ -450,7 +461,7 @@ class AssessRunCollisionTest(unittest.TestCase):
         """全程无接触且位移为零则通过。"""
         with tempfile.TemporaryDirectory() as d:
             _write_run(d)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertTrue(result["passed"])
         self.assertIsNone(result["first_collision"])
 
@@ -460,7 +471,7 @@ class AssessRunCollisionTest(unittest.TestCase):
             contact = np.zeros(10, bool)
             contact[6] = True
             _write_run(d, object_box_contact=contact)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertTrue(result["passed"])
         self.assertIn(6, result["stage2"]["pre_release_object_box_steps"])
 
@@ -476,11 +487,11 @@ class AssessRunCollisionTest(unittest.TestCase):
         measured = np.repeat(_pose([0., 0., 0.])[None, None], count * 2, axis=0).reshape(count, 2, 4, 4)
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, available=False, measured=measured)
-            result = assess_run_collisions(d, geometry=geometry)
+            result = assess_pnp_run(d, geometry=geometry)
             self.assertTrue(result["passed"])
             self.assertEqual(result["mode"], "offline_geometry_fallback")
             with self.assertRaises(ValueError):
-                assess_run_collisions(d)
+                assess_pnp_run(d)
 
 
 class RegressionBugFixTest(unittest.TestCase):
@@ -495,7 +506,7 @@ class RegressionBugFixTest(unittest.TestCase):
             _write_run(d, n=10, close=5, grasp=6, release=8,
                        source_index=source_index, nested_record=True,
                        box_contact=box_contact)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertEqual(result["phases"]["close_start"], 5)
         self.assertEqual(result["phases"]["grasp_step"], 6)
         self.assertGreater(result["phases"]["stage1"]["steps"], 0)
@@ -510,7 +521,7 @@ class RegressionBugFixTest(unittest.TestCase):
             contact[5] = True
             _write_run(d, n=10, close=279, grasp=8, release=9,
                        source_index=source_index, box_contact=contact)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertFalse(result["stage1"]["box_clear"])
         self.assertFalse(result["passed"])
 
@@ -522,7 +533,7 @@ class RegressionBugFixTest(unittest.TestCase):
             events = [{"step": 2, "source_index": 2,
                        "pairs": {"right_gripper": ["box"]}}]
             _write_run(d, box_contact=contact, contacts_events=events)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertEqual(result["first_collision"]["step"], 2)
         self.assertEqual(result["first_collision"]["pairs"],
                          {"right_gripper": ["box"]})
@@ -535,7 +546,7 @@ class RegressionBugFixTest(unittest.TestCase):
             box_contact = np.zeros(10, bool)
             box_contact[7] = True
             _write_run(d, object_box_contact=object_box, box_contact=box_contact)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertFalse(result["passed"])
         self.assertIn(6, result["stage2"]["pre_release_object_box_steps"])
         self.assertEqual(result["first_collision"]["step"], 7)
@@ -547,7 +558,7 @@ class RegressionBugFixTest(unittest.TestCase):
             # box_disp_from=4 起每步固定 0.03 m，stage2 阈值 0.020，step 4 首次严格超过。
             _write_run(d, n=10, close=279, grasp=2, release=9,
                        box_disp=0.03, box_disp_from=4)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertFalse(result["passed"])
         self.assertIsNotNone(result["first_collision"])
         self.assertEqual(result["first_collision"]["step"], 4)
@@ -566,7 +577,7 @@ class RegressionBugFixTest(unittest.TestCase):
                              count * 2, axis=0).reshape(count, 2, 4, 4)
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, available=False, measured=measured, box_disp=0.02, box_disp_from=1)
-            result = assess_run_collisions(d, geometry=geometry)
+            result = assess_pnp_run(d, geometry=geometry)
         self.assertFalse(result["passed"])
         self.assertFalse(result["stage1"]["box_clear"])
         self.assertIsNotNone(result["first_collision"])
@@ -589,7 +600,7 @@ class RegressionBugFixTest(unittest.TestCase):
             base_pose[3:, :3, :3] = rot_x
             arrays["base_pose"] = base_pose
             np.savez_compressed(path, **arrays)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertFalse(result["passed"])
         self.assertFalse(result["base"]["tilt_clear"])
         self.assertGreater(result["base"]["max_tilt_deg"], 29.0)
@@ -624,7 +635,7 @@ class SameBodyAssessTest(unittest.TestCase):
                        box_contact=[False, True] + [False] * 8,
                        contacts_events=[{"step": 1, "pairs": {
                            "robot_box": [{"part": "right_gripper"}]}}])
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertTrue(result["body_roles"]["same_body"])
         self.assertEqual(result["body_roles"]["same_body_source"], "identical_poses")
         self.assertTrue(result["passed"])
@@ -635,7 +646,7 @@ class SameBodyAssessTest(unittest.TestCase):
         """异体（位姿不同、无名字）保持旧口径：盒接触仍判撞。"""
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, box_contact=[False, True] + [False] * 8)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertFalse(result["body_roles"]["same_body"])
         self.assertEqual(result["body_roles"]["same_body_source"], "default")
         self.assertFalse(result["passed"])
@@ -645,7 +656,7 @@ class SameBodyAssessTest(unittest.TestCase):
         """两个位姿全零时不得判同体（缺位姿的旧目录不能因此放行）。"""
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, zero_poses=True, box_contact=[True] + [False] * 9)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertFalse(result["body_roles"]["same_body"])
         self.assertFalse(result["passed"])
 
@@ -654,7 +665,7 @@ class SameBodyAssessTest(unittest.TestCase):
         events = [{"step": 0, "pairs": {"robot_box": [{"part": "right_gripper"}]}}]
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, box_contact=[True] + [False] * 9, contacts_events=events)
-            explicit = assess_run_collisions(d, same_body=True)
+            explicit = assess_pnp_run(d, same_body=True)
         self.assertTrue(explicit["body_roles"]["same_body"])
         self.assertEqual(explicit["body_roles"]["same_body_source"], "explicit")
         self.assertTrue(explicit["passed"])
@@ -662,7 +673,7 @@ class SameBodyAssessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, box_contact=[True] + [False] * 9, contacts_events=events,
                        record_extra={"object": "target_0", "box": "target_0"})
-            named = assess_run_collisions(d)
+            named = assess_pnp_run(d)
         self.assertTrue(named["body_roles"]["same_body"])
         self.assertEqual(named["body_roles"]["same_body_source"], "names")
         self.assertEqual(named["body_roles"]["manipulated_body"], "target_0")
@@ -671,7 +682,7 @@ class SameBodyAssessTest(unittest.TestCase):
         """显式 same_body=False 时即使位姿重合也按异体判定。"""
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, identical_poses=True, box_contact=[True] + [False] * 9)
-            result = assess_run_collisions(d, same_body=False)
+            result = assess_pnp_run(d, same_body=False)
         self.assertFalse(result["body_roles"]["same_body"])
         self.assertFalse(result["passed"])
 
@@ -679,7 +690,7 @@ class SameBodyAssessTest(unittest.TestCase):
         """同体时 first_collision 补齐不得报盒子位移超限，只报物体位移。"""
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, identical_poses=True, box_disp=0.5, box_disp_from=1)
-            result = assess_run_collisions(d)
+            result = assess_pnp_run(d)
         self.assertTrue(result["body_roles"]["same_body"])
         self.assertFalse(result["passed"])
         self.assertEqual(result["first_collision"]["reason"],
@@ -687,7 +698,7 @@ class SameBodyAssessTest(unittest.TestCase):
 
     def test_cli_arguments_are_forwarded(self):
         """--object-name/--box-name/--same-body 能透传到判定结果。"""
-        from wbog.tasks.pnp_lunchbox.collision import assess_with_overrides
+        from wbog.evaluation.collision_assessment import assess_with_overrides
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, box_contact=[True] + [False] * 9,
                        contacts_events=[{"step": 0, "pairs": {
@@ -708,7 +719,7 @@ class SameBodyAssessTest(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as d:
             _write_run(d, identical_poses=True, available=False, measured=np.zeros((10, 2, 4, 4)))
-            result = assess_run_collisions(d, geometry=geometry)
+            result = assess_pnp_run(d, geometry=geometry)
         self.assertEqual(result["mode"], "offline_geometry_fallback")
         self.assertTrue(result["same_body"])
         self.assertTrue(result["passed"])

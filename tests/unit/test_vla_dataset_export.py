@@ -18,6 +18,7 @@ import tempfile
 import types
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 from pathlib import Path
 
 import numpy as np
@@ -390,6 +391,39 @@ class ExportDryRunTest(unittest.TestCase):
         self.assertEqual(plan["selected"][1]["export_frames"], 3)
         self.assertTrue(plan["budget"]["ok"])
         self.assertEqual(plan["budget"]["scene_object_count_source"], "unknown")
+
+    def test_main_consumes_the_same_plan_as_dry_run(self):
+        """实跑与 ``--dry-run`` 消费同一份计划：选片、跳过原因与帧序完全一致。"""
+        self._make_run("rand_00")
+        self._make_run("rand_01", frames=6)
+        self._make_run("rand_02", grasp=False)
+        self._make_run("rand_03", visibility=False)
+        flags = ["--stride", "2", "--require-grasp", "--filter-visibility"]
+
+        dry = io.StringIO()
+        with redirect_stdout(dry):
+            self.assertEqual(exporter.main(self.args_base + flags), 0)
+        plan = json.loads(dry.getvalue())
+
+        captured: dict[str, object] = {}
+
+        def fake_render(args, selected, skipped):
+            captured["args"] = args
+            captured["selected"] = selected
+            captured["skipped"] = skipped
+            return {"out_hdf5": str(args.out_hdf5), "episodes": [{"tag": "fake"}], "failed": []}
+
+        live_argv = [item for item in self.args_base if item != "--dry-run"] + flags
+        real = io.StringIO()
+        with mock.patch.object(exporter, "render_candidates", fake_render), redirect_stdout(real):
+            self.assertEqual(exporter.main(live_argv), 0)
+
+        self.assertEqual(captured["selected"], plan["selected"])
+        self.assertEqual(captured["skipped"], plan["skipped"])
+        self.assertEqual([item["tag"] for item in captured["selected"]], ["rand_00", "rand_01"])
+        self.assertEqual(
+            [(item["tag"], item["reason"]) for item in captured["skipped"]],
+            [("rand_02", "grasp_not_triggered"), ("rand_03", "visibility_not_passed")])
 
     def test_dry_run_in_subprocess_does_not_import_simulation(self):
         """子进程里单独跑干跑：全程不导入 ``omnigibson``（不被全量测试已加载模块干扰）。"""

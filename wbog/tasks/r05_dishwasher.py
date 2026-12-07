@@ -434,6 +434,12 @@ def run_suite(
                 existing = read_json(os.path.join(track_dir, "record.json"))
                 record = dict(existing) if isinstance(existing, dict) else {}
                 record["resumed"] = True
+                # 早期落盘的 record 没有 ``initial_state_legal``，汇总端会把它当「未知」；
+                # 基座扰动的 ``passed`` 就是同一事实，就地回填以免历史轨被静默当合法。
+                if "initial_state_legal" not in record:
+                    base = record.get("base_init")
+                    if isinstance(base, dict) and isinstance(base.get("passed"), bool):
+                        record["initial_state_legal"] = bool(base["passed"])
                 summary["tracks"].append(record)
                 write_json(summary_path, summary)
                 continue
@@ -442,11 +448,13 @@ def run_suite(
             base_init = apply_base_perturbation(runtime, source, item.base_delta_xy_yaw)
             record: dict[str, Any] = {"track": item.summary(), "base_init": base_init}
             if not base_init["passed"]:
-                record.update(status="BASE_INIT_UNSTABLE", wbc=None)
+                # 基座扰动后机器人自身不稳：本轨没有执行，初态明确不合法（汇总端据此判 failed）。
+                record.update(status="BASE_INIT_UNSTABLE", wbc=None, initial_state_legal=False)
                 write_json(os.path.join(track_dir, "record.json"), record)
                 summary["tracks"].append(record)
                 write_json(summary_path, summary)
                 continue
+            record["initial_state_legal"] = True
             applied_delta, scale = fit_place_delta(
                 item.place_delta_m, reference_xy, counter_low, counter_high)
             record["place_delta_requested_m"] = [float(v) for v in item.place_delta_m]

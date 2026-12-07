@@ -122,7 +122,7 @@ $P -m unittest discover -s tests
 依赖方向单向：`core → data → runtime → evaluation / tasks / scripts`；`evaluation/` 与 `tasks/` 只消费 `core/`、`data/`、`runtime/`，`scripts/` 是入口薄壳，不承载业务逻辑。
 `wbog/flows/`（第一代主管道与批处理状态机）已于 2026-11-27 归档，活跃代码不得再 import 它，该约束由 `tests/unit/test_repo_hygiene.py` 守卫。
 任务级实验实现放在 `wbog/tasks/<任务名>/`，通用化后升入 `wbog/runtime/` 或 `wbog/evaluation/`，再由 `scripts/` 薄壳调用。
-任务包内部保持平铺（不再划分子包）：执行角色文件 = `controller.py`／`orchestration.py`／`run_augmented.py`，评估角色文件 = `collision.py`，
+任务包内部保持平铺（不再划分子包）：执行角色文件 = `orchestration.py`／`run_augmented.py`，评估角色统一在 `wbog/evaluation/`（任务包不再自带评估外壳），
 该角色划分由 `tests/unit/test_repo_hygiene.py` 守卫。
 
 现役任务 PnP 午餐盒由 `configs/tasks/pnp_lunchbox_v1.yaml` 提供机位与验收参数，执行策略统一由
@@ -157,11 +157,9 @@ $P -m unittest discover -s tests
 | `wbog/tasks/` | `wbog/tasks/task_registry.py` | 任务显式注册表 + 跨任务执行开关的单一事实来源（`SHARED_EXECUTION_OPTIONS`）；按 `--task` 分派执行／评估适配器。 | **新增子任务时登记 1 行** |
 | `wbog/tasks/pnp_lunchbox/` | `run_augmented.py` | PnP 增广命令行入口：参数解析、相机选择、组循环与产物汇总（对外 CLI 契约）。 | **只在改 PnP 实验入口时修改** |
 | `wbog/tasks/pnp_lunchbox/` | `orchestration.py` | 单次增广编排：源路径解码 → 基线执行 → 候选初态检查 → 候选执行 → `comparison.json` 汇总（接受 `ExecutionConfig` + `QpRequest`）。 | **调实验流程时修改** |
-| `wbog/tasks/pnp_lunchbox/` | `controller.py` | 单次执行适配：`QpRequest`（QP 覆盖项 + 旧字段记录）与 `run_controller_trajectory` 薄层，把策略交给执行内核。 | 新增 QP 覆盖项时修改 |
 | `wbog/tasks/pnp_lunchbox/` | `settle_check.py` | 候选初态薄适配：按 PnP 阈值（25° 朝向差／0.10 m 滑移／0.02+0.1 速度）调用 `scene_probe.settle_object_pose`，再把结果映射回本任务的 `record.json` 契约。 | 调 PnP 初态可行性口径时修改 |
 | `wbog/tasks/pnp_lunchbox/` | `screen.py` | 离线几何筛查命令行：批量判定候选落点是否可达、是否与台面/障碍冲突。 | 调筛查阈值时修改 |
 | `wbog/tasks/pnp_lunchbox/` | `countertop_random.py` | 台面随机落点采样：在可达域内生成候选初始位姿。 | 调采样域时修改 |
-| `wbog/tasks/pnp_lunchbox/` | `collision.py` | 离线几何评估：两阶段接触语义判定与可达性检查，输出 `collision_assessment.json`。 | **修改任务合格判据时修改** |
 
 ### 3. 数学控制内核与媒体导出（`wbog/core/geometry/`、`wbog/core/control/`、`wbog/runtime/robots/`、`wbog/data/media/`）
 
@@ -182,7 +180,7 @@ $P -m unittest discover -s tests
 | 所属子文件夹 | 脚本路径 | 职责与用途 |
 |---|---|---|
 | `wbog/evaluation/` | `wbog/evaluation/contact_semantics.py` | **离线两阶段接触裁判**：区分「活动夹爪合法贴合」与「非活动部位撞物」，只消费执行记录里的逐帧接触标志与接触对明细。 |
-| 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/evaluation/` | 第一代两道离线门（`trajectory_integrity.py` 结构与映射安检、`run_acceptance.py` 生成+回放综合验收）已于 2026-12-03 随关抽屉纵切归档；当前主干的离线判定走 `wbog/evaluation/contact_semantics.py` 与任务包的 `collision.py`。 |
+| 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/evaluation/` | 第一代两道离线门（`trajectory_integrity.py` 结构与映射安检、`run_acceptance.py` 生成+回放综合验收）已于 2026-12-03 随关抽屉纵切归档；当前主干的离线判定走 `wbog/evaluation/contact_semantics.py` 与 `wbog/evaluation/collision_assessment.py`。 |
 | 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/flows/batch/`<br/>`deprecated/legacy_close_drawer_pipeline_20261127/scripts/` | 第一代位置扫描状态机与全部旧 CLI（启动器、四条主管道薄壳、离线三道门、扫描入口）。2026-11-27 移出主干；`scripts/` 主干只留 `pipeline/`、`eval/`、`tools/` 三个包与阶段 2 重建的三个薄入口。 |
 | `scripts/pipeline/` | `scripts/pipeline/run_task.py` | **通用执行入口**：按 `--task` 经 `wbog/tasks/task_registry.py` 分派到任务 runner，顶层只暴露跨任务通用参数（QP 预设、后端、权重、底盘封顶、避障、录帧）；QP 选项除 `--base-radius` 外缺省都是 `None` 且不转发，由 `--qp-preset` 或 `WholeBodyQpConfig` 默认值决定，避免 CLI 缺省静默覆盖预设。任务专属参数写在 `--` 之后。 |
 | `scripts/eval/` | `scripts/eval/assess_run.py` | **通用离线评估入口**：按 `--task` 经同一注册表分派到任务评估适配器，退出码 0／1 表通过与不通过，`--` 之后透传任务参数（如 `--geom`、`--out`）。 |
@@ -199,7 +197,7 @@ $P -m unittest discover -s tests
 | **接入新遥操作/公开示范种子** | `configs/seeds/lunchbox_120020.yaml` | 无需改 `.py`；参照该 YAML 填写 HDF5 路径、demo 与帧区间，再跑 L3 探针探路（`python -m scripts.tools.probe_l3_recording`）。 |
 | **修改 QP 目标权重、动态权重 $k$ 或约束** | `wbog/core/control/whole_body_velocity_qp.py` | 修改 `WholeBodyQpConfig` 默认权重（平铺字段）、`solve_whole_body_velocity` 中的动态松弛权重 $k$ 公式或 OSQP 矩阵组装；四项 Pink T11 策略（分层阻尼、inward 越限恢复、肘部余量、姿态回归）与 `pink_t11_inspired` 预设也在此文件，改实验用预设加开关，不改默认值。 |
 | **修改双层循环追点或起点路点裁剪逻辑** | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/flows/pipelines/trajectory_generation.py` | 旧实现只读参考；需要在 `transformed` 目标计算后的路点预处理、或 `solve_waypoints` 阶段的外层/内层追点循环做改动时，按新分层重建后再改，不直接修改归档文件。 |
-| **新增全新操作子任务（如关冰箱门）** | 1. `configs/tasks/<新任务>.yaml`<br/>2. `wbog/tasks/<新任务>/` 平铺模块（执行角色 `controller.py`／`orchestration.py`／`run_augmented.py`，评估角色 `collision.py`）<br/>3. `wbog/tasks/task_registry.py` | 通用层（`runtime/sim/`、`core/control/`、`runtime/robots/`、`data/storage/`）无需改动；跨任务开关只需在 `SHARED_EXECUTION_OPTIONS` 声明一次。现役任务可参照 `wbog/tasks/pnp_lunchbox/`。 |
+| **新增全新操作子任务（如关冰箱门）** | 1. `configs/tasks/<新任务>.yaml`<br/>2. `wbog/tasks/<新任务>/` 平铺模块（执行角色 `orchestration.py`／`run_augmented.py`；评估直接复用 `wbog/evaluation/collision_assessment.py`）<br/>3. `wbog/tasks/task_registry.py` | 通用层（`runtime/sim/`、`core/control/`、`runtime/robots/`、`data/storage/`）无需改动；跨任务开关只需在 `SHARED_EXECUTION_OPTIONS` 声明一次。现役任务可参照 `wbog/tasks/pnp_lunchbox/`。 |
 
 ## 必须记住的语义约束
 

@@ -4,12 +4,17 @@
 在同一个仿真会话里逐帧 ``load_state`` 后重渲染指定视角并写成标准数据集：
 
   1. 候选筛选（``visibility_assessment.json`` 通过 / 抓取成功 / 断点续跑）纯逻辑完成，
-     ``--dry-run`` 时绝不导入 ``omnigibson``；
+     ``--dry-run`` 时绝不导入 ``omnigibson``；计划由 ``plan_export`` 唯一产出，
+     实跑与 ``--dry-run`` 消费同一份计划，不存在第二套选片逻辑；
   2. 真渲染时整段包在 ``safe_simulation_shutdown`` 内，退出前写 ``export_manifest.json``。
 
 复用既有通道而不是新造：会话与相机配置走 ``wbog/runtime/sim/environment.py`` 的
 ``build_l3_environment_config`` + ``create_omnigibson_session``，预算红线、相机绑定、帧清洗与
 HDF5 写入走 ``wbog/data/storage/vla_dataset_export.py``。
+
+当前范围：只支持 L3 录制（``--recording`` 必须是 L3 录制 HDF5，场景由
+``read_l3_recording_scene`` 解码）。BEHAVIOR-1K 场景需要另一条建模通路（``build_behavior_environment``
++ 逐场景相机绑定），本脚本尚未覆盖，需按任务另开入口而不是在此加分支。
 """
 from __future__ import annotations
 
@@ -255,7 +260,7 @@ def plan_export(args: argparse.Namespace) -> dict[str, Any]:
         "height": int(args.height),
         "stride": int(args.stride),
         "discovered": len(candidates),
-        "selected": [{"tag": item["tag"], "frames": item["frames"],
+        "selected": [{"tag": item["tag"], "dir": item["dir"], "frames": item["frames"],
                       "export_frames": len(range(0, item["frames"], max(1, int(args.stride)))),
                       "grasp_triggered": item["grasp_triggered"],
                       "visibility_passed": item["visibility_passed"],
@@ -452,24 +457,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--stride 必须 >= 1")
     if args.width <= 0 or args.height <= 0:
         parser.error("--width/--height 必须为正")
+    # 实跑与 --dry-run 共用同一份计划：选片与预算预检都不再有第二处实现。
+    plan = plan_export(args)
     if args.dry_run:
-        plan = plan_export(args)
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return 0
-    from wbog.data.storage.vla_dataset_export import discover_completed_tags, discover_episode_views
-
-    views = parse_views(args.views)
-    exported_views = discover_episode_views(args.out_hdf5) if args.resume else {}
-    completed = discover_completed_tags(args.out_hdf5) if args.resume else set()
-    satisfied = {tag for tag, present in exported_views.items()
-                 if set(views) <= present} | completed
-    run_dirs = discover_run_dirs(args.run_root)
-    candidates = [read_candidate(item) for item in run_dirs]
-    selected, skipped = filter_candidates(
-        candidates, require_grasp=args.require_grasp,
-        filter_visibility=args.filter_visibility,
-        completed_tags=satisfied, resume=args.resume,
-        max_episodes=args.max_episodes)
+    selected, skipped = plan["selected"], plan["skipped"]
     if not selected:
         print(json.dumps({"dry_run": False, "selected": [], "skipped": skipped},
                          ensure_ascii=False, indent=2))

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import shutil
@@ -17,7 +16,12 @@ import tarfile
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from scripts.tools.export_video import ExportVideoError, export_video, resolve_frame_source
+from scripts.tools.export_video import (
+    ExportVideoError,
+    export_video,
+    file_md5,
+    resolve_frame_source,
+)
 from wbog.evaluation.contact_semantics import classify_run_verdict
 
 
@@ -265,15 +269,6 @@ def _copy_keyframes(run_dir: Path, tag: str, frame_indices: Sequence[int], out_d
     return copied
 
 
-def _file_md5(path: Path) -> str:
-    """计算文件 32 位 md5 摘要。"""
-    digest = hashlib.md5()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def summarize_run(
     run_root: str | Path,
     *,
@@ -351,7 +346,7 @@ def summarize_run(
         payload["bundle"] = {
             "path": str(tar_dst.resolve()),
             "bytes": tar_dst.stat().st_size,
-            "md5": _file_md5(tar_dst),
+            "md5": file_md5(tar_dst),
         }
         summary_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
     return payload

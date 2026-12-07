@@ -15,6 +15,8 @@
   阶段二跳过盒子接触与盒子位移判定（搬运中的就是同一体），避免同体任务必误报。
 · 统一裁决入口：``classify_run_verdict`` 把执行元数据与可选碰撞判定合成
   ``passed`` / ``boundary`` / ``failed``，供 ``scripts/tools/summarize_run.py`` 复用。
+· 中立返回物：``AssessmentOutcome``（判定载荷 + 落盘路径 + 是否通过）也住在本模块，
+  由碰撞评估器与任务注册表共用，避免为一个 3 字段冻结数据类单独开文件。
 · 底盘姿态（可选）：传入最大底盘倾角时，超过倾角红线（默认 15°）直接判失败。
 
 为什么不按帧数豁免：早期 PnP 实现用 ``PRE_GRASP_EXEMPT_FRAMES`` 把抓取前的固定帧数
@@ -24,9 +26,23 @@
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
+
+
+@dataclass(frozen=True)
+class AssessmentOutcome:
+    """一次离线评估的结果：判定载荷、落盘路径与是否通过。
+
+    输入/输出: 三个字段都是纯数据，无方法；本类是 ``wbog.evaluation`` 的中立返回物契约，
+    供碰撞评估器与任务注册表共用，因此不导入 omnigibson / torch / wbog.tasks。
+    """
+
+    payload: Mapping[str, Any]
+    out_path: str | None
+    passed: bool
 
 STAGE1_BOX_DISP_TOL_M = 0.005
 """阶段一盒子位移容差（米），沿用实测口径。"""
@@ -108,7 +124,7 @@ def step_contact_parts(contact_pairs_by_step: Mapping[int, Any], step: int,
     """取出某执行步某类接触对涉及的部位名集合。
 
     输入:
-      · contact_pairs_by_step: 执行步号 → 该步 ``sample_pnp_contacts`` 返回的接触明细。
+      · contact_pairs_by_step: 执行步号 → 该步接触采样返回的接触明细。
       · step: 执行步号；key: ``robot_box`` / ``robot_object`` / ``object_box``。
     输出: 部位名集合；该步或该类无明细时返回空集合（调用方按缺失自行判定）。
     """

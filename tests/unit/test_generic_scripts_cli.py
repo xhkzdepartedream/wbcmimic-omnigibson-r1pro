@@ -26,7 +26,7 @@ from wbog.core.control.whole_body_velocity_qp import (
     resolve_qp_preset,
 )
 from wbog.tasks import task_registry
-from wbog.tasks.pnp_lunchbox.controller import build_qp_config
+from wbog.data.config.qp_config_loader import build_qp_config
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TASK_ID = "pnp_lunchbox"

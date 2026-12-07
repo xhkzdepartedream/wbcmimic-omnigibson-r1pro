@@ -98,6 +98,22 @@ class AtomicWriteAndResumeGateTests(unittest.TestCase):
             self.assertEqual(read_json(path), {"n": 1})
             self.assertEqual([item.name for item in Path(directory).iterdir()], [path.name])
 
+    def test_write_json_is_atomic_by_default(self):
+        """``write_json`` 默认原子：序列化失败时旧内容完整、不留临时文件。"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "nested" / "summary.json"
+            write_json(path, {"n": 1})
+            circular: list = []
+            circular.append(circular)
+            with self.assertRaises(ValueError):
+                write_json(path, {"bad": circular})
+            self.assertEqual(read_json(path), {"n": 1})
+            leftovers = [item.name for item in path.parent.iterdir() if item.name != path.name]
+            self.assertEqual(leftovers, [])
+            write_json(path, {"n": 2}, atomic=False)
+            self.assertEqual(read_json(path), {"n": 2})
+            self.assertEqual(atomic_write_json(path, {"n": 3}), write_json(path, {"n": 3}))
+
     def test_completed_track_dir_requires_wbc_dict(self):
         """只有 record.json 存在且 wbc 为字典时才算完成；损坏 JSON 与非字典 wbc 判否。"""
         with tempfile.TemporaryDirectory() as directory:

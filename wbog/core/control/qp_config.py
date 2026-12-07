@@ -10,6 +10,13 @@ from typing import Any, Mapping, Protocol, Sequence
 
 import numpy as np
 
+VELOCITY_DIM = 21
+"""速度 QP 的受控轴维度：0..20 列（底盘 0..2、躯干 3..6、双臂各 4 轴与双爪）。
+
+同时也是 `col_index` 的合法列号上界与 `frozen` 列索引的合法范围，凡出现 `0..20`
+或裸 `21` 的契约校验都应引用本常量，不再各处重写。
+"""
+
 
 class VelocityKinematicModel(Protocol):
     """速度级全身 QP 需要的最小运动学模型契约。
@@ -467,6 +474,11 @@ def validate_strategy_config(cfg: WholeBodyQpConfig) -> None:
 #: 顶层覆盖项的兼容别名：历史名 → `WholeBodyQpConfig` 正式字段名。
 QP_OVERRIDE_ALIASES: dict[str, str] = {"base_yaw_multiplier": "yaw_extra_weight"}
 
+#: 顶层覆盖项允许出现的键名集合：正式字段名 ∪ 兼容别名。
+QP_OVERRIDE_FIELD_NAMES: frozenset[str] = frozenset(
+    {item.name for item in fields(WholeBodyQpConfig)} | set(QP_OVERRIDE_ALIASES)
+)
+
 
 def normalize_qp_override_keys(overrides: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """把顶层覆盖项的兼容别名规整为正式字段名。
@@ -493,6 +505,27 @@ def normalize_qp_override_keys(overrides: Mapping[str, Any] | None) -> dict[str,
     return normalized
 
 
+def validate_qp_override_keys(
+    overrides: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """归一化兼容别名并校验顶层白名单，返回键名为正式字段名的覆盖映射。
+
+    算法与依据:
+      · 别名归一化复用 `normalize_qp_override_keys`（同一字段以别名与正式名重复给出时报错）。
+      · 顶层键严格限定在 `QP_OVERRIDE_FIELD_NAMES`；`solver` 子映射的子键校验由
+        `apply_qp_overrides` 负责，因为那里才知道 `SolverConfig` 的形状。
+    输入: overrides: 覆盖映射或 `None`。
+    输出: 键名为正式字段名的新字典；入参为 `None` 时返回空字典。
+    失败行为: 入参非映射、含未知顶层字段或同一字段重复给出时抛 `ValueError`
+      （未知键错误文案与 `apply_qp_overrides` 完全一致，YAML 与显式覆盖共用同一条通路）。
+    """
+    normalized = normalize_qp_override_keys(overrides) or {}
+    unknown = sorted(set(normalized) - QP_OVERRIDE_FIELD_NAMES)
+    if unknown:
+        raise ValueError(f"Unknown WholeBodyQpConfig override keys: {unknown}")
+    return normalized
+
+
 def apply_qp_overrides(
     cfg: WholeBodyQpConfig,
     overrides: Mapping[str, Any] | None,
@@ -501,7 +534,7 @@ def apply_qp_overrides(
 
     算法与依据:
       · 顶层键严格限定在 `WholeBodyQpConfig` 既有字段；`solver` 可传 `SolverConfig` 或子映射，其子键严格限定在 `SolverConfig` 既有字段。
-      · 兼容别名（见 `QP_OVERRIDE_ALIASES`，如 `base_yaw_multiplier` → `yaw_extra_weight`）先规整为正式字段名再校验。
+      · 别名归一化与顶层白名单由 `validate_qp_override_keys` 统一完成（YAML 与显式覆盖共用同一通路）。
       · 任何未知字段立即抛 `ValueError`，避免 YAML 拼错键名时静默失效。
       · 覆盖后立即调用 `validate_strategy_config` 做数值合法性校验。
     输入: cfg 为基础配置；overrides 为覆盖键值映射或 `None`。
@@ -510,12 +543,8 @@ def apply_qp_overrides(
     """
     if overrides is None:
         return replace(cfg, solver=SolverConfig(**asdict(cfg.solver)))
-    overrides = normalize_qp_override_keys(overrides)
-    valid_top = {item.name for item in fields(WholeBodyQpConfig)}
+    overrides = validate_qp_override_keys(overrides)
     valid_solver = {item.name for item in fields(SolverConfig)}
-    unknown = sorted(set(overrides) - valid_top)
-    if unknown:
-        raise ValueError(f"Unknown WholeBodyQpConfig override keys: {unknown}")
     updates: dict[str, Any] = {}
     solver_cfg = SolverConfig(**asdict(cfg.solver))
     for key, value in overrides.items():
