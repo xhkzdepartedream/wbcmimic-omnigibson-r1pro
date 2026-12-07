@@ -7,7 +7,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import osqp
 import scipy.sparse as sp
 
 from .qp_config import WholeBodyQpConfig
@@ -18,8 +17,11 @@ def shared_osqp_backend(problem: dict[str, Any]) -> tuple[str, np.ndarray | None
 
     输入: problem: 问题字典，其 `solver` 键提供 `eps_abs/eps_rel/max_iter/polishing/check_termination`。
     输出: 三元组 `(status 字符串, x 解向量, iterations 迭代次数)`。
-    失败行为: OSQP setup/solve 抛异常时向上抛出，由 `solve_velocity_qp` 转成 `ERROR` 状态。
+    失败行为: 未安装 osqp 或 setup/solve 抛异常时向上抛出，由 `solve_velocity_qp` 转成 `ERROR` 状态。
     """
+    # osqp 延迟到真正求解时导入（与 daqp 一致）：纯数据层与离线单测无需安装求解器即可导入本模块。
+    import osqp
+
     solver = osqp.OSQP()
     settings = problem["solver"]
     solver.setup(

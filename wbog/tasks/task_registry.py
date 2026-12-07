@@ -13,14 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
-
-@dataclass(frozen=True)
-class AssessmentOutcome:
-    """任务离线评估器的返回物：判定载荷、落盘路径与是否通过。"""
-
-    payload: Mapping[str, Any]
-    out_path: str | None
-    passed: bool
+from wbog.evaluation.outcome import AssessmentOutcome
 
 
 @dataclass(frozen=True)
@@ -264,7 +257,31 @@ def _r05_dishwasher_run_entry(argv: Sequence[str]) -> int:
     return int(run_main(argv) or 0)
 
 
-register_task_cli("r05_dishwasher", run=_r05_dishwasher_run_entry)
+def _r05_dishwasher_assess_entry(run_dir: str, argv: Sequence[str]) -> AssessmentOutcome:
+    """延迟导入并执行 R05 离线碰撞判定，默认绑定右臂与盘子/台面角色名。
+
+    输入: run_dir: 待评估运行目录；argv: 评估器透传参数。
+    输出: 返回含判定载荷、落盘路径与是否通过的 ``AssessmentOutcome``。
+    失败行为: 几何缺失或参数非法时由评估器抛 ``ValueError`` / ``OSError``。
+    """
+    from wbog.evaluation.collision_assessment import assess_with_overrides
+    from wbog.tasks.r05_dishwasher import COUNTER_NAME, PLATE_NAME
+
+    forwarded = list(argv)
+    if "--active-arm" not in forwarded:
+        forwarded += ["--active-arm", "right"]
+    if "--object-name" not in forwarded:
+        forwarded += ["--object-name", PLATE_NAME]
+    if "--box-name" not in forwarded:
+        forwarded += ["--box-name", COUNTER_NAME]
+    return assess_with_overrides(run_dir, forwarded)
+
+
+register_task_cli(
+    "r05_dishwasher",
+    run=_r05_dishwasher_run_entry,
+    assess=_r05_dishwasher_assess_entry,
+)
 
 
 def _r06_tray_run_entry(argv: Sequence[str]) -> int:
@@ -276,7 +293,7 @@ def _r06_tray_run_entry(argv: Sequence[str]) -> int:
 
 def _r06_tray_assess_entry(run_dir: str, argv: Sequence[str]) -> AssessmentOutcome:
     """延迟导入并执行 R06 离线碰撞判定，默认绑定左臂与杯/托盘角色名。"""
-    from wbog.tasks.pnp_lunchbox.collision import assess_with_overrides
+    from wbog.evaluation.collision_assessment import assess_with_overrides
     from wbog.tasks.r06_tray import CUP_NAME, TRAY_NAME
 
     forwarded = list(argv)

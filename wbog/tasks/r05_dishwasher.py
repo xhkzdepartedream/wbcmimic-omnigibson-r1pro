@@ -192,9 +192,11 @@ def candidate_targets(source: DecodedSourcePath, place_delta: Sequence[float]) -
         raise ValueError("place_delta 必须是形状 (3,) 的平移向量")
     if not np.any(delta):
         return np.asarray(source.targets, dtype=np.float64).copy()
-    # PnP 包的增量剖面与 QP 装配只在真正执行时需要（本机离线环境没装 osqp）。
-    from wbog.tasks.pnp_lunchbox.controller import build_delta_profile
-    from wbog.tasks.pnp_lunchbox.orchestration import build_candidate_targets
+    # 通用层的增量剖面与 QP 装配只在真正执行时需要（本机离线环境没装 osqp）。
+    from wbog.core.geometry.end_effector_targets import (
+        build_candidate_targets,
+        build_delta_profile,
+    )
 
     transforms, _ = build_delta_profile(
         source.object_pose[0], source.object_pose[0], int(source.grasp_step),
@@ -289,7 +291,7 @@ def build_execution_config(
     失败行为: 障碍提取失败或球体规格缺字段时异常原样抛出。
     """
     from wbog.runtime.sim.trajectory_stepper import build_safe_stack_execution_config
-    from wbog.tasks.pnp_lunchbox.controller import build_qp_bundle
+    from wbog.data.config.qp_config_loader import build_qp_bundle
 
     return build_safe_stack_execution_config(
         env, runtime, source,
@@ -382,7 +384,7 @@ def run_suite(
         if not os.path.exists(path):
             raise FileNotFoundError(path)
     os.makedirs(out_dir, exist_ok=True)
-    from wbog.tasks.pnp_lunchbox.controller import run_controller_trajectory
+    from wbog.runtime.sim.trajectory_stepper import run_controller_trajectory
 
     source = load_source_path_npz(source_npz)
     import omnigibson as og

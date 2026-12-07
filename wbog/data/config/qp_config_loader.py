@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -203,3 +203,78 @@ def qp_bundle_snapshot(bundle: QpConfigBundle) -> dict[str, Any]:
         "source_path": bundle.source_path,
     })
     return snapshot
+
+
+def build_qp_bundle(
+    control_dt: float = 1.0 / 30.0,
+    *,
+    qp_config_path: str | None = None,
+    qp_preset: str | None = None,
+    qp_overrides: Mapping[str, Any] | None = None,
+    frozen: Sequence[int] | None = None,
+    cap_base_linear: float | None = None,
+    base_weight: float | None = None,
+    base_weight_cap: float | None = None,
+    waist_weight: float | None = None,
+    manipulability_weight: float | None = None,
+    qp_backend: str | None = None,
+    track_left: bool = True,
+    track_right: bool = True,
+    lock_base: bool = False,
+) -> QpConfigBundle:
+    """按固定优先级构造速度 QP 配置包（含生效配置、冻结列与显式差异快照）。
+
+    优先级（由低到高）:
+      1. ``WholeBodyQpConfig()`` 默认值；
+      2. 预设（显式 ``qp_preset`` 优先于 YAML 的 ``preset``）；
+      3. ``--qp-config`` YAML 中的覆盖字段与 ``frozen``；
+      4. 显式 CLI/函数参数覆盖（未给预设且未给 YAML 时，沿用旧 PnP 历史回落值 0.35 / 0.01 / 1000 / 1.0 / osqp）。
+    输入: control_dt 为控制周期；其余均为可选覆盖项。
+    输出: 校验通过的 ``QpConfigBundle``。
+    失败行为: YAML 非法、预设未知或任一字段值非法时抛 ``ValueError`` / ``FileNotFoundError``。
+    """
+    legacy = qp_preset is None and qp_config_path is None and not qp_overrides
+    cli_map: dict[str, Any] = dict(qp_overrides or {})
+    resolved_cli = {
+        "cap_base_linear": 0.35 if (legacy and cap_base_linear is None) else cap_base_linear,
+        "y_weight": 0.01 if (legacy and base_weight is None) else base_weight,
+        "base_weight_cap": 1000.0 if (legacy and base_weight_cap is None) else base_weight_cap,
+        "manipulability_weight": (1.0 if (legacy and manipulability_weight is None)
+                                  else manipulability_weight),
+        "waist_weight": waist_weight,
+    }
+    for key, value in resolved_cli.items():
+        if value is not None:
+            cli_map[key] = value
+    cli_map.update({
+        "dt": float(control_dt),
+        "track_left": bool(track_left),
+        "track_right": bool(track_right),
+        "lock_base": bool(lock_base),
+    })
+    backend = "osqp" if (legacy and qp_backend is None) else qp_backend
+    if backend is not None:
+        solver_override = dict(cli_map.get("solver") or {})
+        solver_override["backend"] = str(backend)
+        cli_map["solver"] = solver_override
+
+    bundle = resolve_qp_config_bundle(
+        qp_config_path=qp_config_path,
+        qp_preset=qp_preset,
+        cli_overrides=cli_map,
+        frozen=frozen,
+    )
+    # 若使用预设（且 YAML/CLI 都未显式改过 cap_base_linear），沿用 PnP 历史 0.35 m/s。
+    if (not legacy
+            and cap_base_linear is None
+            and "cap_base_linear" not in bundle.overrides
+            and bundle.config.cap_base_linear == WholeBodyQpConfig().cap_base_linear):
+        updated_cfg = replace(bundle.config, cap_base_linear=0.35)
+        bundle = QpConfigBundle(
+            config=updated_cfg,
+            preset=bundle.preset,
+            frozen=bundle.frozen,
+            overrides={**dict(bundle.overrides), "cap_base_linear": 0.35},
+            source_path=bundle.source_path,
+        )
+    return bundle

@@ -175,18 +175,6 @@ LAYER_IMPORT_RULES: dict[str, tuple[str, ...]] = {
 }
 """各层禁止导入的绝对模块前缀：依赖方向固定为 core → data → runtime。"""
 
-KNOWN_CROSS_TASK_DEBT: dict[str, tuple[str, ...]] = {
-    "wbog/tasks/r05_dishwasher.py": (
-        "wbog.tasks.pnp_lunchbox.controller", "wbog.tasks.pnp_lunchbox.orchestration"),
-    "wbog/tasks/r06_tray.py": (
-        "wbog.tasks.pnp_lunchbox.controller", "wbog.tasks.pnp_lunchbox.orchestration"),
-}
-"""已登记的跨任务导入债务：单文件任务复用参照任务的控制器/编排模块。
-
-Step 2 把 controller/orchestration 下沉到公共层后必须清空本表；
-表外任何新增跨任务导入一律判失败，债务消除后未清表同样判失败。
-"""
-
 
 def _resolved_module(level: int, module: str, module_parts: tuple[str, ...]) -> str:
     """把导入目标解析为 ``wbog.`` 前缀的绝对模块名。
@@ -319,11 +307,11 @@ class TestRepoHygiene(unittest.TestCase):
             for name in cross_task_imports(path.read_text(encoding="utf-8"), own_task):
                 violations.setdefault(str(path.relative_to(REPO_ROOT)), []).append(name)
 
-        expected = {path: sorted(set(names)) for path, names in KNOWN_CROSS_TASK_DEBT.items()}
+        expected: dict[str, list[str]] = {}
         actual = {path: sorted(set(names)) for path, names in violations.items()}
         assert actual == expected, (
-            "跨任务导入与已知债务表不一致（新增违规或债务已消除待清表）: "
-            f"actual={actual} expected={expected}")
+            "发现跨任务导入；任务包之间只能依赖通用层与共享注册表: "
+            f"actual={actual}")
 
     def test_execution_never_imports_assessment(self):
         """执行角色不得反向依赖同任务评估角色，评估只能由外层编排调用。

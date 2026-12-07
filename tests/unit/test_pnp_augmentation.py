@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import numpy as np
 
-import wbog.tasks.pnp_lunchbox.controller as flow
+import wbog.runtime.sim.trajectory_stepper as flow
 from wbog.runtime.sim.trajectory_source import DecodedSourcePath
 from wbog.runtime.sim.trajectory_stepper import ExecutionConfig
 from wbog.tasks.pnp_lunchbox.controller import QpRequest, run_controller_trajectory

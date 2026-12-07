@@ -356,7 +356,7 @@ class EntryAndSinkTest(unittest.TestCase):
 
     def _run(self, directory: str, frame_sink=None) -> dict:
         """按唯一调用风格（ExecutionConfig）调用入口，返回 record。"""
-        from wbog.tasks.pnp_lunchbox import controller
+        controller = stepper_mod
 
         runtime = _Runtime()
         source = _Source([[0.5, 0.5]] * 3)
@@ -372,7 +372,7 @@ class EntryAndSinkTest(unittest.TestCase):
                 mock.patch.object(controller, "map_body_velocity_to_environment_action",
                                   lambda *a, **k: np.zeros(23)):
             if frame_sink is None:
-                return controller.run_controller_trajectory(
+                return stepper_mod.run_controller_trajectory(
                     env, runtime, source, _targets(3), directory,
                     "target_obj", "box_obj", execution_config=config)
             stepper = stepper_mod.TrajectoryStepper(

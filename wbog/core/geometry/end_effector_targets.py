@@ -110,3 +110,84 @@ def horizontal_offset_ramp(heights, clearance_z_m, *, ramp_m=0.05):
     smooth = ratio * ratio * (3.0 - 2.0 * ratio)
     return np.maximum.accumulate(smooth)
 
+
+def build_delta_profile(
+    source_pose: np.ndarray,
+    candidate_pose: np.ndarray,
+    grasp_step: int,
+    release_step: int | None,
+    count: int,
+    *,
+    place_delta: Any = None,
+    clearance_z_m: float | None = None,
+    source_eef_z: Any = None,
+    clearance_ramp_m: float = 0.05,
+) -> tuple[np.ndarray, np.ndarray]:
+    """构造纯平移逐帧左乘变换 D(k)：抓取段对齐新起点，搬运段平滑过渡到目标终点偏移。
+
+    算法与依据:
+      · 起点平移增量直接取 ``candidate_pose[:3, 3] - source_pose[:3, 3]``（纯平移差），
+        不取 SE(3) 刚体差 ``T_cand @ inv(T_src)`` 的平移列，避免沉降微小倾角乘世界原点杠杆引入厘米级伪平移。
+      · 默认 ``place_delta=None`` 时终点偏移为零向量（与旧单端偏移位级一致）；传入 3 维平移向量或 4x4 位姿矩阵时，
+        搬运段 ``(grasp_step, release_step]`` 按三次 Hermite 曲线 ``3t² - 2t³`` 从起点增量平滑过渡到 ``place_delta``，
+        释放后保持 ``place_delta`` 以便在新落点撤手。
+    输入:
+      · source_pose / candidate_pose: 形状为 (4, 4) 的源与候选物体世界位姿。
+      · grasp_step: 抓取步；release_step: 释放步（None 时回落末帧）；count: 总帧数。
+      · place_delta: 可选终点平移偏移（长度 3 向量或 4x4 矩阵的平移列），单位 m。
+      · clearance_z_m 与 source_eef_z：同时给出时按源末端高度曲线把**水平分量**乘上 0..1 引入系数
+        （低于安全高度线为 0，越线后 0.05 m 内平滑到 1 并单调保持），抬升段仍走原示范安全区，
+        避免低空切角碍到碍面/桌沿；垂直分量始终照旧相加。默认 None 时与旧行为位级一致。
+    输出:
+      · ``(transforms, delta)``：``transforms`` 形状为 (count, 4, 4)，``delta`` 为起点纯平移刚体变换矩阵。
+    失败行为: 位姿或 ``place_delta`` 形状/有限性非法、或阶段步号越界时抛 ValueError。
+    """
+    src = np.asarray(source_pose, dtype=np.float64)
+    cand = np.asarray(candidate_pose, dtype=np.float64)
+    if src.shape != (4, 4) or cand.shape != (4, 4) or not (np.all(np.isfinite(src)) and np.all(np.isfinite(cand))):
+        raise ValueError("source_pose 与 candidate_pose 必须是有限的 (4, 4) 矩阵")
+    translation = cand[:3, 3] - src[:3, 3]
+    if place_delta is None:
+        end_translation = np.zeros(3, dtype=np.float64)
+    else:
+        raw_end = np.asarray(place_delta, dtype=np.float64)
+        if raw_end.shape == (4, 4):
+            end_translation = raw_end[:3, 3].copy()
+        elif raw_end.shape == (3,):
+            end_translation = raw_end.copy()
+        else:
+            raise ValueError("place_delta 必须是形状 (3,) 的平移向量或 (4, 4) 矩阵")
+        if not np.all(np.isfinite(end_translation)):
+            raise ValueError("place_delta 必须为有限值")
+    delta = np.eye(4, dtype=np.float64)
+    delta[:3, 3] = translation
+    if not 0 <= grasp_step < count:
+        raise ValueError("grasp_step 越界")
+    release = count - 1 if release_step is None else int(release_step)
+    if not grasp_step < release < count:
+        raise ValueError("release_step 必须晚于 grasp_step 且不越界")
+    transforms = np.repeat(np.eye(4)[None], count, axis=0)
+    transforms[:grasp_step + 1, :3, 3] = translation
+    span = release - grasp_step
+    for index in range(grasp_step + 1, release + 1):
+        t = (index - grasp_step) / span
+        smooth = t * t * (3.0 - 2.0 * t)
+        transforms[index, :3, 3] = (1.0 - smooth) * translation + smooth * end_translation
+    if release + 1 < count:
+        transforms[release + 1:, :3, 3] = end_translation
+    if clearance_z_m is not None:
+        if source_eef_z is None:
+            raise ValueError("给出 clearance_z_m 时必须同时给出 source_eef_z")
+        heights = np.asarray(source_eef_z, dtype=np.float64).reshape(-1)
+        if heights.shape[0] != count:
+            raise ValueError("source_eef_z 长度必须等于 count")
+        ramp = horizontal_offset_ramp(heights, clearance_z_m, ramp_m=clearance_ramp_m)
+        transforms[:, :2, 3] *= ramp[:, None]
+    return transforms, delta
+
+
+def build_candidate_targets(source_targets: np.ndarray, transforms: np.ndarray) -> np.ndarray:
+    """构造候选双臂目标：左右臂都左乘 D(k)，跟随变换后的轨迹。"""
+    arms = [transform_end_effector_targets_per_frame(source_targets[:, i], transforms)
+            for i in range(source_targets.shape[1])]
+    return np.stack(arms, axis=1)

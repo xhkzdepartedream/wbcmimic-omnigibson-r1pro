@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-import wbog.tasks.pnp_lunchbox.controller as flow
+import wbog.runtime.sim.trajectory_stepper as flow
 from wbog.tasks.pnp_lunchbox.collision import (
     assess_run_collisions,
     obb_from_aabb,

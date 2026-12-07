@@ -372,7 +372,7 @@ def build_execution_config(
 ) -> tuple[ExecutionConfig, dict[str, Any]]:
     """按实证安全栈口径装配 R06 左臂执行配置与避障几何（薄转发到 trajectory_stepper）。"""
     from wbog.runtime.sim.trajectory_stepper import build_safe_stack_execution_config
-    from wbog.tasks.pnp_lunchbox.controller import build_qp_bundle
+    from wbog.data.config.qp_config_loader import build_qp_bundle
 
     return build_safe_stack_execution_config(
         env, runtime, source,
@@ -531,8 +531,10 @@ def _measure_post_run_metrics(
 def _candidate_targets(source: DecodedSourcePath, candidate_pick_pose: np.ndarray,
                        place_delta: Sequence[float]) -> np.ndarray:
     """按起点与落点双端偏移构造 R06 双臂世界目标。"""
-    from wbog.tasks.pnp_lunchbox.controller import build_delta_profile
-    from wbog.tasks.pnp_lunchbox.orchestration import build_candidate_targets
+    from wbog.core.geometry.end_effector_targets import (
+        build_candidate_targets,
+        build_delta_profile,
+    )
 
     if source.grasp_step is None:
         raise ValueError("源路径缺少抓取步，无法构造增量剖面")
@@ -601,7 +603,7 @@ def run_suite(
         raise FileNotFoundError(source_npz)
 
     os.makedirs(out_dir, exist_ok=True)
-    from wbog.tasks.pnp_lunchbox.controller import run_controller_trajectory
+    from wbog.runtime.sim.trajectory_stepper import run_controller_trajectory
     import omnigibson as og
 
     recording_scene = read_l3_recording_scene(recording)

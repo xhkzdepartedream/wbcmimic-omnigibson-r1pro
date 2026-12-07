@@ -4,7 +4,10 @@
 """
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -16,7 +19,12 @@ from wbog.core.geometry.rigid_transforms import (
     quaternion_wxyz_to_xyzw,
 )
 from wbog.tasks import r05_dishwasher as r05
-from wbog.tasks.task_registry import registered_run_tasks, task_run_entry
+from wbog.tasks.task_registry import (
+    registered_assess_tasks,
+    registered_run_tasks,
+    task_assess_entry,
+    task_run_entry,
+)
 
 
 class PerturbationSuiteTest(unittest.TestCase):
@@ -261,6 +269,46 @@ class CliAndRegistryTest(unittest.TestCase):
     def test_registered_in_task_registry(self) -> None:
         self.assertIn("r05_dishwasher", registered_run_tasks())
         self.assertTrue(callable(task_run_entry("r05_dishwasher")))
+
+    def test_registered_in_assess_registry(self) -> None:
+        self.assertIn("r05_dishwasher", registered_assess_tasks())
+        self.assertTrue(callable(task_assess_entry("r05_dishwasher")))
+
+    def test_assess_entry_injects_plate_and_counter_roles(self) -> None:
+        """R05 assess 入口默认绑定右臂与盘子/台面角色，并据此取几何键名。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run"
+            run_dir.mkdir()
+            steps = 6
+            eef = np.repeat(np.eye(4)[None, None], steps, axis=0).repeat(2, axis=1)
+            eef[..., 0, 3] = 10.0  # 夹爪远离物体与盒子：几何回退判无碰撞
+            object_pose = np.repeat(np.eye(4)[None], steps, axis=0)
+            box_pose = np.repeat(np.eye(4)[None], steps, axis=0)
+            box_pose[:, 0, 3] = 0.0
+            np.savez(
+                run_dir / "trajectory.npz",
+                measured_eef=eef,
+                object_pose=object_pose,
+                box_pose=box_pose,
+                source_index=np.arange(steps),
+            )
+            (run_dir / "record.json").write_text(
+                json.dumps({"close_start": 3, "grasp_step": 4, "release_step": 5}),
+                encoding="utf-8")
+            geom_path = Path(tmp) / "geom.json"
+            geom_path.write_text(json.dumps({
+                r05.PLATE_NAME: {"aabb_min": [0.0, 0.0, 0.0], "aabb_max": [0.2, 0.2, 0.02]},
+                r05.COUNTER_NAME: {"aabb_min": [-0.5, -0.5, -0.05], "aabb_max": [0.5, 0.5, 0.0]},
+            }), encoding="utf-8")
+
+            outcome = task_assess_entry("r05_dishwasher")(
+                str(run_dir), ["--geom", str(geom_path)])
+
+        self.assertEqual(outcome.payload["mode"], "offline_geometry_fallback")
+        self.assertEqual(outcome.payload["body_roles"]["manipulated_body"], r05.PLATE_NAME)
+        self.assertEqual(outcome.payload["body_roles"]["support_body"], r05.COUNTER_NAME)
+        self.assertTrue(outcome.passed)
+        self.assertTrue(str(outcome.out_path).endswith("collision_assessment.json"))
 
 
 class SharedGeometrySinkTest(unittest.TestCase):
