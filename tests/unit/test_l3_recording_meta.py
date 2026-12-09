@@ -444,7 +444,7 @@ class PhysicalRuntimeHelpersTests(unittest.TestCase):
         self.assertAlmostEqual(obj.links["base"].mass, 1.5, places=5)
         self.assertAlmostEqual(obj.links["meta"].mass, 1e-8, places=10)
         locked = lock_object_joints(fake_og, obj, 0.0)
-        self.assertEqual(locked["locked_joints"]["j0"], {"lower": 0.0, "upper": 0.0})
+        self.assertEqual(locked["locked_joints"]["j0"], {"lower": 0.0, "upper": 1e-3})
 
     def test_apply_physical_gripper_skips_non_physical_and_validates(self) -> None:
         import types

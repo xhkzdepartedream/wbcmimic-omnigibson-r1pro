@@ -944,45 +944,52 @@ def scale_object_mass(og: Any, obj: Any, target_total_mass_kg: float) -> dict[st
     }
 
 
-def lock_object_joints(og: Any, obj: Any, target_position: float = 0.0) -> dict[str, Any]:
+def lock_object_joints(
+    og: Any,
+    obj: Any,
+    target_position: float = 0.0,
+    *,
+    tolerance: float = 1e-3,
+) -> dict[str, Any]:
     """把带铰链关节的物体（如带盖纸箱）全部关节锁死在指定位置并回读校验。
 
     算法与依据:
       · 纸箱盖关节若保持自由转动（0..2.97 rad），双臂抱持时盖子张开会顶偏手掌引发掉箱；
-      · 在 ``stop/play`` 内把每个关节的 ``lower_limit`` 与 ``upper_limit`` 同时设为 ``target_position``，
-        并在播放态将关节位置与速度归零。
-    输入: og: OmniGibson 模块；obj: 目标物体；target_position: 锁定位置（弧度或米，默认 0.0）。
+      · OmniGibson 的 ``joint.lower_limit`` / ``upper_limit`` setter 依赖播放态有效的 PhysX
+        ``articulation_view``，因此必须在**播放态**直接写入（停播状态下调用会使 ``get_dof_limits``
+        返回 ``None``）；上下限保留极小正容差 ``tolerance``（默认 ``1e-3`` rad ≈ 0.06°），避免
+        PhysX 退化区间，同时把关节位置与速度归位。
+    输入: og: OmniGibson 模块（保留签名兼容）；obj: 目标物体；
+        target_position: 锁定位置（默认 0.0）；tolerance: 上界偏移容差（非负，默认 1e-3）。
     输出: 含被锁定关节名与回读上下限的字典；无关节时返回 ``locked_joints={}``。
-    失败行为: 目标位置非有限抛 ``ValueError``；底层写限位失败异常原样抛出。
+    失败行为: 目标位置/容差非法抛 ``ValueError``；底层写限位失败异常原样抛出。
     """
+    _ = og
     pos = float(target_position)
-    if not math.isfinite(pos):
-        raise ValueError(f"target_position 必须为有限值，收到 {target_position!r}")
+    tol = float(tolerance)
+    if not math.isfinite(pos) or not math.isfinite(tol) or tol < 0.0:
+        raise ValueError(f"target_position/tolerance 非法: {(target_position, tolerance)!r}")
     joints = getattr(obj, "joints", None) or {}
     if not isinstance(joints, Mapping) or not joints:
         return {"object": str(getattr(obj, "name", "")), "locked_joints": {}}
-    sim = getattr(og, "sim", None)
-    was_playing = bool(getattr(sim, "is_playing", lambda: False)()) if sim is not None else False
-    try:
-        if was_playing:
-            sim.stop()
-        for joint in joints.values():
-            joint.lower_limit = pos
-            joint.upper_limit = pos
-    finally:
-        if was_playing and not sim.is_playing():
-            sim.play()
-    if hasattr(obj, "set_joint_positions"):
+    lo, hi = pos, pos + tol
+    locked: dict[str, dict[str, float]] = {}
+    for name, joint in joints.items():
+        if getattr(joint, "upper_limit", None) is None or getattr(joint, "lower_limit", None) is None:
+            continue
+        # 先把上界拉高/对齐再收紧下界，避免中间态 lower > upper。
+        joint.upper_limit = max(hi, float(joint.lower_limit))
+        joint.lower_limit = lo
+        joint.upper_limit = hi
+        locked[str(name)] = {
+            "lower": float(joint.lower_limit),
+            "upper": float(joint.upper_limit),
+        }
+    if locked and hasattr(obj, "set_joint_positions"):
         import torch
 
         zeros = torch.full((len(joints),), pos, dtype=torch.float32)
         obj.set_joint_positions(zeros)
         if hasattr(obj, "set_joint_velocities"):
             obj.set_joint_velocities(torch.zeros_like(zeros))
-    locked: dict[str, dict[str, float]] = {}
-    for name, joint in joints.items():
-        locked[str(name)] = {
-            "lower": float(joint.lower_limit),
-            "upper": float(joint.upper_limit),
-        }
     return {"object": str(getattr(obj, "name", "")), "locked_joints": locked}
