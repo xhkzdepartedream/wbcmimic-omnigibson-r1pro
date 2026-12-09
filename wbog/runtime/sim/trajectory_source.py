@@ -313,13 +313,14 @@ def record_source_path_from_hdf5_states(
     *,
     active_arm: str = "right",
     motion_grasp_tol_m: float = 0.015,
+    phase_override: tuple[int, int | None] | None = None,
 ) -> DecodedSourcePath:
     """直接由 HDF5 逐帧真值 ``state`` 解码零底盘漂移的世界系末端目标。
 
     算法与依据:
       · 长程移动 PnP 开环重放 ``action`` 会累积底盘速度积分漂移；本函数逐帧调用 ``og.sim.load_state`` 读取真实底盘位姿 ``T_world_base``，再叠加 ``action[k]`` 的绝对关节目标经正运动学解码 ``targets[k]``。
-      · 若 ``load_state`` 未恢复 ``_ag_obj_in_hand`` 标记，则在指定手臂闭爪窗口内按物体相对首帧位移超过 ``motion_grasp_tol_m`` 兜底定位 ``grasp_step`` 与 ``release_step``，并在 ``decode_errors['grasp_source']`` 标注来源。
-    输入: env/runtime 为仿真与机器人运行时；actions 形状 (N, 23)；states 为长度 N 的逐帧序列化状态；object_name/box_name 为被搬运物与可选放置容器名；active_arm 为 `'left'` 或 `'right'`。
+      · 若 ``load_state`` 未恢复 ``_ag_obj_in_hand`` 标记，单臂模式在指定手臂闭爪窗口内按物体相对首帧位移超过 ``motion_grasp_tol_m`` 兜底定位；双臂纯物理模式（``active_arm='both'``，夹爪可全程保持张开）支持显式 ``phase_override=(grasp_step, release_step)`` 或按物体起动与两手张开间距兜底定位。
+    输入: env/runtime 为仿真与机器人运行时；actions 形状 (N, 23)；states 为长度 N 的逐帧序列化状态；object_name/box_name 为被搬运物与可选放置容器名；active_arm 为 `'left'`、`'right'` 或 `'both'`；phase_override 为可选 ``(grasp_step, release_step)``。
     输出: 含零漂移 ``targets`` 与抓取边界的 ``DecodedSourcePath``，并落盘 ``source_path.npz``。
     失败行为: ``actions`` 与 ``states`` 长度不等、手臂名非法或无法检测到抓取边界时抛 ``ValueError`` / ``RuntimeError``。
     """
@@ -366,25 +367,58 @@ def record_source_path_from_hdf5_states(
         if cameras and (index == 0 or index == count - 1 or index == tracker.grasp_step):
             save_camera_frames(run_dir, index, cameras)
 
+    arm_mode = str(active_arm).strip().lower()
+    if arm_mode not in ("left", "right", "both"):
+        raise ValueError(f"active_arm 必须是 'left'、'right' 或 'both'，收到 {active_arm!r}")
+
     grasp_source = "assisted_flag"
-    if tracker.grasp_step is None:
-        # 兜底：部分 HDF5 load_state 不还原 assisted 锁存字典，按指定手臂闭爪 + 物体离位定位抓取窗口。
-        arm_col = 0 if str(active_arm).strip().lower() == "left" else 1
-        disp = np.linalg.norm(object_pose[:, :3, 3] - object_pose[0, :3, 3], axis=1)
-        moved_while_closed = np.where((gripper[:, arm_col] < 0.5) & (disp >= float(motion_grasp_tol_m)))[0]
-        if moved_while_closed.size == 0:
-            raise RuntimeError("HDF5 真值状态未检测到 assisted grasp 或闭爪持物移动，无法建立目标路径")
-        grasp_step = int(moved_while_closed[0])
-        release_candidates = np.where((np.arange(count) > grasp_step) & (gripper[:, arm_col] >= 0.5))[0]
-        release_step = int(release_candidates[0]) if release_candidates.size else None
+    if phase_override is not None:
+        grasp_step = int(phase_override[0])
+        release_step = None if phase_override[1] is None else int(phase_override[1])
+        if not 0 <= grasp_step < count:
+            raise ValueError(f"phase_override grasp_step 越界: {grasp_step}")
+        if release_step is not None and not grasp_step < release_step < count:
+            raise ValueError(f"phase_override release_step 非法: {release_step}")
         end_hold = count if release_step is None else release_step
         held_flags[grasp_step:end_hold] = True
-        grasp_source = "object_motion_fallback"
+        grasp_source = "phase_override"
+    elif tracker.grasp_step is None:
+        disp = np.linalg.norm(object_pose[:, :3, 3] - object_pose[0, :3, 3], axis=1)
+        if arm_mode == "both":
+            # 双臂纯物理抱持（无二值闭爪沿）：按物体首次离开初态定位 grasp，按两手间距显著张开定位 release。
+            moved = np.where(disp >= float(motion_grasp_tol_m))[0]
+            if moved.size == 0:
+                raise RuntimeError("HDF5 真值状态未检测到物体移动，无法建立双臂目标路径")
+            grasp_step = int(moved[0])
+            hand_dist = np.linalg.norm(targets[:, 0, :3, 3] - targets[:, 1, :3, 3], axis=1)
+            hold_end_probe = min(count, grasp_step + max(30, (count - grasp_step) // 3))
+            hold_width = float(np.median(hand_dist[grasp_step:hold_end_probe]))
+            widened = np.where((np.arange(count) > grasp_step) & (hand_dist >= hold_width + 0.08))[0]
+            release_step = int(widened[0]) if widened.size else None
+            end_hold = count if release_step is None else release_step
+            held_flags[grasp_step:end_hold] = True
+            grasp_source = "bimanual_motion_fallback"
+        else:
+            # 兜底：部分 HDF5 load_state 不还原 assisted 锁存字典，按指定手臂闭爪 + 物体离位定位抓取窗口。
+            arm_col = 0 if arm_mode == "left" else 1
+            moved_while_closed = np.where((gripper[:, arm_col] < 0.5) & (disp >= float(motion_grasp_tol_m)))[0]
+            if moved_while_closed.size == 0:
+                raise RuntimeError("HDF5 真值状态未检测到 assisted grasp 或闭爪持物移动，无法建立目标路径")
+            grasp_step = int(moved_while_closed[0])
+            release_candidates = np.where((np.arange(count) > grasp_step) & (gripper[:, arm_col] >= 0.5))[0]
+            release_step = int(release_candidates[0]) if release_candidates.size else None
+            end_hold = count if release_step is None else release_step
+            held_flags[grasp_step:end_hold] = True
+            grasp_source = "object_motion_fallback"
     else:
         grasp_step = tracker.grasp_step
         release_step = tracker.release_step
 
-    close_start, _, release_start = detect_phase_steps(gripper, held_flags, active_arm=active_arm)
+    if arm_mode == "both":
+        close_start = grasp_step
+        release_start = release_step
+    else:
+        close_start, _, release_start = detect_phase_steps(gripper, held_flags, active_arm=active_arm)
     error_pairs = [[end_effector_error(measured[k, a], targets[k, a])
                    for a in range(2)] for k in range(count)]
     pair_array = np.array(error_pairs, dtype=np.float64)
