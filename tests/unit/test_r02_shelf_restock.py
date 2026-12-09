@@ -24,28 +24,26 @@ class R02ShelfRestockOfflineTests(unittest.TestCase):
         self.assertEqual(groups.count("combo"), 2)
         self.assertEqual(suite, r02.build_r02_perturbation_suite(seed=0))
 
-    def test_grasp_settle_keyframes_symmetric_and_ordered(self):
-        """居中抓取-高位过沿-轻柔落槽曲线：纯竖直、步号递增、落在窗口内、端点归零后下沉。"""
+    def test_grasp_settle_keyframes_lift_before_shelf_edge(self):
+        """越架沿前移抬手曲线：纯竖直、步号递增、落在窗口内、前段与 3B 一致、与人类抬手对消。"""
         frames = r02.R02_GRASP_SETTLE_KEYFRAMES
-        self.assertEqual([step for step, _ in frames], [0, 250, 665, 800, 1660, 1940])
+        self.assertEqual([step for step, _ in frames], [0, 1500, 1580, 1645, 1665, 1940])
         for step, delta in frames:
             self.assertEqual(tuple(delta[:2]), (0.0, 0.0))  # 纯竖直，不引入横向漂移
             self.assertGreaterEqual(step, 0)
             self.assertLess(step, r02.DEFAULT_END_FRAME - r02.DEFAULT_START_FRAME)
         dz = {step: delta[2] for step, delta in frames}
         self.assertEqual(dz[0], 0.0)          # 与 states[0] 零跳变
-        self.assertEqual(dz[250], -0.09)      # 接触主箱前下沉 9 cm
-        self.assertEqual(dz[665], -0.09)      # 夹持箱壁正中
-        self.assertEqual(dz[800], 0.0)        # 缓升回人类搬运高度
-        self.assertEqual(dz[1660], 0.0)       # 过道与越沿全程高位
-        self.assertEqual(dz[1940], -0.08)     # 入槽同时下放 8 cm
-        self.assertEqual(r02._keyframe_summary()[1], [250.0, 0.0, 0.0, -0.09])
+        self.assertEqual(dz[1500], 0.0)       # 前段与 3B 逐位一致，保留 17..21° 直态
+        self.assertEqual(dz[1580], 0.10)      # 触架沿（f=1593）前抬 10 cm
+        self.assertEqual(dz[1645], 0.10)      # 人类 source_z 开始自抬前保持
+        self.assertEqual(dz[1665], 0.0)       # 与人类 +10 cm 对消，零双抬
+        self.assertEqual(dz[1940], -0.04)     # 入槽微降 4 cm
+        self.assertEqual(r02._keyframe_summary()[2], [1580.0, 0.0, 0.0, 0.10])
 
-    def test_arm_drive_uses_gentle_loaded_scales(self):
-        """双臂驱动保持温和带载档 2.0/2.0/1.5，避免过刚把左右手微差灌进箱体。"""
-        self.assertEqual(
-            (r02.ARM_STIFFNESS_SCALE, r02.ARM_DAMPING_SCALE, r02.ARM_MAX_FORCE_SCALE),
-            (2.0, 2.0, 1.5))
+    def test_arm_drive_stays_default(self):
+        """臂驱不下发缩放（固定默认 1.0）：3B 实测默认柔顺臂驱搬运倾角仅 17..21°。"""
+        self.assertFalse(hasattr(r02, "ARM_STIFFNESS_SCALE"))
         self.assertEqual(len(r02.ARM_DRIVE_JOINTS), 14)
         self.assertIn("left_arm_joint1", r02.ARM_DRIVE_JOINTS)
         self.assertIn("right_arm_joint7", r02.ARM_DRIVE_JOINTS)

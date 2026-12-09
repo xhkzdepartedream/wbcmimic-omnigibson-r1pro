@@ -90,17 +90,19 @@ PHASE_OVERRIDE = (GRASP_STEP, RELEASE_STEP)
 # 纯水平推深 0.24 m：消除释放前把双手向上拉离箱体的 +6 cm 过抬，把箱心稳定推进绿槽全脚印区。
 BASE_PLACE_ALIGNMENT_M = (0.0, 0.24, 0.0)
 
-# 对称 6 关键帧“居中抓取-高位过沿-轻柔落槽”曲线（叠加在走廊偏移之上，纯竖直）。
-# 主箱 z 范围 0.580..0.944 m、几何中心 0.762 m、重心 0.716 m；原始抓点 L_z=0.85..0.886、
-# R_z=0.90..0.944 几乎捏在顶棱上，故先下沉 9 cm 捏箱壁正中，抬起后箱底 0.80 m 稳越 0.780 m 前沿。
+# 竖直"越架沿前移抬手-与人类抬手对消-轻柔落槽"曲线（叠加在走廊偏移之上，纯竖直）。
+# 实测依据：3B 默认柔顺臂驱下主箱全程只有 17..21° 后仰，但 f=1593 已抵架沿而人类要到
+# f=1645..1665 才抬 +10 cm，箱底 0.683 m < 0.780 m 前沿被卡住；故在 1500..1580 先行抬 +10 cm
+# 越过前沿，再在 1645..1665 与人类 source_z 的 +10 cm 精确对消（零双抬），末段微降 4 cm 落槽。
 R02_GRASP_SETTLE_KEYFRAMES: tuple[tuple[int, tuple[float, float, float]], ...] = (
     (0, (0.0, 0.0, 0.0)),
-    (250, (0.0, 0.0, -0.09)),
-    (GRASP_STEP, (0.0, 0.0, -0.09)),
-    (800, (0.0, 0.0, 0.0)),
-    (PLACE_START_STEP, (0.0, 0.0, 0.0)),
-    (RELEASE_STEP, (0.0, 0.0, -0.08)),
+    (1500, (0.0, 0.0, 0.0)),
+    (1580, (0.0, 0.0, 0.10)),
+    (1645, (0.0, 0.0, 0.10)),
+    (1665, (0.0, 0.0, 0.0)),
+    (RELEASE_STEP, (0.0, 0.0, -0.04)),
 )
+"""前段与 3B 逐位一致（保留 17..21° 直态），只在触架沿前抬 10 cm 并在人类抬手后归零。"""
 
 CARTON_MASS_KG = 1.6
 NEIGHBOR_MASS_KG = 3.2
@@ -115,10 +117,8 @@ TORSO_MAX_FORCE_SCALE = 2.0
 ARM_DRIVE_JOINTS = tuple(
     f"{side}_arm_joint{index}" for side in ("left", "right") for index in range(1, 8))
 """R1Pro 双臂 14 个关节名（``left_arm_joint1..7`` 与 ``right_arm_joint1..7``）。"""
-ARM_STIFFNESS_SCALE = 2.0
-ARM_DAMPING_SCALE = 2.0
-ARM_MAX_FORCE_SCALE = 1.5
-"""双臂温和带载档：只抵消 PD 下垂，避免过刚把左右手微差灌进箱体。"""
+"""仅登记在案，不再缩放臂驱：3D/3E 证明加强臂驱会把左右手不对称硬灌进箱体（倾角 17..21° → 43..66°），
+默认柔顺臂驱才是被动缓冲。"""
 
 def _keyframe_summary() -> list[list[float]]:
     """把关键帧曲线压成 ``[[step, dx, dy, dz], ...]``，供 summary/dry-run 回读。"""
@@ -445,12 +445,8 @@ def apply_r02_physics(og: Any, env: Any, robot: Any) -> dict[str, Any]:
         damping_scale=TORSO_DAMPING_SCALE,
         max_force_scale=TORSO_MAX_FORCE_SCALE,
     )
-    report["arm_drive"] = scale_robot_joint_drives(
-        robot, ARM_DRIVE_JOINTS,
-        stiffness_scale=ARM_STIFFNESS_SCALE,
-        damping_scale=ARM_DAMPING_SCALE,
-        max_force_scale=ARM_MAX_FORCE_SCALE,
-    )
+    # 臂驱刻意保持默认 1.0（被动柔顺）：3B 实测搬运倾角仅 17..21°，加强臂驱反把不对称灌进箱体。
+    report["arm_drive"] = {"applied": False, "reason": "default compliant drives kept"}
     return report
 
 
