@@ -126,6 +126,13 @@ class BaseVelocitySmoother:
         self.trap = [0.0, 0.0, 0.0]
         self.out = [0.0, 0.0, 0.0]
 
+    def clamp_planar(self, velocity_xy: Sequence[float]) -> None:
+        """把平滑器内部平面速度状态对齐到已投影速度，避免下一步积分饱和。"""
+        self.trap[0] = float(velocity_xy[0])
+        self.trap[1] = float(velocity_xy[1])
+        self.out[0] = float(velocity_xy[0])
+        self.out[1] = float(velocity_xy[1])
+
     def step(self, desired: Sequence[float], dt: float) -> tuple[float, float, float]:
         """推进单步平滑，返回 ``(vx, vy, wz)``。"""
         step_dt = max(0.0, min(float(dt), 0.1))
@@ -167,6 +174,54 @@ class BaseVelocitySmoother:
                 val = des[idx]
             self.out[idx] = val
         return (self.out[0], self.out[1], self.out[2])
+
+
+def project_base_velocity_onto_halfspaces(velocity_xy: Sequence[float],
+                                          matrix: np.ndarray,
+                                          lows: np.ndarray,
+                                          highs: np.ndarray,
+                                          *,
+                                          iterations: int = 4) -> tuple[np.ndarray, float]:
+    """把底盘平面速度正交投影回本步激活的障碍半空间交集。
+
+    算法与依据:
+      · 底盘障碍行形如 ``lows <= A @ u <= highs``，且 ``A`` 只有前两列（底盘局部 ``vx/vy``）非零；
+        平滑器跑在 QP 之后，其减速惯性会让已满足约束的速度继续朝障碍滑行 1～2 cm/步，
+        所以对平滑后的平面速度再做一次循环正交投影（每次沿违反行的法向修正，2～4 轮可处理
+        双障碍转角），把速度严格拉回可行域；
+      · 只在确实违反时返回非零 violation，调用方据此回写平滑器状态，防止下一步积分饱和；
+      · 投影只沿行法向，切向分量不被改动，平滑带来的速度连续性得以保留。
+    输入:
+      · velocity_xy: 待投影的底盘平面速度 2 维。
+      · matrix/lows/highs: ``build_base_obstacle_inequalities`` 的返回行（允许含全零列）。
+      · iterations: 循环投影轮数。
+    输出: ``(projected_xy, max_violation)``；无约束或无违反时原样返回且 violation 为 0。
+    失败行为: 形状不一致时由 numpy 广播抛错，不做静默降级。
+    """
+    velocity = np.asarray(velocity_xy, dtype=np.float64).reshape(-1)[:2].copy()
+    rows = np.atleast_2d(np.asarray(matrix, dtype=np.float64))
+    if rows.size == 0 or rows.shape[0] == 0:
+        return velocity, 0.0
+    rows = rows[:, :2]
+    lower = np.asarray(lows, dtype=np.float64).reshape(-1)
+    upper = np.asarray(highs, dtype=np.float64).reshape(-1)
+    norms2 = np.einsum("ij,ij->i", rows, rows)
+    keep = norms2 > 1e-12
+    if not np.any(keep):
+        return velocity, 0.0
+    rows, lower, upper, norms2 = rows[keep], lower[keep], upper[keep], norms2[keep]
+    aligned = rows @ velocity
+    violation = float(np.max(np.maximum(aligned - upper, lower - aligned)))
+    if violation <= 1e-12:
+        return velocity, 0.0
+    for _ in range(max(1, int(iterations))):
+        for row, low, high, norm2 in zip(rows, lower, upper, norms2):
+            along = float(row @ velocity)
+            if along > high:
+                velocity -= row * ((along - high) / norm2)
+            elif along < low:
+                velocity += row * ((low - along) / norm2)
+    return velocity, violation
 
 
 @dataclass
@@ -595,6 +650,8 @@ class TrajectoryStepper:
             if smoother_on else None
         )
         self.executed = 0
+        self.smoother_projection_steps = 0
+        self.smoother_projection_violation = 0.0
         self.failure: str | None = None
         self.failure_message: str | None = None
         self.tracker = GraspEdgeTracker()
@@ -746,6 +803,7 @@ class TrajectoryStepper:
         if self.idle_active:
             goals = self.hold_idle_arms(state, goals, reading)
         extra = None
+        base_block: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
         active_obstacles = 0
         if config.base_obstacles:
             matrix, lows, highs, debug = build_base_obstacle_inequalities(
@@ -756,6 +814,7 @@ class TrajectoryStepper:
                 approach_gain=config.base_obstacle_gain)
             if matrix.shape[0]:
                 extra = (matrix, lows, highs)
+                base_block = (matrix, lows, highs)
                 active_obstacles = int(sum(1 for item in debug if item.get("active")))
         spatial_extra, spatial_rows = self.guard_inequalities(state, q21, source_index)
         if spatial_extra is not None:
@@ -784,6 +843,17 @@ class TrajectoryStepper:
         if self.base_smoother is not None:
             u_cmd = np.asarray(u_cmd, dtype=np.float64).copy()
             u_cmd[:3] = self.base_smoother.step(u_cmd[:3], config.control_dt)
+            if base_block is not None:
+                # 平滑器在 QP 之后，若只靠 QP 的半空间约束，减速惯性仍会推着底盘蹭进障碍；
+                # 这里把平滑后的平面速度投影回可行域并回写平滑器状态。
+                projected, violation = project_base_velocity_onto_halfspaces(
+                    u_cmd[:2], base_block[0], base_block[1], base_block[2])
+                if violation > 0.0:
+                    u_cmd[:2] = projected
+                    self.base_smoother.clamp_planar(projected)
+                    self.smoother_projection_steps += 1
+                    self.smoother_projection_violation = max(
+                        self.smoother_projection_violation, float(violation))
         action = self.action_fn(
             state, u_cmd, self.runtime.controller_contract, config.control_dt,
             commands)
@@ -1015,6 +1085,10 @@ class TrajectoryStepper:
             "margin_m": float(config.base_obstacle_margin_m),
             "influence_distance_m": float(config.base_obstacle_influence_m),
             "approach_gain": float(config.base_obstacle_gain),
+            "smoother_projection": {
+                "steps": int(self.smoother_projection_steps),
+                "max_violation_mps": float(self.smoother_projection_violation),
+            },
         }
         arm_avoidance = {
             "enabled": bool(self.guard_spheres) and bool(config.arm_obstacles),
@@ -1220,6 +1294,7 @@ __all__ = [
     "ExecutionConfig",
     "QpRequest",
     "TrajectoryStepper",
+    "project_base_velocity_onto_halfspaces",
     "run_controller_trajectory",
     "write_posture_artifacts",
     "write_sim_states_artifacts",

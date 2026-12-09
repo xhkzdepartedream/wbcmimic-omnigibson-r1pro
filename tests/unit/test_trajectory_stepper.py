@@ -16,6 +16,7 @@ import numpy as np
 
 import wbog.runtime.sim.trajectory_stepper as stepper_mod
 from wbog.core.control.qp_config import WholeBodyQpConfig
+from wbog.core.geometry.planar_clearance import PlanarObstacle2D
 from wbog.data.config.qp_config_loader import QpConfigBundle
 from wbog.runtime.sim.trajectory_source import ARMS
 from wbog.runtime.sim.trajectory_stepper import (
@@ -519,6 +520,56 @@ class SafeStackConfigTest(unittest.TestCase):
         self.assertAlmostEqual(vx, 0.18, places=3)
         self.assertAlmostEqual(vy, 0.0, places=3)
         self.assertAlmostEqual(wz, 0.0, places=3)
+
+    def test_base_smoother_planar_projection_keeps_tangential_motion(self):
+        # 障碍在 +x 方向：外向法线 n=(-1,0)，约束 u_x <= -low/gain = 0.54 m/s。
+        obstacle = PlanarObstacle2D("rack", (0.6, -1.0), (1.0, 1.0))
+        captured: list[np.ndarray] = []
+
+        def fake_solve(*_args, **_kwargs):
+            u = np.zeros(21)
+            u[:3] = [2.0, 0.3, 0.0]
+            return {"status": "SOLVED", "u": u}
+
+        def fake_action(_state, u, *_args, **_kwargs):
+            captured.append(np.asarray(u, dtype=float).copy())
+            return np.zeros(23, dtype=np.float32)
+
+        stepper, patcher = _stepper(
+            _Runtime(), _Source([[1.0, 1.0]] * 120), _targets(120),
+            config=ExecutionConfig(
+                wait_steps=0, base_accel_limit_mps2=0.36,
+                base_smooth_tau_s=0.08, base_obstacles=(obstacle,)),
+            solve_fn=fake_solve, action_fn=fake_action)
+        with patcher:
+            record = stepper.run_sequence()
+
+        self.assertIsNone(record["failure"])
+        vx = np.array([abs(item[0]) for item in captured])
+        vy = np.array([item[1] for item in captured])
+        # 朝障碍方向的平滑速度被严格截断在半空间内（不靠 QP 硬约束，靠平滑后投影）。
+        self.assertLessEqual(float(np.max(vx)), 0.54 + 1e-6)
+        self.assertGreater(float(np.max(vx)), 0.5)
+        # 切向分量不被投影改动，仍平滑爬升并保住了持续前进。
+        self.assertTrue(np.all(np.diff(vy) >= -1e-12))
+        self.assertGreater(float(vy[-1]), 0.1)
+        self.assertLessEqual(float(np.max(vy)), 0.3 + 1e-9)
+        projection = record["base_obstacle_avoidance"]["smoother_projection"]
+        # 每步都投影 ⇒ 累积超调始终很小，但步骤数接近全程。
+        self.assertGreater(int(projection["steps"]), 50)
+        self.assertGreater(float(projection["max_violation_mps"]), 1e-4)
+
+    def test_planar_projection_is_noop_without_violation(self):
+        matrix = np.zeros((1, 21))
+        matrix[0, 0] = -1.0
+        projected, violation = stepper_mod.project_base_velocity_onto_halfspaces(
+            (0.2, 0.4), matrix, np.array([-0.54]), np.array([np.inf]))
+        self.assertEqual(float(violation), 0.0)
+        np.testing.assert_allclose(projected, [0.2, 0.4])
+        projected_empty, violation_empty = stepper_mod.project_base_velocity_onto_halfspaces(
+            (0.2, 0.4), np.zeros((0, 21)), np.zeros(0), np.zeros(0))
+        self.assertEqual(float(violation_empty), 0.0)
+        np.testing.assert_allclose(projected_empty, [0.2, 0.4])
 
     def test_stepper_base_smoother_opt_in_and_tilt_abort(self):
         captured: list[np.ndarray] = []

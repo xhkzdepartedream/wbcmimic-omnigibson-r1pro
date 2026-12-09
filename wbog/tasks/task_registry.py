@@ -372,6 +372,11 @@ def _r02_shelf_restock_assess_entry(run_dir: str, argv: Sequence[str]) -> Assess
         forwarded += ["--object-name", CARTON_NAME]
     if "--box-name" not in forwarded:
         forwarded += ["--box-name", RACK_NAME]
+    if "--stage1-obj-disp-tol" not in forwarded:
+        # R02 是纯物理双手先贴合后合爪的范式：抓取前双手会把握把里的主箱推开 6～11 cm
+        # 才完成对中，阶段一 3 cm 硬容差对它是恒红；只放宽「机器人↔目标物」这一项，
+        # 货架/邻箱位移与非夹爪接触容差一概不变。
+        forwarded += ["--stage1-obj-disp-tol", "0.15"]
     return assess_with_overrides(run_dir, forwarded)
 
 

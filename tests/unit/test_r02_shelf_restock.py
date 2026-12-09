@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -86,6 +87,39 @@ class R02ShelfRestockOfflineTests(unittest.TestCase):
         )
         self.assertFalse(verdict_bad["passed"])
         self.assertLess(verdict_bad["footprint_inside_frac"], 0.70)
+
+    def test_resolve_r02_camera_specs_none_and_follow(self):
+        # ``none`` 必须真的不开相机：返回空列表，否则批量物理跑会被渲染拖到超时。
+        self.assertEqual(r02.resolve_r02_camera_specs("none"), [])
+        self.assertEqual(r02.resolve_r02_camera_specs("NONE"), [])
+        specs = r02.resolve_r02_camera_specs("base")
+        self.assertEqual(len(specs), 1)
+        self.assertEqual(specs[0]["name"], "r1pro_base_follow")
+        self.assertEqual(specs[0]["sensor_type"], "VisionSensor")
+        with self.assertRaises(ValueError):
+            r02.resolve_r02_camera_specs("no-such-view")
+
+    def test_assess_entry_defaults_stage1_tolerance_for_physical_bimanual(self):
+        seen: list[list[str]] = []
+
+        def fake_assess(run_dir, argv):
+            seen.append(list(argv))
+            return "outcome"
+
+        with mock.patch("wbog.evaluation.collision_assessment.assess_with_overrides",
+                        fake_assess):
+            self.assertEqual(
+                task_registry._r02_shelf_restock_assess_entry("/tmp/run", ["--visibility"]),
+                "outcome")
+            task_registry._r02_shelf_restock_assess_entry(
+                "/tmp/run", ["--stage1-obj-disp-tol", "0.05"])
+        self.assertIn("--stage1-obj-disp-tol", seen[0])
+        self.assertEqual(seen[0][seen[0].index("--stage1-obj-disp-tol") + 1], "0.15")
+        self.assertIn("--active-arm", seen[0])
+        self.assertEqual(seen[0][seen[0].index("--active-arm") + 1], "both")
+        # 调用方显式给值时不覆盖。
+        self.assertEqual(seen[1][seen[1].index("--stage1-obj-disp-tol") + 1], "0.05")
+        self.assertEqual(seen[1].count("--stage1-obj-disp-tol"), 1)
 
     def test_task_registry_and_bimanual_assess_gripper_parts(self):
         self.assertIn("r02_shelf_restock", task_registry.registered_run_tasks())

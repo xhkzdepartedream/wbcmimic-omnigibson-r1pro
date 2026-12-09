@@ -100,7 +100,8 @@ TORSO_STIFFNESS_SCALE = 4.0
 TORSO_DAMPING_SCALE = 4.0
 TORSO_MAX_FORCE_SCALE = 2.0
 
-BASE_RADIUS_M = 0.36
+BASE_RADIUS_M = 0.40
+"""R1Pro 底盘等效圆盘半径（实测外缘半宽 0.40 m）；窄门净宽 0.862 m 仍容得下 ``0.40 + 0.02`` 的安全半径。"""
 BASE_OBSTACLE_MARGIN_M = 0.02
 PLANAR_HEIGHT_BAND_M = (0.05, 0.45)
 BASE_ACCEL_LIMIT_MPS2 = 0.36
@@ -480,6 +481,21 @@ def _surface_from_obj(obj: Any) -> SurfaceRegion:
     )
 
 
+def resolve_r02_camera_specs(camera: str) -> list[dict[str, Any]]:
+    """把 ``--camera`` 选择解析成相机规格列表。
+
+    输入:
+      · camera: 命令行机位选择；``none`` 表示完全不开相机（离线批量跑物理的最快路径）。
+    输出: ``none`` 返回空列表，其余返回单个随车审阅机位规格。
+    失败行为: 机位名未知时由 ``default_follow_camera_spec`` 抛 ``ValueError``。
+    """
+    if str(camera).strip().lower() == "none":
+        return []
+    from wbog.runtime.sim.camera_specs import default_follow_camera_spec
+
+    return [default_follow_camera_spec(camera)]
+
+
 def run_suite(
     suite: Sequence[R02Perturbation],
     *,
@@ -546,7 +562,6 @@ def run_suite(
             payload["samples"] = [item.summary() for item in samples]
         return payload
 
-    from wbog.runtime.sim.camera_specs import resolve_camera_specs
     from wbog.runtime.sim.trajectory_stepper import (
         QpRequest,
         build_safe_stack_execution_config,
@@ -556,7 +571,7 @@ def run_suite(
     os.makedirs(out_dir, exist_ok=True)
     summary_path = os.path.join(out_dir, "summary.json")
     actions, states = _slice_r02_hdf5(recording, int(start_frame), int(end_frame))
-    camera_specs = resolve_camera_specs(camera)
+    camera_specs = resolve_r02_camera_specs(camera)
 
     summary: dict[str, Any] = {
         "task": "r02_shelf_restock",
