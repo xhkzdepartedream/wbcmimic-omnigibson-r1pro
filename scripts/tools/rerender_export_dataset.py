@@ -60,6 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="只导出 visibility_assessment.json 中 passed 为真的目录")
     parser.add_argument("--require-grasp", action="store_true",
                         help="跳过 record.json 中 grasp_triggered 为假的失败目录")
+    parser.add_argument("--require-passed", action="store_true",
+                        help="跳过 record.json 中 passed 不为真的目录（适用于纯物理抓取任务）")
     parser.add_argument("--resume", action="store_true",
                         help="跳过已完整写出的同标签候选；已有部分视角时只补渲染缺失视角")
     parser.add_argument("--max-episodes", type=int, default=0,
@@ -132,12 +134,14 @@ def read_candidate(run_dir: Path) -> dict[str, Any]:
         state_width = int(np.asarray(payload["state"]).shape[1])
     wbc = record.get("wbc") or {}
     grasp = wbc.get("grasp_triggered")
+    passed = record.get("passed")
     return {
         "tag": run_dir.name,
         "dir": str(run_dir),
         "frames": frames,
         "state_width": state_width,
         "grasp_triggered": None if grasp is None else bool(grasp),
+        "passed": None if passed is None else bool(passed),
         "transition_steps": record.get("transition_steps"),
         "visibility_passed": None if not visibility else bool(visibility.get("passed")),
         "any_view_frame_ratio": visibility.get("any_view_frame_ratio"),
@@ -171,6 +175,7 @@ def filter_candidates(
     completed_tags: set[str],
     resume: bool,
     max_episodes: int = 0,
+    require_passed: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """按命令行开关筛出可导出的候选，并记录每一条的跳过原因。
 
@@ -189,6 +194,8 @@ def filter_candidates(
         reason = None
         if require_grasp and item.get("grasp_triggered") is not True:
             reason = "grasp_not_triggered"
+        elif require_passed and item.get("passed") is not True:
+            reason = "track_not_passed"
         elif filter_visibility and item.get("visibility_passed") is not True:
             reason = "visibility_not_passed"
         elif resume and item["tag"] in completed_tags:
@@ -241,7 +248,8 @@ def plan_export(args: argparse.Namespace) -> dict[str, Any]:
         candidates, require_grasp=args.require_grasp,
         filter_visibility=args.filter_visibility,
         completed_tags=satisfied, resume=args.resume,
-        max_episodes=args.max_episodes)
+        max_episodes=args.max_episodes,
+        require_passed=bool(getattr(args, "require_passed", False)))
     object_count, count_source = (0, "unknown")
     if run_dirs:
         object_count, count_source = scene_object_count_hint(run_dirs[0])
@@ -315,8 +323,11 @@ def render_candidates(
     from wbog.runtime.sim.environment import (
         build_l3_environment_config,
         create_omnigibson_session,
+        ensure_invisible_ground_plane,
         flush_render_pipeline,
         missing_object_classes,
+        missing_scene_class,
+        needs_flat_ground_plane,
         read_l3_recording_scene,
         safe_simulation_shutdown,
     )
@@ -342,17 +353,24 @@ def render_candidates(
         "skipped": list(skipped),
     }
     scene = read_l3_recording_scene(args.recording)
-    missing = missing_object_classes(scene.scene)
+    missing = dict(missing_object_classes(scene.scene))
+    missing_scene = missing_scene_class(scene.scene)
+    if missing_scene is not None:
+        missing["__scene__"] = missing_scene
+    flat_ground = needs_flat_ground_plane(scene)
+    substitute = bool(missing) or flat_ground
     config = build_l3_environment_config(
         scene,
         keep_scene_robots=True,
         camera_specs=[],
-        substitute_missing_classes=bool(missing),
+        substitute_missing_classes=substitute,
         robot_obs_modalities=["rgb"],
         robot_sensor_resolution=(int(args.width), int(args.height)))
     session = create_omnigibson_session(config)
     try:
         with safe_simulation_shutdown(session.og):
+            if flat_ground and substitute:
+                ensure_invisible_ground_plane(session.og)
             budget = validate_render_budget(
                 scene_object_count=len(session.env.scene.objects),
                 views=list(views), modalities=["rgb"],

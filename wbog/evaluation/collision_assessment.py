@@ -599,7 +599,7 @@ def _add_assess_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--box-name", default=None, help="支撑盒名，与 --object-name 同名即视为同一刚体")
     parser.add_argument("--same-body", dest="same_body", action="store_true", default=None,
                         help="显式声明目标物与支撑盒是同一刚体；缺省时按名字或轨迹位姿自动识别")
-    parser.add_argument("--active-arm", choices=("left", "right"), default=None,
+    parser.add_argument("--active-arm", choices=("left", "right", "both"), default=None,
                         help="本次执行负责抓取的手臂（决定合法夹爪白名单）；缺省按 record.json 或 right 判定")
     parser.add_argument("--stage1-obj-disp-tol", type=float, default=None,
                         help="覆盖阶段一目标物位移硬容差（米）；缺省沿用通用常量 STAGE1_OBJECT_DISP_TOL_M")
@@ -618,11 +618,14 @@ def resolve_active_gripper_parts(run_dir: str, active_arm: str | None) -> tuple[
                     raw = rec.get("active_arm")
                     if raw is None and isinstance(rec.get("wbc"), Mapping):
                         raw = rec["wbc"].get("active_arm")
-                    if isinstance(raw, str) and raw.strip().lower() in ("left", "right"):
+                    if isinstance(raw, str) and raw.strip().lower() in ("left", "right", "both"):
                         arm = raw.strip().lower()
             except (OSError, ValueError):
                 pass
-    if str(arm or "right").strip().lower() == "left":
+    resolved = str(arm or "right").strip().lower()
+    if resolved == "both":
+        return ("left_gripper", "right_gripper")
+    if resolved == "left":
         return ("left_gripper",)
     return ("right_gripper",)
 

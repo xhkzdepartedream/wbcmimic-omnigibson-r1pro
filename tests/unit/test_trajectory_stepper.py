@@ -111,7 +111,7 @@ def _targets(count: int, pose=None) -> np.ndarray:
     return np.repeat(np.stack([base, base])[None], count, axis=0)
 
 
-def _stepper(runtime, source, targets, *, config=None, solve_fn=None, step_observer=None):
+def _stepper(runtime, source, targets, *, config=None, solve_fn=None, action_fn=None, step_observer=None):
     """装配一个不需要真环境语义的 stepper。"""
     env = types.SimpleNamespace(scene=types.SimpleNamespace(
         objects=[_Object("target_obj"), _Object("box_obj", (0.0, 1.0, 0.5))],
@@ -127,7 +127,7 @@ def _stepper(runtime, source, targets, *, config=None, solve_fn=None, step_obser
         contact_probe=lambda: {"available": False, "robot_box": False,
                                "robot_object": False, "object_box": False},
         solve_fn=solve_fn or (lambda *a, **k: {"status": "SOLVED", "u": np.zeros(21)}),
-        action_fn=lambda *a, **k: np.zeros(23),
+        action_fn=action_fn or (lambda *a, **k: np.zeros(23)),
         step_observer=step_observer,
     )
     patcher.stop()

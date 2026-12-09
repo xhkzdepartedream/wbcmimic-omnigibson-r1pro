@@ -451,9 +451,11 @@ def needs_flat_ground_plane(recording: L3RecordingScene) -> bool:
     输出: 录制配置或内嵌 ``init_info`` 声明为 ``FlatFloorTraversableScene`` 时返回 True。
     失败行为: 纯字段检查，不抛异常。
     """
-    scene_cfg = recording.config.get("scene") if isinstance(recording.config, Mapping) else {}
+    raw_cfg = getattr(recording, "config", None)
+    scene_cfg = raw_cfg.get("scene") if isinstance(raw_cfg, Mapping) else {}
     scene_type = str((scene_cfg or {}).get("type") or "")
-    init_info = recording.scene.get("init_info") if isinstance(recording.scene, Mapping) else {}
+    raw_scene = getattr(recording, "scene", None)
+    init_info = raw_scene.get("init_info") if isinstance(raw_scene, Mapping) else {}
     class_name = str((init_info or {}).get("class_name") or "")
     return FLAT_FLOOR_SCENE_CLASS_NAME in (scene_type, class_name)
 

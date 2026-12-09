@@ -351,3 +351,32 @@ register_task_cli(
     run=_r06_tray_run_entry,
     assess=_r06_tray_assess_entry,
 )
+
+
+def _r02_shelf_restock_run_entry(argv: Sequence[str]) -> int:
+    """延迟导入并执行 R02 纯物理双臂整箱补货上架增广入口。"""
+    from wbog.tasks.r02_shelf_restock import main as run_main
+
+    return int(run_main(argv) or 0)
+
+
+def _r02_shelf_restock_assess_entry(run_dir: str, argv: Sequence[str]) -> AssessmentOutcome:
+    """延迟导入并执行 R02 离线碰撞判定，默认绑定双臂与主箱/货架角色名。"""
+    from wbog.evaluation.collision_assessment import assess_with_overrides
+    from wbog.tasks.r02_shelf_restock import CARTON_NAME, RACK_NAME
+
+    forwarded = list(argv)
+    if "--active-arm" not in forwarded:
+        forwarded += ["--active-arm", "both"]
+    if "--object-name" not in forwarded:
+        forwarded += ["--object-name", CARTON_NAME]
+    if "--box-name" not in forwarded:
+        forwarded += ["--box-name", RACK_NAME]
+    return assess_with_overrides(run_dir, forwarded)
+
+
+register_task_cli(
+    "r02_shelf_restock",
+    run=_r02_shelf_restock_run_entry,
+    assess=_r02_shelf_restock_assess_entry,
+)
