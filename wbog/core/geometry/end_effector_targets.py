@@ -124,6 +124,7 @@ def build_delta_profile(
     clearance_z_m: float | None = None,
     source_eef_z: Any = None,
     clearance_ramp_m: float = 0.05,
+    carry_clearance_z_m: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """构造纯平移逐帧左乘变换 D(k)：抓取段对齐新起点，搬运段平滑过渡到目标终点偏移。
 
@@ -145,6 +146,12 @@ def build_delta_profile(
       · clearance_z_m 与 source_eef_z：同时给出时按源末端高度曲线把**水平分量**乘上 0..1 引入系数
         （低于安全高度线为 0，越线后 0.05 m 内平滑到 1 并单调保持），抬升段仍走原示范安全区，
         避免低空切角碍到碍面/桌沿；垂直分量始终照旧相加。默认 None 时与旧行为位级一致。
+      · carry_clearance_z_m：可选纯世界系 ``+Z`` 搬运拱高，默认 0.0 时与旧行为逐位一致。
+        非零时叠加一条拱形净空曲线：``i <= grasp_step`` 为 0（不干扰抓取前接近与夹紧）；
+        抓取段末（两段模式取 ``pick_end_step``，否则取释放段的 1/4 位置）内按余弦平滑抬升到该值；
+        搬运中段恒为该值（让重载物理箱全程高于目标架前沿）；
+        ``place_start_step``（两段模式）到 ``release_step`` 之间余弦平滑降回 0（落槽时轻柔下放、
+        绝不在释放前把双手向上拉离箱体）；释放后恒为 0。
     输出:
       · ``(transforms, delta)``：``transforms`` 形状为 (count, 4, 4)，``delta`` 为起点纯平移刚体变换矩阵。
     失败行为: 位姿或 ``place_delta`` 形状/有限性非法、或阶段步号越界时抛 ValueError。
@@ -216,7 +223,53 @@ def build_delta_profile(
             raise ValueError("source_eef_z 长度必须等于 count")
         ramp = horizontal_offset_ramp(heights, clearance_z_m, ramp_m=clearance_ramp_m)
         transforms[:, :2, 3] *= ramp[:, None]
+    if carry_clearance_z_m != 0.0:
+        transforms[:, 2, 3] += _carry_clearance_curve(
+            count, grasp_step, release, pick_end_step, place_start_step, float(carry_clearance_z_m))
     return transforms, delta
+
+
+def _carry_clearance_curve(
+    count: int,
+    grasp_step: int,
+    release_step: int,
+    pick_end_step: int | None,
+    place_start_step: int | None,
+    amplitude_m: float,
+) -> np.ndarray:
+    """构造 ``build_delta_profile`` 的纯世界系 +Z 搬运拱高曲线。
+
+    算法与依据: 余弦平滑（``0.5 - 0.5*cos(pi*t)``）保证抬升与下放段速度连续，避免阶跃抖动；
+      抬升段结束步与下放段起始步沿用两段式走廊保护的边界，未指定时取释放段 1/4 与 3/4 位置。
+    输入: 总帧数、抓取/释放步、可选的 ``pick_end_step`` / ``place_start_step``、拱高幅值（m）。
+    输出: 形状 (count,) 的 float64 高度增量。
+    失败行为: 幅值非有限值时抛 ValueError。
+    """
+    if not np.isfinite(amplitude_m):
+        raise ValueError("carry_clearance_z_m 必须为有限值")
+    curve = np.zeros(count, dtype=np.float64)
+    span = release_step - grasp_step
+    rise_end = pick_end_step if pick_end_step is not None else grasp_step + span // 4
+    fall_start = place_start_step if place_start_step is not None else grasp_step + 3 * span // 4
+    rise_end = int(min(max(rise_end, grasp_step), release_step))
+    fall_start = int(min(max(fall_start, rise_end), release_step))
+    for index in range(count):
+        if index <= grasp_step:
+            weight = 0.0
+        elif index <= rise_end:
+            denom = max(rise_end - grasp_step, 1)
+            t = (index - grasp_step) / denom
+            weight = 0.5 - 0.5 * float(np.cos(np.pi * t))
+        elif index <= fall_start:
+            weight = 1.0
+        elif index <= release_step:
+            denom = max(release_step - fall_start, 1)
+            t = (index - fall_start) / denom
+            weight = 0.5 + 0.5 * float(np.cos(np.pi * t))
+        else:
+            weight = 0.0
+        curve[index] = weight * amplitude_m
+    return curve
 
 
 def build_candidate_targets(source_targets: np.ndarray, transforms: np.ndarray) -> np.ndarray:

@@ -83,12 +83,17 @@ DEFAULT_START_FRAME = 312
 DEFAULT_END_FRAME = 2500
 GRASP_STEP = 665
 PICK_END_STEP = 1050
-PLACE_START_STEP = 1600
+PLACE_START_STEP = 1660
 RELEASE_STEP = 1940
 PHASE_OVERRIDE = (GRASP_STEP, RELEASE_STEP)
 
-# 经 Phase 2G 实证：转向段平滑抬高 6 cm 越架沿并推深 22 cm 进绿槽全脚印区，过道零漂移。
-BASE_PLACE_ALIGNMENT_M = (0.0, 0.22, 0.06)
+# Phase 3C：1.6 kg 物理纸箱下垂约 8 cm，抓取后若沿人类低搬运高度（f=700..1640 的 mid_tgt_z=1.117 m）
+# 直行，箱底在 f≈1593 越货架前沿（y=6.33，z=0.71..0.78）时仅 0.682 m，会被架沿剥离；
+# 故叠加 0.11 m 纯世界系搬运拱高（箱底 0.682 → 0.792 m > 0.780 m），上限 1.16 m 仍远低于上层架 1.50 m。
+CARRY_CLEARANCE_Z_M = 0.11
+
+# 纯水平推深 0.24 m：消除释放前把双手向上拉离箱体的 +6 cm 过抬，把箱心稳定推进绿槽全脚印区。
+BASE_PLACE_ALIGNMENT_M = (0.0, 0.24, 0.0)
 
 CARTON_MASS_KG = 1.6
 NEIGHBOR_MASS_KG = 3.2
@@ -144,7 +149,7 @@ DRY_RUN_BASE_POSE = np.array([
 PICK_DELTAS: tuple[tuple[str, tuple[float, float, float]], ...] = (
     ("back", (-0.05, 0.0, 0.0)),
     ("left", (0.0, 0.05, 0.0)),
-    ("right", (0.0, -0.05, 0.0)),
+    ("right", (0.0, -0.03, 0.0)),
 )
 BASE_DELTAS: tuple[tuple[str, tuple[float, float, float]], ...] = (
     ("back", (-0.12, 0.0, 0.0)),
@@ -237,7 +242,7 @@ def build_r02_random_sampling_specs(
     # 主箱宽 0.54 m 略大于备货台 0.48×0.32 m，按安全质心可落区采样（half_xy=(0,0), margin_m=0）。
     cx_min = max(float(staging_surface.min_xy[0]) + 0.17, float(source_start_xy[0]) - 0.06)
     cx_max = min(float(staging_surface.max_xy[0]) - 0.17, float(source_start_xy[0]) + 0.06)
-    cy_min = max(float(staging_surface.min_xy[1]) + 0.10, float(source_start_xy[1]) - 0.05)
+    cy_min = max(float(staging_surface.min_xy[1]) + 0.10, float(source_start_xy[1]) - 0.03)
     cy_max = min(float(staging_surface.max_xy[1]) - 0.10, float(source_start_xy[1]) + 0.05)
     pick_region = SurfaceRegion(
         staging_surface.name,
@@ -538,6 +543,8 @@ def run_suite(
             "qp_config": qp_config,
             "qp_overrides": dict(DEFAULT_QP_OVERRIDES),
             "base_place_alignment_m": list(BASE_PLACE_ALIGNMENT_M),
+            "carry_clearance_z_m": CARRY_CLEARANCE_Z_M,
+            "place_start_step": PLACE_START_STEP,
             "with_baseline": bool(with_baseline),
             "tracks": [item.summary() for item in suite],
         }
@@ -582,6 +589,8 @@ def run_suite(
         "qp_config": qp_config,
         "qp_overrides": dict(DEFAULT_QP_OVERRIDES),
         "base_place_alignment_m": list(BASE_PLACE_ALIGNMENT_M),
+        "carry_clearance_z_m": CARRY_CLEARANCE_Z_M,
+        "place_start_step": PLACE_START_STEP,
         "tracks": [],
     }
 
@@ -716,6 +725,7 @@ def run_suite(
                 place_delta=eff_place,
                 pick_end_step=PICK_END_STEP,
                 place_start_step=PLACE_START_STEP,
+                carry_clearance_z_m=CARRY_CLEARANCE_Z_M,
             )
             command_targets = build_candidate_targets(source.targets, transforms)
 

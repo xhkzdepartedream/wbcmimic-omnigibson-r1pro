@@ -150,5 +150,53 @@ class CandidateTargetTests(unittest.TestCase):
         np.testing.assert_allclose(result[0, 1, :3, 3], np.array([6.0, 0.0, 0.0]))
 
 
+class CarryClearanceCurveTest(unittest.TestCase):
+    """``carry_clearance_z_m`` 搬运拱高：默认零、中段恒定、入槽单调降回。"""
+
+    COUNT = 240
+    GRASP = 40
+    RELEASE = 200
+
+    def _profile(self, **kwargs) -> np.ndarray:
+        from wbog.core.geometry.end_effector_targets import build_delta_profile
+
+        pose = np.eye(4)
+        transforms, _ = build_delta_profile(
+            pose, pose, self.GRASP, self.RELEASE, self.COUNT, **kwargs)
+        return transforms[:, 2, 3]
+
+    def test_default_zero_matches_legacy_bitwise(self):
+        """默认 0.0 时竖直分量逐位为零（与旧行为一致）。"""
+        z = self._profile(pick_end_step=90, place_start_step=150)
+        np.testing.assert_allclose(z, np.zeros(self.COUNT), atol=0.0)
+
+    def test_arch_plateau_and_descent(self):
+        """抓前 0、抓取段抬升、搬运中段恒为幅值、入槽段单调降回 0。"""
+        z = self._profile(
+            pick_end_step=90, place_start_step=150, carry_clearance_z_m=0.11)
+        amplitude = 0.11
+        np.testing.assert_allclose(z[: self.GRASP + 1], np.zeros(self.GRASP + 1), atol=0.0)
+        self.assertAlmostEqual(float(z[90]), amplitude, places=12)
+        np.testing.assert_allclose(z[90:151], np.full(151 - 90, amplitude), atol=1e-12)
+        self.assertAlmostEqual(float(z[150]), amplitude, places=12)
+        self.assertLess(float(z[175]), amplitude)
+        self.assertGreater(float(z[175]), 0.0)
+        np.testing.assert_allclose(z[self.RELEASE:], np.zeros(self.COUNT - self.RELEASE), atol=0.0)
+        self.assertTrue(np.all(np.diff(z[150: self.RELEASE + 1]) <= 1e-12))
+        self.assertLessEqual(float(z.max()), amplitude + 1e-12)
+
+    def test_arch_defaults_to_quarter_boundaries(self):
+        """未给两段边界时按释放段 1/4 与 3/4 抬升与下放。"""
+        z = self._profile(carry_clearance_z_m=0.2)
+        span = self.RELEASE - self.GRASP
+        rise_end = self.GRASP + span // 4
+        fall_start = self.GRASP + 3 * span // 4
+        self.assertAlmostEqual(float(z[rise_end]), 0.2, places=12)
+        self.assertAlmostEqual(float(z[fall_start]), 0.2, places=12)
+        self.assertAlmostEqual(float(z[fall_start - 1]), 0.2, places=12)
+        self.assertLess(float(z[(fall_start + self.RELEASE) // 2]), 0.2)
+        np.testing.assert_allclose(z[self.RELEASE:], np.zeros(self.COUNT - self.RELEASE), atol=0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
