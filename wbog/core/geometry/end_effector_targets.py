@@ -119,6 +119,8 @@ def build_delta_profile(
     count: int,
     *,
     place_delta: Any = None,
+    pick_end_step: int | None = None,
+    place_start_step: int | None = None,
     clearance_z_m: float | None = None,
     source_eef_z: Any = None,
     clearance_ramp_m: float = 0.05,
@@ -131,10 +133,15 @@ def build_delta_profile(
       · 默认 ``place_delta=None`` 时终点偏移为零向量（与旧单端偏移位级一致）；传入 3 维平移向量或 4x4 位姿矩阵时，
         搬运段 ``(grasp_step, release_step]`` 按三次 Hermite 曲线 ``3t² - 2t³`` 从起点增量平滑过渡到 ``place_delta``，
         释放后保持 ``place_delta`` 以便在新落点撤手。
+      · 可选两段式走廊保护：指定 ``pick_end_step`` 时起点增量在 ``(grasp_step, pick_end_step]``
+        提前平滑归零；指定 ``place_start_step`` 时终点增量仅在 ``(place_start_step, release_step]``
+        平滑引入，使中段窄过道搬运严格沿原示范中心线行进而不偏蹭两侧障碍。
     输入:
       · source_pose / candidate_pose: 形状为 (4, 4) 的源与候选物体世界位姿。
       · grasp_step: 抓取步；release_step: 释放步（None 时回落末帧）；count: 总帧数。
       · place_delta: 可选终点平移偏移（长度 3 向量或 4x4 矩阵的平移列），单位 m。
+      · pick_end_step: 起点偏移归零步（None 时同 ``release_step``，与旧行为逐位一致）。
+      · place_start_step: 终点偏移引入起点步（None 时同 ``grasp_step``，与旧行为逐位一致）。
       · clearance_z_m 与 source_eef_z：同时给出时按源末端高度曲线把**水平分量**乘上 0..1 引入系数
         （低于安全高度线为 0，越线后 0.05 m 内平滑到 1 并单调保持），抬升段仍走原示范安全区，
         避免低空切角碍到碍面/桌沿；垂直分量始终照旧相加。默认 None 时与旧行为位级一致。
@@ -166,15 +173,41 @@ def build_delta_profile(
     release = count - 1 if release_step is None else int(release_step)
     if not grasp_step < release < count:
         raise ValueError("release_step 必须晚于 grasp_step 且不越界")
+    pick_end = release if pick_end_step is None else int(pick_end_step)
+    place_start = grasp_step if place_start_step is None else int(place_start_step)
+    if not grasp_step < pick_end <= release:
+        raise ValueError("pick_end_step 必须满足 grasp_step < pick_end_step <= release_step")
+    if not grasp_step <= place_start < release:
+        raise ValueError("place_start_step 必须满足 grasp_step <= place_start_step < release_step")
     transforms = np.repeat(np.eye(4)[None], count, axis=0)
-    transforms[:grasp_step + 1, :3, 3] = translation
-    span = release - grasp_step
-    for index in range(grasp_step + 1, release + 1):
-        t = (index - grasp_step) / span
-        smooth = t * t * (3.0 - 2.0 * t)
-        transforms[index, :3, 3] = (1.0 - smooth) * translation + smooth * end_translation
-    if release + 1 < count:
-        transforms[release + 1:, :3, 3] = end_translation
+    if pick_end == release and place_start == grasp_step:
+        transforms[:grasp_step + 1, :3, 3] = translation
+        span = release - grasp_step
+        for index in range(grasp_step + 1, release + 1):
+            t = (index - grasp_step) / span
+            smooth = t * t * (3.0 - 2.0 * t)
+            transforms[index, :3, 3] = (1.0 - smooth) * translation + smooth * end_translation
+        if release + 1 < count:
+            transforms[release + 1:, :3, 3] = end_translation
+    else:
+        pick_span = pick_end - grasp_step
+        place_span = release - place_start
+        for index in range(count):
+            if index <= grasp_step:
+                w_pick = 1.0
+            elif index <= pick_end:
+                tp = (index - grasp_step) / pick_span
+                w_pick = 1.0 - tp * tp * (3.0 - 2.0 * tp)
+            else:
+                w_pick = 0.0
+            if index <= place_start:
+                w_place = 0.0
+            elif index <= release:
+                tq = (index - place_start) / place_span
+                w_place = tq * tq * (3.0 - 2.0 * tq)
+            else:
+                w_place = 1.0
+            transforms[index, :3, 3] = w_pick * translation + w_place * end_translation
     if clearance_z_m is not None:
         if source_eef_z is None:
             raise ValueError("给出 clearance_z_m 时必须同时给出 source_eef_z")

@@ -191,6 +191,23 @@ class MultiCandidateSelectionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             screen(geometry, source_path, log=lambda *args: None, min_spacing=-0.01)
 
+    def test_build_delta_profile_corridor_window_preserves_mid_centerline(self):
+        from wbog.core.geometry.end_effector_targets import build_delta_profile
+
+        src = np.eye(4)
+        cand = np.eye(4)
+        cand[:3, 3] = [0.05, -0.04, 0.0]
+        place = np.array([0.0, 0.22, 0.06])
+        transforms, _ = build_delta_profile(
+            src, cand, grasp_step=10, release_step=40, count=50,
+            place_delta=place, pick_end_step=20, place_start_step=30)
+        np.testing.assert_allclose(transforms[0, :3, 3], [0.05, -0.04, 0.0])
+        np.testing.assert_allclose(transforms[10, :3, 3], [0.05, -0.04, 0.0])
+        # 中段走廊 (20..30) 严格归零，不把起终点偏移带入窄过道
+        np.testing.assert_allclose(transforms[20:31, :3, 3], 0.0, atol=1e-12)
+        np.testing.assert_allclose(transforms[40, :3, 3], place)
+        np.testing.assert_allclose(transforms[49, :3, 3], place)
+
 
 if __name__ == "__main__":
     unittest.main()
