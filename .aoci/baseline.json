@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-09T10:47:48Z",
+  "updated_at": "2026-12-09T11:40:09Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "9b9cf7766d2415345e3a6481085dbf49b4762e01ab24542a914ea0677f177cdb",
-      "size": 28739,
-      "normalized_sha256": "9b9cf7766d2415345e3a6481085dbf49b4762e01ab24542a914ea0677f177cdb"
+      "sha256": "6b6772531fe3af11f43d5980011a12bd0dad3123b5b20aef05a2af08935301b3",
+      "size": 28783,
+      "normalized_sha256": "6b6772531fe3af11f43d5980011a12bd0dad3123b5b20aef05a2af08935301b3"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -179,9 +179,9 @@
     },
     "scripts/tools/rerender_export_dataset.py": {
       "role": "index",
-      "sha256": "405e960758346b1a6ecf5b457ce61d2a8b422ff2c245cd14b835694ceba71ea1",
-      "size": 24121,
-      "normalized_sha256": "405e960758346b1a6ecf5b457ce61d2a8b422ff2c245cd14b835694ceba71ea1"
+      "sha256": "71ff128cfba0f66b94fddbbf1b0e54756542a5775e5c400b2843ede775aeea64",
+      "size": 27775,
+      "normalized_sha256": "71ff128cfba0f66b94fddbbf1b0e54756542a5775e5c400b2843ede775aeea64"
     },
     "scripts/tools/summarize_run.py": {
       "role": "index",
@@ -563,9 +563,9 @@
     },
     "wbog/data/storage/vla_dataset_export.py": {
       "role": "index",
-      "sha256": "a7ac787319873fdf06a89a737eb21d64deeffacdd8627d1601d7a69ed3962db7",
-      "size": 28132,
-      "normalized_sha256": "a7ac787319873fdf06a89a737eb21d64deeffacdd8627d1601d7a69ed3962db7"
+      "sha256": "f4ea0ec82799e07fd85ab13698c02ce33b029ad643b0c162ad5cec03bcaaee66",
+      "size": 30890,
+      "normalized_sha256": "f4ea0ec82799e07fd85ab13698c02ce33b029ad643b0c162ad5cec03bcaaee66"
     },
     "wbog/evaluation/__init__.py": {
       "role": "index",
@@ -1265,9 +1265,9 @@
     },
     "wbog/tasks/r02_shelf_restock.py": {
       "role": "index",
-      "sha256": "125acae803b2b6267f43a731cad0a61a2df6dc8ec58e6c99c2187629cefec48c",
-      "size": 41939,
-      "normalized_sha256": "125acae803b2b6267f43a731cad0a61a2df6dc8ec58e6c99c2187629cefec48c"
+      "sha256": "c4513bc6501dd9104da3b616f6fbc01d0da28a5223165d528361b6535f16da63",
+      "size": 42205,
+      "normalized_sha256": "c4513bc6501dd9104da3b616f6fbc01d0da28a5223165d528361b6535f16da63"
     },
     "wbog/tasks/r05_dishwasher.py": {
       "role": "index",

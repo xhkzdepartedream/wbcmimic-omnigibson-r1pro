@@ -707,5 +707,125 @@ class SimStatesArtifactTest(unittest.TestCase):
         self.assertEqual(payload["state_size"].tolist(), [3, 5])
 
 
+class BlackFrameGateTest(unittest.TestCase):
+    """``inspect_vla_hdf5`` 的逐帧黑帧率门禁：超标必须判不通过并给出原因。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = str(Path(self._tmp.name) / "vla.hdf5")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _write(self, tag: str, frames: list[np.ndarray]) -> None:
+        """按给定帧序列写一条 demo（帧值由调用方决定，便于构造黑帧）。"""
+        write_vla_demo_hdf5(
+            self.path, source_tag=tag,
+            actions=np.zeros((len(frames), 23), dtype=np.float32),
+            q21=np.zeros((len(frames), 21)),
+            states=np.ones((len(frames), 8), dtype=np.float32),
+            state_sizes=np.full(len(frames), 8),
+            obs_rgb_by_view={"head": frames},
+            metadata={"note": "synthetic"})
+
+    def test_clean_episode_reports_zero_black_and_passes(self):
+        """全亮帧：黑帧数 0、黑帧率 0、无 issue、整体 passed。"""
+        self._write("clean", [np.full((4, 5, 3), 9, dtype=np.uint8) for _ in range(4)])
+        report = inspect_vla_hdf5(self.path)
+        view = report["episodes"][0]["views"]["head"]
+        self.assertEqual(view["black_frames"], 0)
+        self.assertEqual(view["black_frame_ratio"], 0.0)
+        self.assertTrue(view["black_ok"])
+        self.assertTrue(report["episodes"][0]["black_ok"])
+        self.assertEqual(report["issues"], [])
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["black_frame_ratio_max"], 0.0)
+
+    def test_black_frame_ratio_above_threshold_fails_with_reason(self):
+        """4 帧里有 1 帧整幅为 0（25% > 2%）：判不通过，原因写明黑帧率与阈值。"""
+        frames = [np.full((4, 5, 3), 9, dtype=np.uint8) for _ in range(3)]
+        frames.insert(1, np.zeros((4, 5, 3), dtype=np.uint8))
+        self._write("dirty", frames)
+        report = inspect_vla_hdf5(self.path)
+        view = report["episodes"][0]["views"]["head"]
+        self.assertEqual(view["black_frames"], 1)
+        self.assertAlmostEqual(view["black_frame_ratio"], 0.25, places=6)
+        self.assertFalse(view["black_ok"])
+        self.assertFalse(report["episodes"][0]["black_ok"])
+        self.assertFalse(report["passed"])
+        self.assertAlmostEqual(report["black_frame_ratio_max"], 0.25, places=6)
+        self.assertTrue(any("黑帧率" in issue and "0.250" in issue for issue in report["issues"]))
+
+    def test_threshold_is_configurable(self):
+        """把阈值放宽到 0.30 后同一份数据即可通过，证明门禁由参数而非硬编码决定。"""
+        frames = [np.full((4, 5, 3), 9, dtype=np.uint8) for _ in range(3)]
+        frames.insert(0, np.zeros((4, 5, 3), dtype=np.uint8))
+        self._write("dirty", frames)
+        report = inspect_vla_hdf5(self.path, max_black_frame_ratio=0.30)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["issues"], [])
+        self.assertAlmostEqual(report["max_black_frame_ratio"], 0.30, places=6)
+
+
+class BlackFrameRetryTest(unittest.TestCase):
+    """``capture_views_with_black_retry``：近黑帧重渲重读，正常帧零额外开销。"""
+
+    @staticmethod
+    def _sanitize(frame: np.ndarray) -> np.ndarray:
+        return np.asarray(frame)
+
+    def test_normal_frame_needs_no_extra_render(self):
+        """首读即亮：重渲 0 次、残余黑帧 0。"""
+        renders: list[int] = []
+        frames, retried, residual = exporter.capture_views_with_black_retry(
+            lambda: renders.append(1),
+            lambda view: np.full((4, 5, 3), 8, dtype=np.uint8),
+            ["head", "left_wrist"],
+            sanitize=self._sanitize)
+        self.assertEqual(renders, [])
+        self.assertEqual(retried, 0)
+        self.assertEqual(residual, 0)
+        self.assertEqual(sorted(frames), ["head", "left_wrist"])
+
+    def test_black_frame_triggers_single_rerender(self):
+        """首读整幅为 0：重渲 1 次后拿到有效帧，残余黑帧 0。"""
+        state = {"n": 0, "renders": 0}
+
+        def render() -> None:
+            state["renders"] += 1
+            state["n"] += 1
+
+        def read(view: str) -> np.ndarray:
+            value = 0 if state["n"] == 0 else 7
+            return np.full((4, 5, 3), value, dtype=np.uint8)
+
+        frames, retried, residual = exporter.capture_views_with_black_retry(
+            render, read, ["head"], sanitize=self._sanitize)
+        self.assertEqual(state["renders"], 1)
+        self.assertEqual(retried, 1)
+        self.assertEqual(residual, 0)
+        self.assertEqual(int(frames["head"].mean()), 7)
+
+    def test_persistent_black_frame_stops_after_retry_budget(self):
+        """一直黑也不无限重试：用满预算后如实返回残余黑帧数。"""
+        renders: list[int] = []
+        frames, retried, residual = exporter.capture_views_with_black_retry(
+            lambda: renders.append(1),
+            lambda view: np.zeros((4, 5, 3), dtype=np.uint8),
+            ["head", "right_wrist"],
+            sanitize=self._sanitize, retries=2)
+        self.assertEqual(len(renders), 2)
+        self.assertEqual(retried, 2)
+        self.assertEqual(residual, 2)
+        self.assertEqual(int(frames["head"].mean()), 0)
+
+    def test_negative_retries_rejected(self):
+        """``retries`` 为负说明调用方逻辑有误，直接报错而不是静默按 0 处理。"""
+        with self.assertRaises(ValueError):
+            exporter.capture_views_with_black_retry(
+                lambda: None, lambda view: np.zeros((2, 2, 3), dtype=np.uint8),
+                ["head"], sanitize=self._sanitize, retries=-1)
+
+
 if __name__ == "__main__":
     unittest.main()

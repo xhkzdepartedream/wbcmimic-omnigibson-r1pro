@@ -34,6 +34,12 @@ MAX_SINGLE_PASS_PRODUCTS_WITH_LARGE_SCENE = 3
 LARGE_SCENE_OBJECT_COUNT = 150
 """超过该物体数即视为「大场景」，单遍不得同时挂 >= 3 路渲染产品。"""
 
+BLACK_FRAME_PIXEL_MEAN = 1.0
+"""单帧整幅像素均值不超过该值即判为近黑帧（Isaac Sim 跳帧未就绪时整幅为 0）。"""
+
+MAX_BLACK_FRAME_RATIO = 0.02
+"""单视角黑帧率上限：超过即判导出不通过（实测 stride 跳帧会产出 13%..16% 黑帧）。"""
+
 
 class RenderBudgetError(ValueError):
     """渲染预算超出 D3 实测硬件边界时抛出（绝不静默降级）。"""
@@ -400,11 +406,33 @@ def write_vla_demo_hdf5(
     return str(path)
 
 
-def inspect_vla_hdf5(hdf5_path: str | Path) -> dict[str, Any]:
-    """离线质检导出文件：完成标记、帧数对齐与各视角像素统计。
+def black_frame_flags(frames: np.ndarray, *, black_mean: float = BLACK_FRAME_PIXEL_MEAN) -> np.ndarray:
+    """逐帧判定近黑帧，返回长度 ``T`` 的布尔数组。
 
-    输入: hdf5_path: 导出 HDF5 路径。
-    输出: 含 ``format``/``n_episodes``/逐条 demo 明细/``issues`` 列表的字典。
+    输入:
+      · frames: ``(T, H, W, 3)`` 的 RGB 帧栈；
+      · black_mean: 单帧整幅均值不超过该值即视为近黑。
+    输出: 布尔数组，``True`` 表示该帧近黑（整幅均值 <= ``black_mean``）。
+    失败行为: ``frames`` 不是 4 维时抛 ``ValueError``。
+    """
+    array = np.asarray(frames)
+    if array.ndim != 4:
+        raise ValueError(f"frames 必须是 (T,H,W,3)，收到 {array.shape}")
+    per_frame = array.reshape(array.shape[0], -1).astype(np.float64).mean(axis=1)
+    return per_frame <= float(black_mean)
+
+
+def inspect_vla_hdf5(hdf5_path: str | Path, *,
+                     max_black_frame_ratio: float = MAX_BLACK_FRAME_RATIO,
+                     black_mean: float = BLACK_FRAME_PIXEL_MEAN) -> dict[str, Any]:
+    """离线质检导出文件：完成标记、帧数对齐、各视角像素统计与逐帧黑帧率。
+
+    输入:
+      · hdf5_path: 导出 HDF5 路径；
+      · max_black_frame_ratio: 单视角黑帧率上限，超过即写入 ``issues`` 并判不通过；
+      · black_mean: 单帧整幅均值不超过该值即视为近黑帧。
+    输出: 含 ``format``/``n_episodes``/``passed``/``max_black_frame_ratio``/逐条 demo 明细/
+      ``issues`` 列表的字典；每条 demo 与每个视角都带 ``black_frames`` 与 ``black_frame_ratio``。
     失败行为: 文件不存在或不是合法 HDF5 时异常原样抛出。
     """
     path = Path(hdf5_path)
@@ -413,11 +441,14 @@ def inspect_vla_hdf5(hdf5_path: str | Path) -> dict[str, Any]:
     h5py = _h5py()
     issues: list[str] = []
     episodes: list[dict[str, Any]] = []
+    black_ratio_max = 0.0
     with h5py.File(path, "r") as handle:
         data = handle.get("data")
         if data is None:
             return {"path": str(path), "format": None, "n_episodes": 0,
-                    "episodes": [], "issues": ["缺少 data 组"]}
+                    "episodes": [], "issues": ["缺少 data 组"],
+                    "passed": False, "max_black_frame_ratio": float(max_black_frame_ratio),
+                    "black_frame_ratio_max": 0.0}
         format_name = data.attrs.get("format")
         for name in sorted(str(item) for item in data):
             if not name.startswith("demo_"):
@@ -471,7 +502,20 @@ def inspect_vla_hdf5(hdf5_path: str | Path) -> dict[str, Any]:
                     view_entry["pixel_nonzero_fraction"] = float(np.count_nonzero(array) / array.size)
                     view_entry["per_frame_mean"] = [float(item) for item in array.reshape(
                         array.shape[0], -1).mean(axis=1)]
+                    black_flags = black_frame_flags(array, black_mean=float(black_mean))
+                    black_count = int(black_flags.sum())
+                    black_ratio = black_count / max(1, int(array.shape[0]))
+                    view_entry["black_frames"] = black_count
+                    view_entry["black_frame_ratio"] = black_ratio
+                    view_entry["black_ok"] = black_ratio <= float(max_black_frame_ratio)
+                    black_ratio_max = max(black_ratio_max, black_ratio)
+                    if not view_entry["black_ok"]:
+                        issues.append(
+                            f"{name}: {key} 黑帧率 {black_ratio:.3f} 超过上限 "
+                            f"{float(max_black_frame_ratio):.3f}（{black_count}/{int(array.shape[0])} 帧近黑）")
                 entry["views"][view] = view_entry
+            entry["black_ok"] = all(bool(item.get("black_ok", True))
+                                    for item in entry["views"].values())
             episodes.append(entry)
     return {
         "path": str(path),
@@ -479,6 +523,9 @@ def inspect_vla_hdf5(hdf5_path: str | Path) -> dict[str, Any]:
         "n_episodes": len(episodes),
         "episodes": episodes,
         "issues": issues,
+        "passed": not issues,
+        "max_black_frame_ratio": float(max_black_frame_ratio),
+        "black_frame_ratio_max": black_ratio_max,
     }
 
 

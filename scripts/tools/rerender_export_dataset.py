@@ -23,7 +23,9 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
+
+import numpy as np
 
 from wbog.core.contracts.r1pro_triview import VIEW_NAMES
 
@@ -34,6 +36,12 @@ RECORD_FILENAME = "record.json"
 RUN_SUMMARY_FILENAME = "run_summary.json"
 MANIFEST_FILENAME = "export_manifest.json"
 PREVIEW_FILENAME = "vla_preview_grid.png"
+
+BLACK_FRAME_PIXEL_MEAN = 1.0
+"""单帧整幅均值不超过该值即视为近黑帧（与 ``inspect_vla_hdf5`` 的判据一致）。"""
+
+MAX_BLACK_FRAME_RETRIES = 3
+"""近黑帧最多重渲次数：实测跳帧黑帧重渲一次即可拿到有效帧，三次是安全余量。"""
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -290,6 +298,59 @@ def _sensor_rgb(sensor: Any) -> Any:
     return payload
 
 
+def capture_views_with_black_retry(
+    render: Any,
+    read_view: Any,
+    views: Sequence[str],
+    *,
+    sanitize: Any,
+    retries: int = MAX_BLACK_FRAME_RETRIES,
+    black_mean: float = BLACK_FRAME_PIXEL_MEAN,
+) -> tuple[dict[str, Any], int, int]:
+    """读取当前帧的各视角 RGB，遇近黑帧时重渲重读（最多 ``retries`` 次）。
+
+    算法与依据:
+      · Isaac Sim 在 ``load_state`` 后跳帧（stride > 1）时，``OgnSdRenderProductCamera`` 偶发
+        ``cannot read data from Fabric``，整幅返回 0；实测 stride=10 时 13%..16% 帧全黑。
+        重渲一次即可拿到有效帧，而正常帧不该付任何额外开销；
+      · 先读一次（调用方已负责首帧 ``flush_render_pipeline`` 或前置 ``og.sim.render()``），
+        只有当任一视角整幅均值 <= ``black_mean`` 时才再 ``render()`` 并重读，最多 ``retries`` 次；
+      · 重试仍黑就如实返回，交由调用方统计残余黑帧，不伪造像素。
+    输入:
+      · render: 无参回调（通常为 ``og.sim.render``）；
+      · read_view: 接受视角名、返回该相机原始 RGB 的回调；
+      · views: 需要的视角名序列；
+      · sanitize: 帧清洗回调（``sanitize_rgb_frame`` 的偏函数）；
+      · retries: 最多重渲次数（0 表示不重试）；``black_mean``: 近黑判据。
+    输出: ``(frames, retried, residual_black)``；``retried`` 为实际额外重渲次数，
+      ``residual_black`` 为最终仍近黑的视角数。
+    失败行为: ``retries`` 为负时抛 ``ValueError``；``read_view``/``sanitize`` 的异常原样抛出。
+    """
+    if int(retries) < 0:
+        raise ValueError("retries 不能为负")
+    names = [str(view) for view in views]
+
+    def _read() -> dict[str, Any]:
+        return {view: sanitize(read_view(view)) for view in names}
+
+    frames = _read()
+    retried = 0
+    while retried < int(retries) and _black_views(frames, black_mean=black_mean) > 0:
+        render()
+        retried += 1
+        frames = _read()
+    return frames, retried, _black_views(frames, black_mean=black_mean)
+
+
+def _black_views(frames: Mapping[str, Any], *, black_mean: float) -> int:
+    """统计一批视角帧里整幅均值 <= ``black_mean`` 的视角数。"""
+    count = 0
+    for frame in frames.values():
+        if float(np.asarray(frame).reshape(-1).astype(np.float64).mean()) <= float(black_mean):
+            count += 1
+    return count
+
+
 def render_candidates(
     args: argparse.Namespace,
     selected: Sequence[dict[str, Any]],
@@ -405,6 +466,8 @@ def render_candidates(
                         q21 = np.asarray(payload["q21"])
                     indices = list(range(0, int(states.shape[0]), stride))
                     frames_by_view: dict[str, list[Any]] = {view: [] for view in missing}
+                    retried_frames = 0
+                    residual_black_frames = 0
                     for position, index in enumerate(indices):
                         flat = states[index][:int(sizes[index])]
                         session.og.sim.load_state(
@@ -414,10 +477,16 @@ def render_candidates(
                             flush_render_pipeline(session.og, passes=3)
                         else:
                             session.og.sim.render()
+                        frames, retried, residual_black = capture_views_with_black_retry(
+                            session.og.sim.render,
+                            lambda view: _sensor_rgb(bindings[view][1]),
+                            missing,
+                            sanitize=lambda frame: sanitize_rgb_frame(
+                                frame, expected_hw=(int(args.height), int(args.width))))
+                        retried_frames += int(retried)
+                        residual_black_frames += int(residual_black)
                         for view in missing:
-                            frames_by_view[view].append(sanitize_rgb_frame(
-                                _sensor_rgb(bindings[view][1]),
-                                expected_hw=(int(args.height), int(args.width))))
+                            frames_by_view[view].append(frames[view])
                     write_vla_demo_hdf5(
                         out_path,
                         source_tag=tag,
@@ -437,6 +506,8 @@ def render_candidates(
                         "source_frames": int(states.shape[0]),
                         "merged_into_existing": bool(present),
                         "rendered_views": list(missing),
+                        "retried_frames": retried_frames,
+                        "residual_black_frames": residual_black_frames,
                         "seconds": round(time.time() - started, 2),
                     })
                 except Exception as error:  # noqa: BLE001 - 单轨失败不拖垮整批
@@ -445,6 +516,10 @@ def render_candidates(
                 # 每处理完一轨就落盘：中断后仍能看到已成功/已失败的轨。
                 atomic_write_json(manifest_path, manifest)
             manifest["inspection"] = inspect_vla_hdf5(out_path) if out_path.is_file() else None
+            if manifest["inspection"] is not None:
+                manifest["inspection_passed"] = bool(manifest["inspection"].get("passed"))
+                manifest["black_frame_ratio_max"] = float(
+                    manifest["inspection"].get("black_frame_ratio_max") or 0.0)
             if out_path.is_file():
                 preview_text = str(getattr(args, "preview_out", "") or "").strip()
                 preview_path = (Path(preview_text) if preview_text

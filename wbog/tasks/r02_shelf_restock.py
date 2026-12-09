@@ -271,12 +271,14 @@ def build_r02_random_sampling_specs(
         float(staging_surface.rest_z),
         margin_m=0.0,
     )
+    # 落点窗口收紧到已验证包络（fp=1.0 且无顶架/无撞邻箱）：x ∈ [8.42, 8.48]、y ∈ [6.63, 6.70]。
+    # 实测放宽到 x 8.38 / y 6.76 时，place_delta 的横向偏心会把箱推向左邻再弹到右架外（随机批 4/4 失败）。
     place_region = SurfaceRegion(
         slot_surface.name,
-        (max(float(slot_surface.min_xy[0]) + 0.26, 8.38),
+        (max(float(slot_surface.min_xy[0]) + 0.26, 8.42),
          max(float(slot_surface.min_xy[1]) + 0.27, 6.63)),
         (min(float(slot_surface.max_xy[0]) - 0.20, 8.48),
-         min(float(slot_surface.max_xy[1]) - 0.32, 6.76)),
+         min(float(slot_surface.max_xy[1]) - 0.32, 6.70)),
         float(slot_surface.rest_z),
         margin_m=0.0,
     )
