@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -73,6 +74,101 @@ SAFE_STACK_WINDOW = ((0, 10**6),)
 """安全栈豁免时间窗（全域）：豁免在整个轨迹生效，与旧任务层 ``FULL_WINDOW`` 等价。"""
 
 
+class BaseVelocitySmoother:
+    """两级 S 曲线底盘速度平滑器（各向同性加减速限幅 + 转角圆滑低通）。
+
+    算法与依据:
+      · 一级梯形限幅分别约束 2D 线速度增量（``accel`` / ``decel``，按向量范数各向同性限幅）
+        与偏航角速度增量（``turn_accel`` / ``turn_decel``），消除 R1Pro 高重心全向底盘在
+        低底盘权重下的 1G 阶跃加减速启停与共振翻覆；
+      · 二级一阶低通（``tau_s``）对梯形输出做凸组合圆角平滑，零超调并在收敛后贴合稳态速度；
+      · 任一上限设为 ``None`` 时该轴直通，不强加额外约束。
+    输入: accel/decel（m/s²）、turn_accel/turn_decel（rad/s²）、tau_s（s）。
+    输出: ``step(desired, dt)`` 返回平滑后的 3 维底盘速度 ``(vx, vy, wz)``。
+    失败行为: 负上限或负 ``tau_s`` 在构造期抛 ``ValueError``。
+    """
+
+    def __init__(
+        self,
+        *,
+        accel_mps2: float | None = 0.36,
+        decel_mps2: float | None = None,
+        yaw_accel_rps2: float | None = 0.70,
+        yaw_decel_rps2: float | None = None,
+        tau_s: float = 0.08,
+    ) -> None:
+        if accel_mps2 is not None and float(accel_mps2) <= 0.0:
+            raise ValueError(f"accel_mps2 需为正数或 None，收到 {accel_mps2}")
+        if decel_mps2 is not None and float(decel_mps2) <= 0.0:
+            raise ValueError(f"decel_mps2 需为正数或 None，收到 {decel_mps2}")
+        if yaw_accel_rps2 is not None and float(yaw_accel_rps2) <= 0.0:
+            raise ValueError(f"yaw_accel_rps2 需为正数或 None，收到 {yaw_accel_rps2}")
+        if yaw_decel_rps2 is not None and float(yaw_decel_rps2) <= 0.0:
+            raise ValueError(f"yaw_decel_rps2 需为正数或 None，收到 {yaw_decel_rps2}")
+        if float(tau_s) < 0.0:
+            raise ValueError(f"tau_s 需为非负数，收到 {tau_s}")
+        self.accel = None if accel_mps2 is None else float(accel_mps2)
+        self.decel = (
+            None if self.accel is None
+            else (1.25 * self.accel if decel_mps2 is None else float(decel_mps2))
+        )
+        self.yaw_accel = None if yaw_accel_rps2 is None else float(yaw_accel_rps2)
+        self.yaw_decel = (
+            None if self.yaw_accel is None
+            else (1.25 * self.yaw_accel if yaw_decel_rps2 is None else float(yaw_decel_rps2))
+        )
+        self.tau_s = float(tau_s)
+        self.trap = [0.0, 0.0, 0.0]
+        self.out = [0.0, 0.0, 0.0]
+
+    def reset(self) -> None:
+        """清空平滑器内部梯形与输出状态。"""
+        self.trap = [0.0, 0.0, 0.0]
+        self.out = [0.0, 0.0, 0.0]
+
+    def step(self, desired: Sequence[float], dt: float) -> tuple[float, float, float]:
+        """推进单步平滑，返回 ``(vx, vy, wz)``。"""
+        step_dt = max(0.0, min(float(dt), 0.1))
+        if step_dt <= 0.0:
+            return (self.out[0], self.out[1], self.out[2])
+        dx, dy, dw = float(desired[0]), float(desired[1]), float(desired[2])
+        tx, ty, tw = self.trap
+        if self.accel is None:
+            tx, ty = dx, dy
+        else:
+            cur_lin = math.hypot(tx, ty)
+            des_lin = math.hypot(dx, dy)
+            braking_lin = (des_lin < cur_lin - 1e-9) or ((tx * dx + ty * dy) < -1e-9)
+            lim_lin = (self.decel if braking_lin else self.accel) * step_dt
+            ex, ey = dx - tx, dy - ty
+            err_lin = math.hypot(ex, ey)
+            if err_lin <= lim_lin:
+                tx, ty = dx, dy
+            else:
+                scale = lim_lin / err_lin
+                tx += ex * scale
+                ty += ey * scale
+        if self.yaw_accel is None:
+            tw = dw
+        else:
+            braking_w = (abs(dw) < abs(tw) - 1e-9) or ((tw * dw) < -1e-9)
+            lim_w = (self.yaw_decel if braking_w else self.yaw_accel) * step_dt
+            ew = dw - tw
+            if abs(ew) <= lim_w:
+                tw = dw
+            else:
+                tw += math.copysign(lim_w, ew)
+        self.trap = [tx, ty, tw]
+        alpha = 1.0 if self.tau_s <= 1e-6 else (1.0 - math.exp(-step_dt / self.tau_s))
+        des = (dx, dy, dw)
+        for idx in range(3):
+            val = self.out[idx] + alpha * (self.trap[idx] - self.out[idx])
+            if abs(self.trap[idx] - des[idx]) < 1e-9 and abs(val - des[idx]) < 1e-3:
+                val = des[idx]
+            self.out[idx] = val
+        return (self.out[0], self.out[1], self.out[2])
+
+
 @dataclass
 class ExecutionConfig:
     """一次轨迹执行的开关集合；默认值与旧 ``run_controller_trajectory`` 逐项一致。
@@ -105,6 +201,12 @@ class ExecutionConfig:
     gate_wait_steps: int = 0
     position_tol_m: float = DEFAULT_POSITION_TOL_M
     rotation_tol_rad: float = DEFAULT_ROTATION_TOL_RAD
+    base_accel_limit_mps2: float | None = None
+    base_decel_limit_mps2: float | None = None
+    base_yaw_accel_limit_rps2: float | None = None
+    base_yaw_decel_limit_rps2: float | None = None
+    base_smooth_tau_s: float = 0.0
+    max_base_tilt_abort_deg: float | None = None
     qp_bundle: QpConfigBundle | None = None
 
     @property
@@ -139,6 +241,12 @@ def build_safe_stack_execution_config(
     base_radius_m: float = 0.4,
     base_obstacle_margin_m: float = 0.03,
     planar_height_band_m: Sequence[float] | None = None,
+    base_accel_limit_mps2: float | None = None,
+    base_decel_limit_mps2: float | None = None,
+    base_yaw_accel_limit_rps2: float | None = None,
+    base_yaw_decel_limit_rps2: float | None = None,
+    base_smooth_tau_s: float = 0.0,
+    max_base_tilt_abort_deg: float | None = None,
     qp_config_label: str | None = None,
     min_top_z_m: float | None = 0.05,
 ) -> tuple[ExecutionConfig, dict[str, Any]]:
@@ -207,6 +315,12 @@ def build_safe_stack_execution_config(
         arm_obstacle_exempt=exempt,
         gate_steps=gate_steps_for(source),
         gate_wait_steps=int(gate_wait_steps),
+        base_accel_limit_mps2=base_accel_limit_mps2,
+        base_decel_limit_mps2=base_decel_limit_mps2,
+        base_yaw_accel_limit_rps2=base_yaw_accel_limit_rps2,
+        base_yaw_decel_limit_rps2=base_yaw_decel_limit_rps2,
+        base_smooth_tau_s=float(base_smooth_tau_s),
+        max_base_tilt_abort_deg=max_base_tilt_abort_deg,
         qp_bundle=qp_bundle,
     )
     summary = {
@@ -465,6 +579,21 @@ class TrajectoryStepper:
                 spheres = ()
             self.exempt_spec[str(name)] = (windows, spheres)
         self.posture_reference: np.ndarray | None = None
+        smoother_on = (
+            self.config.base_accel_limit_mps2 is not None
+            or self.config.base_yaw_accel_limit_rps2 is not None
+            or float(self.config.base_smooth_tau_s) > 0.0
+        )
+        self.base_smoother: BaseVelocitySmoother | None = (
+            BaseVelocitySmoother(
+                accel_mps2=self.config.base_accel_limit_mps2,
+                decel_mps2=self.config.base_decel_limit_mps2,
+                yaw_accel_rps2=self.config.base_yaw_accel_limit_rps2,
+                yaw_decel_rps2=self.config.base_yaw_decel_limit_rps2,
+                tau_s=self.config.base_smooth_tau_s,
+            )
+            if smoother_on else None
+        )
         self.executed = 0
         self.failure: str | None = None
         self.failure_message: str | None = None
@@ -600,6 +729,16 @@ class TrajectoryStepper:
             self.step_observer(len(self.buffers["source_index"]), reading)
         state = capture_robot_state(runtime=self.runtime, reading=reading,
                                     include_relative_eef=False)
+        if config.max_base_tilt_abort_deg is not None:
+            tilt_deg = float(np.rad2deg(np.arccos(
+                np.clip(float(state.base_pose_world[2, 2]), -1.0, 1.0))))
+            if tilt_deg > float(config.max_base_tilt_abort_deg):
+                self.failure = "BASE_TILT_EXCEEDED"
+                self.failure_message = (
+                    f"base_tilt_deg={tilt_deg:.2f} > {float(config.max_base_tilt_abort_deg):.2f} "
+                    f"at step={self.executed} source_index={source_index}"
+                )
+                return None
         q21 = self.runtime.q21(reading)
         if self.posture_reference is None:
             self.posture_reference = np.asarray(q21, dtype=float).copy()
@@ -641,8 +780,12 @@ class TrajectoryStepper:
         self.buffers["arm_obstacle_active"].append(spatial_rows)
         self.buffers["q21"].append(q21)
         commands = {arm: float(gripper_values[i]) for i, arm in enumerate(ARMS)}
+        u_cmd = solution["u"]
+        if self.base_smoother is not None:
+            u_cmd = np.asarray(u_cmd, dtype=np.float64).copy()
+            u_cmd[:3] = self.base_smoother.step(u_cmd[:3], config.control_dt)
         action = self.action_fn(
-            state, solution["u"], self.runtime.controller_contract, config.control_dt,
+            state, u_cmd, self.runtime.controller_contract, config.control_dt,
             commands)
         self.buffers["action"].append(np.asarray(action, dtype=np.float32).reshape(-1))
         # 状态必须在 ``act`` 之前取样：写盘的是「本步动作施加时的状态」，
@@ -1071,6 +1214,7 @@ def run_controller_trajectory(
 
 
 __all__ = [
+    "BaseVelocitySmoother",
     "DEFAULT_POSITION_TOL_M",
     "DEFAULT_ROTATION_TOL_RAD",
     "ExecutionConfig",

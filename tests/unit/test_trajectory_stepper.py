@@ -505,6 +505,61 @@ class SafeStackConfigTest(unittest.TestCase):
         self.assertTrue(any(n.startswith("left_") for n in names))
         self.assertTrue(any(n.startswith("right_") for n in names))
 
+    def test_base_velocity_smoother_caps_step_jerk_without_overshoot(self):
+        smoother = stepper_mod.BaseVelocitySmoother(
+            accel_mps2=0.36, decel_mps2=0.45, yaw_accel_rps2=0.70, yaw_decel_rps2=0.90,
+            tau_s=0.08)
+        dt = 1.0 / 30.0
+        vx, vy, wz = smoother.step((0.35, -0.35, 0.80), dt)
+        self.assertLessEqual(np.hypot(vx, vy), 0.36 * dt + 1e-9)
+        self.assertLessEqual(abs(wz), 0.70 * dt + 1e-9)
+        for _ in range(90):
+            vx, vy, wz = smoother.step((0.18, 0.0, 0.0), dt)
+            self.assertLessEqual(vx, 0.18 + 1e-9)
+        self.assertAlmostEqual(vx, 0.18, places=3)
+        self.assertAlmostEqual(vy, 0.0, places=3)
+        self.assertAlmostEqual(wz, 0.0, places=3)
+
+    def test_stepper_base_smoother_opt_in_and_tilt_abort(self):
+        captured: list[np.ndarray] = []
+
+        def fake_solve(*_args, **_kwargs):
+            u = np.zeros(21)
+            u[:3] = [0.35, -0.35, 0.80]
+            return {"status": "SOLVED", "u": u}
+
+        def fake_action(_state, u, *_args, **_kwargs):
+            captured.append(np.asarray(u, dtype=float).copy())
+            return np.zeros(23, dtype=np.float32)
+
+        runtime = _Runtime()
+        stepper, patcher = _stepper(
+            runtime, _Source([[1.0, 1.0]] * 2), _targets(2),
+            config=ExecutionConfig(
+                wait_steps=0, base_accel_limit_mps2=0.36,
+                base_yaw_accel_limit_rps2=0.70, base_smooth_tau_s=0.08),
+            solve_fn=fake_solve, action_fn=fake_action)
+        with patcher:
+            record = stepper.run_sequence()
+        self.assertIsNone(record["failure"])
+        self.assertLess(np.hypot(captured[0][0], captured[0][1]), 0.02)
+        self.assertLess(abs(captured[0][2]), 0.03)
+
+        tilted = np.eye(4)
+        tilted[1, 1] = np.cos(np.deg2rad(45.0))
+        tilted[1, 2] = -np.sin(np.deg2rad(45.0))
+        tilted[2, 1] = np.sin(np.deg2rad(45.0))
+        tilted[2, 2] = np.cos(np.deg2rad(45.0))
+        runtime_tilt = _Runtime()
+        runtime_tilt.base_pose = tilted
+        stepper_tilt, patcher_tilt = _stepper(
+            runtime_tilt, _Source([[1.0, 1.0]] * 3), _targets(3),
+            config=ExecutionConfig(wait_steps=0, max_base_tilt_abort_deg=30.0))
+        with patcher_tilt:
+            record_tilt = stepper_tilt.run_sequence()
+        self.assertEqual(record_tilt["failure"], "BASE_TILT_EXCEEDED")
+        self.assertEqual(record_tilt["executed_actions"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
