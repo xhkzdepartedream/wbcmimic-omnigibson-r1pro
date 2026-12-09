@@ -90,6 +90,18 @@ PHASE_OVERRIDE = (GRASP_STEP, RELEASE_STEP)
 # 纯水平推深 0.24 m：消除释放前把双手向上拉离箱体的 +6 cm 过抬，把箱心稳定推进绿槽全脚印区。
 BASE_PLACE_ALIGNMENT_M = (0.0, 0.24, 0.0)
 
+# 对称 6 关键帧“居中抓取-高位过沿-轻柔落槽”曲线（叠加在走廊偏移之上，纯竖直）。
+# 主箱 z 范围 0.580..0.944 m、几何中心 0.762 m、重心 0.716 m；原始抓点 L_z=0.85..0.886、
+# R_z=0.90..0.944 几乎捏在顶棱上，故先下沉 9 cm 捏箱壁正中，抬起后箱底 0.80 m 稳越 0.780 m 前沿。
+R02_GRASP_SETTLE_KEYFRAMES: tuple[tuple[int, tuple[float, float, float]], ...] = (
+    (0, (0.0, 0.0, 0.0)),
+    (250, (0.0, 0.0, -0.09)),
+    (GRASP_STEP, (0.0, 0.0, -0.09)),
+    (800, (0.0, 0.0, 0.0)),
+    (PLACE_START_STEP, (0.0, 0.0, 0.0)),
+    (RELEASE_STEP, (0.0, 0.0, -0.08)),
+)
+
 CARTON_MASS_KG = 1.6
 NEIGHBOR_MASS_KG = 3.2
 GRIPPER_STATIC_FRICTION = 10.0
@@ -103,9 +115,15 @@ TORSO_MAX_FORCE_SCALE = 2.0
 ARM_DRIVE_JOINTS = tuple(
     f"{side}_arm_joint{index}" for side in ("left", "right") for index in range(1, 8))
 """R1Pro 双臂 14 个关节名（``left_arm_joint1..7`` 与 ``right_arm_joint1..7``）。"""
-ARM_STIFFNESS_SCALE = 3.0
-ARM_DAMPING_SCALE = 3.0
-ARM_MAX_FORCE_SCALE = 2.0
+ARM_STIFFNESS_SCALE = 2.0
+ARM_DAMPING_SCALE = 2.0
+ARM_MAX_FORCE_SCALE = 1.5
+"""双臂温和带载档：只抵消 PD 下垂，避免过刚把左右手微差灌进箱体。"""
+
+def _keyframe_summary() -> list[list[float]]:
+    """把关键帧曲线压成 ``[[step, dx, dy, dz], ...]``，供 summary/dry-run 回读。"""
+    return [[float(step), float(delta[0]), float(delta[1]), float(delta[2])]
+            for step, delta in R02_GRASP_SETTLE_KEYFRAMES]
 
 BASE_RADIUS_M = 0.40
 """R1Pro 底盘等效圆盘半径（实测外缘半宽 0.40 m）；窄门净宽 0.862 m 仍容得下 ``0.40 + 0.02`` 的安全半径。"""
@@ -552,6 +570,7 @@ def run_suite(
             "qp_overrides": dict(DEFAULT_QP_OVERRIDES),
             "base_place_alignment_m": list(BASE_PLACE_ALIGNMENT_M),
             "place_start_step": PLACE_START_STEP,
+            "grasp_settle_keyframes": _keyframe_summary(),
             "with_baseline": bool(with_baseline),
             "tracks": [item.summary() for item in suite],
         }
@@ -597,6 +616,7 @@ def run_suite(
         "qp_overrides": dict(DEFAULT_QP_OVERRIDES),
         "base_place_alignment_m": list(BASE_PLACE_ALIGNMENT_M),
         "place_start_step": PLACE_START_STEP,
+        "grasp_settle_keyframes": _keyframe_summary(),
         "tracks": [],
     }
 
@@ -731,6 +751,7 @@ def run_suite(
                 place_delta=eff_place,
                 pick_end_step=PICK_END_STEP,
                 place_start_step=PLACE_START_STEP,
+                offset_keyframes=R02_GRASP_SETTLE_KEYFRAMES,
             )
             command_targets = build_candidate_targets(source.targets, transforms)
 
