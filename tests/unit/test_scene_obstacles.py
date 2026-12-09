@@ -9,17 +9,23 @@ import unittest
 
 import numpy as np
 
-from wbog.runtime.sim.scene_probe import aabb_min_max, extract_planar_obstacles
+from wbog.runtime.sim.scene_probe import (
+    aabb_min_max,
+    extract_planar_obstacles,
+    extract_spatial_obstacles,
+)
 
 
 class _Obj:
     """假场景对象：只提供 AABB、类别与固定基座标记。"""
 
-    def __init__(self, name, low, high, *, fixed_base=True, category="object", aabb=None):
+    def __init__(self, name, low, high, *, fixed_base=True, category="object",
+                 aabb=None, visual_only=False):
         """按 AABB 下上界构造对象；aabb 参数可覆盖原始 AABB 值。"""
         self.name = name
         self.fixed_base = fixed_base
         self.category = category
+        self.visual_only = visual_only
         self.aabb = np.array(list(low) + list(high), dtype=float) if aabb is None else aabb
 
 
@@ -110,6 +116,30 @@ class ExtractPlanarObstaclesTests(unittest.TestCase):
         obstacle = result["obstacles"][0]
         self.assertEqual(obstacle.min_xy, (4.1, -0.7))
         self.assertEqual(obstacle.max_xy, (4.6, 0.2))
+
+    def test_visual_only_objects_are_skipped_in_planar_and_spatial(self):
+        """仅视觉标记（如槽位贴片）无物理碰撞体，二维与三维障碍提取均自动跳过。"""
+        env = _Env([
+            _Obj("slot_marker", (5.2, -0.2, 0.78), (5.6, 0.2, 0.79), visual_only=True),
+            _Obj("rack_lower", (5.2, -0.2, 0.09), (5.6, 0.2, 0.15)),
+        ])
+        planar = extract_planar_obstacles(env, robot=_Robot())
+        spatial = extract_spatial_obstacles(env, robot=_Robot())
+        self.assertEqual([item.name for item in planar["obstacles"]], ["rack_lower"])
+        self.assertEqual([item.name for item in spatial["obstacles"]], ["rack_lower"])
+        self.assertEqual(planar["counts"]["skipped_visual_only"], 1)
+        self.assertEqual(spatial["counts"]["skipped_visual_only"], 1)
+
+    def test_custom_height_band_excludes_cantilever_tabletop(self):
+        """窄底盘高度带只保留落地底座，自动排除悬挑高台面。"""
+        env = _Env([
+            _Obj("pedestal", (4.5, 5.45, 0.0), (4.8, 5.54, 0.52)),
+            _Obj("tabletop", (4.41, 5.47, 0.52), (4.89, 5.79, 0.58)),
+        ])
+        result = extract_planar_obstacles(
+            env, robot=_Robot(position=(3.85, 5.63, 0.0)), height_band_m=(0.05, 0.45))
+        self.assertEqual([item.name for item in result["obstacles"]], ["pedestal"])
+        self.assertEqual(result["height_band_m"], [0.05, 0.45])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-09T07:21:50Z",
+  "updated_at": "2026-12-09T07:43:05Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "534511817a631c20d30a5deda99194c32b6e6531fee15a9bd48c732245c1cd89",
-      "size": 27839,
-      "normalized_sha256": "534511817a631c20d30a5deda99194c32b6e6531fee15a9bd48c732245c1cd89"
+      "sha256": "80c19005755888ad2fea1a91c7e33c710206838cf29dd9a16344b225297aca0f",
+      "size": 27891,
+      "normalized_sha256": "80c19005755888ad2fea1a91c7e33c710206838cf29dd9a16344b225297aca0f"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -941,9 +941,9 @@
     },
     "wbog/runtime/sim/scene_probe.py": {
       "role": "index",
-      "sha256": "28de456e41af6068377a53e000084da062eac092f8824b4d92e27ec5efe0f5ef",
-      "size": 48665,
-      "normalized_sha256": "28de456e41af6068377a53e000084da062eac092f8824b4d92e27ec5efe0f5ef"
+      "sha256": "4bb09ed5085d1d3aa6e414e4f863e22235beeb50f0487b377cb9bba06a4c6d49",
+      "size": 49235,
+      "normalized_sha256": "4bb09ed5085d1d3aa6e414e4f863e22235beeb50f0487b377cb9bba06a4c6d49"
     },
     "wbog/runtime/sim/trajectory_source.py": {
       "role": "index",
@@ -953,9 +953,9 @@
     },
     "wbog/runtime/sim/trajectory_stepper.py": {
       "role": "index",
-      "sha256": "4c28d600d6bb42d191901fa9fbdc20c54d0a4e2f8f40df241aba433841fc4c05",
-      "size": 52562,
-      "normalized_sha256": "4c28d600d6bb42d191901fa9fbdc20c54d0a4e2f8f40df241aba433841fc4c05"
+      "sha256": "25180876d4f4c7b34aa3aa236d0373763279a639c6efdf639a2e2e5b27185e85",
+      "size": 52884,
+      "normalized_sha256": "25180876d4f4c7b34aa3aa236d0373763279a639c6efdf639a2e2e5b27185e85"
     },
     "wbog/sim/__init__.py": {
       "role": "index",

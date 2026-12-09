@@ -557,11 +557,15 @@ def extract_planar_obstacles(
     skipped_dynamic: list[str] = []
     skipped_by_name: list[str] = []
     skipped_band: list[str] = []
+    skipped_visual_only: list[str] = []
     for obj in env.scene.objects:
         name = str(getattr(obj, "name", ""))
         if not name or name == robot_name or name in excluded:
             if name:
                 skipped_by_name.append(name)
+            continue
+        if bool(getattr(obj, "visual_only", False)):
+            skipped_visual_only.append(name)
             continue
         if str(getattr(obj, "category", "")).lower() in excluded_categories:
             continue
@@ -600,11 +604,13 @@ def extract_planar_obstacles(
             "skipped_dynamic": len(skipped_dynamic),
             "skipped_by_name": len(skipped_by_name),
             "skipped_band": len(skipped_band),
+            "skipped_visual_only": len(skipped_visual_only),
         },
         "skipped_enclosing_objects": skipped_enclosing,
         "skipped_dynamic_objects": skipped_dynamic[:20],
         "skipped_by_name": skipped_by_name[:20],
         "skipped_band_objects": skipped_band[:20],
+        "skipped_visual_only_objects": skipped_visual_only[:20],
     }
 
 
@@ -651,12 +657,16 @@ def extract_spatial_obstacles(
     skipped_low: list[str] = []
     skipped_large: list[str] = []
     skipped_far: list[str] = []
+    skipped_visual_only: list[str] = []
     for obj in getattr(getattr(env, "scene", None), "objects", []) or []:
         name = str(getattr(obj, "name", "") or "")
         if not name or name == robot_name:
             continue
         if name in excluded:
             skipped_by_name.append(name)
+            continue
+        if bool(getattr(obj, "visual_only", False)):
+            skipped_visual_only.append(name)
             continue
         category = str(getattr(obj, "category", "") or "").lower()
         if category in excluded_categories:
@@ -699,6 +709,7 @@ def extract_spatial_obstacles(
             "skipped_low": len(skipped_low),
             "skipped_large": len(skipped_large),
             "skipped_far": len(skipped_far),
+            "skipped_visual_only": len(skipped_visual_only),
         },
         "skipped_enclosing_objects": skipped_enclosing[:20],
         "skipped_dynamic_objects": skipped_dynamic[:20],
@@ -706,6 +717,7 @@ def extract_spatial_obstacles(
         "skipped_large_objects": skipped_large[:20],
         "skipped_far_objects": skipped_far[:20],
         "skipped_low_objects": skipped_low[:20],
+        "skipped_visual_only_objects": skipped_visual_only[:20],
     }
 
 

@@ -138,6 +138,7 @@ def build_safe_stack_execution_config(
     gate_wait_steps: int = 30,
     base_radius_m: float = 0.4,
     base_obstacle_margin_m: float = 0.03,
+    planar_height_band_m: Sequence[float] | None = None,
     qp_config_label: str | None = None,
     min_top_z_m: float | None = 0.05,
 ) -> tuple[ExecutionConfig, dict[str, Any]]:
@@ -161,8 +162,13 @@ def build_safe_stack_execution_config(
     失败行为: 障碍提取失败或球体规格缺字段时异常原样抛出。
     """
     robot = env.scene.robots[0]
-    planar = extract_planar_obstacles(
-        env, robot=robot, exclude_names=tuple(planar_exclude))
+    planar_kwargs: dict[str, Any] = {
+        "robot": robot,
+        "exclude_names": tuple(planar_exclude),
+    }
+    if planar_height_band_m is not None:
+        planar_kwargs["height_band_m"] = tuple(float(v) for v in planar_height_band_m)
+    planar = extract_planar_obstacles(env, **planar_kwargs)
     spatial = extract_spatial_obstacles(
         env, robot=robot, exclude_names=tuple(spatial_exclude),
         fixed_only=False, min_top_z_m=min_top_z_m)
@@ -205,6 +211,7 @@ def build_safe_stack_execution_config(
     )
     summary = {
         "planar_count": len(planar["obstacles"]),
+        "planar_height_band_m": list(planar["height_band_m"]),
         "spatial_count": len(spatial["obstacles"]),
         "spheres": [str(spec["name"]) for spec in spheres],
         "skipped_links": sorted(set(skipped)),
