@@ -150,52 +150,84 @@ class CandidateTargetTests(unittest.TestCase):
         np.testing.assert_allclose(result[0, 1, :3, 3], np.array([6.0, 0.0, 0.0]))
 
 
-class CarryClearanceCurveTest(unittest.TestCase):
-    """``carry_clearance_z_m`` 搬运拱高：默认零、中段恒定、入槽单调降回。"""
+class PiecewiseOffsetProfileTest(unittest.TestCase):
+    """``piecewise_offset_profile``：端点保持、余弦平滑、严格校验。"""
+
+    COUNT = 240
+
+    def _profile(self, keyframes):
+        from wbog.core.geometry.end_effector_targets import piecewise_offset_profile
+
+        return piecewise_offset_profile(keyframes, self.COUNT)
+
+    def test_holds_end_values_and_smooths_between_keyframes(self):
+        """首帧前恒取首值、末帧后恒取末值，相邻关键帧之间余弦单调过渡。"""
+        profile = self._profile([
+            (40, (0.0, 0.0, 0.0)),
+            (90, (0.0, 0.0, 0.11)),
+            (150, (0.0, 0.0, 0.11)),
+            (200, (0.0, 0.0, 0.0)),
+        ])
+        np.testing.assert_allclose(profile[: 41], np.zeros((41, 3)), atol=0.0)
+        np.testing.assert_allclose(profile[90:151, 2], np.full(61, 0.11), atol=1e-12)
+        np.testing.assert_allclose(profile[200:], np.zeros((self.COUNT - 200, 3)), atol=0.0)
+        self.assertAlmostEqual(float(profile[65, 2]), 0.055, places=12)
+        self.assertTrue(np.all(np.diff(profile[40:91, 2]) >= -1e-12))
+        self.assertTrue(np.all(np.diff(profile[150:201, 2]) <= 1e-12))
+        self.assertLessEqual(float(profile[:, 2].max()), 0.11 + 1e-12)
+
+    def test_holds_before_first_and_after_last_keyframe(self):
+        """关键帧不覆盖首末时，区间外取端点值而非零。"""
+        profile = self._profile([(50, (1.0, 2.0, 3.0)), (60, (1.0, 2.0, 4.0))])
+        np.testing.assert_allclose(profile[: 51], np.repeat([[1.0, 2.0, 3.0]], 51, axis=0), atol=0.0)
+        np.testing.assert_allclose(profile[60:], np.repeat([[1.0, 2.0, 4.0]], 180, axis=0), atol=0.0)
+        self.assertTrue(np.all(np.diff(profile[:, 2]) >= -1e-12))
+
+    def test_rejects_invalid_keyframes(self):
+        """空序列、步号非严格递增或越界、偏置维度错误时抛 ValueError。"""
+        with self.assertRaises(ValueError):
+            self._profile([])
+        with self.assertRaises(ValueError):
+            self._profile([(10, (0.0, 0.0, 0.0)), (10, (0.0, 0.0, 1.0))])
+        with self.assertRaises(ValueError):
+            self._profile([(self.COUNT, (0.0, 0.0, 1.0))])
+        with self.assertRaises(ValueError):
+            self._profile([(-1, (0.0, 0.0, 1.0))])
+        with self.assertRaises(ValueError):
+            self._profile([(10, (0.0, 1.0))])
+        with self.assertRaises(ValueError):
+            self._profile([(10, (0.0, 0.0, float("nan")))])
+
+
+class OffsetKeyframesDeltaProfileTest(unittest.TestCase):
+    """``build_delta_profile(offset_keyframes=...)`` 在既有走廊偏移上叠加分段偏置。"""
 
     COUNT = 240
     GRASP = 40
     RELEASE = 200
 
-    def _profile(self, **kwargs) -> np.ndarray:
+    def _transforms(self, **kwargs) -> np.ndarray:
         from wbog.core.geometry.end_effector_targets import build_delta_profile
 
         pose = np.eye(4)
         transforms, _ = build_delta_profile(
             pose, pose, self.GRASP, self.RELEASE, self.COUNT, **kwargs)
-        return transforms[:, 2, 3]
+        return transforms
 
-    def test_default_zero_matches_legacy_bitwise(self):
-        """默认 0.0 时竖直分量逐位为零（与旧行为一致）。"""
-        z = self._profile(pick_end_step=90, place_start_step=150)
-        np.testing.assert_allclose(z, np.zeros(self.COUNT), atol=0.0)
+    def test_adds_profile_on_top_of_corridor_offsets(self):
+        """关键帧偏置与两段走廊偏移相加，且默认 None 时逐位为旧行为。"""
+        from wbog.core.geometry.end_effector_targets import piecewise_offset_profile
 
-    def test_arch_plateau_and_descent(self):
-        """抓前 0、抓取段抬升、搬运中段恒为幅值、入槽段单调降回 0。"""
-        z = self._profile(
-            pick_end_step=90, place_start_step=150, carry_clearance_z_m=0.11)
-        amplitude = 0.11
-        np.testing.assert_allclose(z[: self.GRASP + 1], np.zeros(self.GRASP + 1), atol=0.0)
-        self.assertAlmostEqual(float(z[90]), amplitude, places=12)
-        np.testing.assert_allclose(z[90:151], np.full(151 - 90, amplitude), atol=1e-12)
-        self.assertAlmostEqual(float(z[150]), amplitude, places=12)
-        self.assertLess(float(z[175]), amplitude)
-        self.assertGreater(float(z[175]), 0.0)
-        np.testing.assert_allclose(z[self.RELEASE:], np.zeros(self.COUNT - self.RELEASE), atol=0.0)
-        self.assertTrue(np.all(np.diff(z[150: self.RELEASE + 1]) <= 1e-12))
-        self.assertLessEqual(float(z.max()), amplitude + 1e-12)
-
-    def test_arch_defaults_to_quarter_boundaries(self):
-        """未给两段边界时按释放段 1/4 与 3/4 抬升与下放。"""
-        z = self._profile(carry_clearance_z_m=0.2)
-        span = self.RELEASE - self.GRASP
-        rise_end = self.GRASP + span // 4
-        fall_start = self.GRASP + 3 * span // 4
-        self.assertAlmostEqual(float(z[rise_end]), 0.2, places=12)
-        self.assertAlmostEqual(float(z[fall_start]), 0.2, places=12)
-        self.assertAlmostEqual(float(z[fall_start - 1]), 0.2, places=12)
-        self.assertLess(float(z[(fall_start + self.RELEASE) // 2]), 0.2)
-        np.testing.assert_allclose(z[self.RELEASE:], np.zeros(self.COUNT - self.RELEASE), atol=0.0)
+        baseline = self._transforms(
+            place_delta=(0.0, 0.24, 0.0), pick_end_step=90, place_start_step=150)
+        keyframes = [(90, (0.0, 0.0, 0.0)), (150, (0.0, 0.0, 0.12))]
+        combined = self._transforms(
+            place_delta=(0.0, 0.24, 0.0), pick_end_step=90, place_start_step=150,
+            offset_keyframes=keyframes)
+        expected = baseline[:, :3, 3] + piecewise_offset_profile(keyframes, self.COUNT)
+        np.testing.assert_allclose(combined[:, :3, 3], expected, atol=1e-12)
+        self.assertAlmostEqual(float(combined[200, 2, 3]), 0.12, places=12)
+        np.testing.assert_allclose(combined[0, :3, 3], baseline[0, :3, 3], atol=0.0)
 
 
 if __name__ == "__main__":

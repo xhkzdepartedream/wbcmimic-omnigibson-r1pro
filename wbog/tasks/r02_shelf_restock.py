@@ -87,11 +87,6 @@ PLACE_START_STEP = 1660
 RELEASE_STEP = 1940
 PHASE_OVERRIDE = (GRASP_STEP, RELEASE_STEP)
 
-# Phase 3C：1.6 kg 物理纸箱下垂约 8 cm，抓取后若沿人类低搬运高度（f=700..1640 的 mid_tgt_z=1.117 m）
-# 直行，箱底在 f≈1593 越货架前沿（y=6.33，z=0.71..0.78）时仅 0.682 m，会被架沿剥离；
-# 故叠加 0.11 m 纯世界系搬运拱高（箱底 0.682 → 0.792 m > 0.780 m），上限 1.16 m 仍远低于上层架 1.50 m。
-CARRY_CLEARANCE_Z_M = 0.11
-
 # 纯水平推深 0.24 m：消除释放前把双手向上拉离箱体的 +6 cm 过抬，把箱心稳定推进绿槽全脚印区。
 BASE_PLACE_ALIGNMENT_M = (0.0, 0.24, 0.0)
 
@@ -104,6 +99,13 @@ TORSO_DRIVE_JOINTS = ("torso_joint1",)
 TORSO_STIFFNESS_SCALE = 4.0
 TORSO_DAMPING_SCALE = 4.0
 TORSO_MAX_FORCE_SCALE = 2.0
+
+ARM_DRIVE_JOINTS = tuple(
+    f"{side}_arm_joint{index}" for side in ("left", "right") for index in range(1, 8))
+"""R1Pro 双臂 14 个关节名（``left_arm_joint1..7`` 与 ``right_arm_joint1..7``）。"""
+ARM_STIFFNESS_SCALE = 3.0
+ARM_DAMPING_SCALE = 3.0
+ARM_MAX_FORCE_SCALE = 2.0
 
 BASE_RADIUS_M = 0.40
 """R1Pro 底盘等效圆盘半径（实测外缘半宽 0.40 m）；窄门净宽 0.862 m 仍容得下 ``0.40 + 0.02`` 的安全半径。"""
@@ -402,7 +404,7 @@ def evaluate_r02_placement(
 
 
 def apply_r02_physics(og: Any, env: Any, robot: Any) -> dict[str, Any]:
-    """对已建会话注入全部 R02 已验证物理参数（质量、锁盖、物理夹爪高摩擦、躯干加强驱动）。"""
+    """对已建会话注入全部 R02 已验证物理参数（质量、锁盖、物理夹爪高摩擦、躯干与双臂加强驱动）。"""
     carton = scene_object_by_name(env, CARTON_NAME)
     n_left = scene_object_by_name(env, NEIGHBOR_LEFT_NAME)
     n_right = scene_object_by_name(env, NEIGHBOR_RIGHT_NAME)
@@ -424,6 +426,12 @@ def apply_r02_physics(og: Any, env: Any, robot: Any) -> dict[str, Any]:
         stiffness_scale=TORSO_STIFFNESS_SCALE,
         damping_scale=TORSO_DAMPING_SCALE,
         max_force_scale=TORSO_MAX_FORCE_SCALE,
+    )
+    report["arm_drive"] = scale_robot_joint_drives(
+        robot, ARM_DRIVE_JOINTS,
+        stiffness_scale=ARM_STIFFNESS_SCALE,
+        damping_scale=ARM_DAMPING_SCALE,
+        max_force_scale=ARM_MAX_FORCE_SCALE,
     )
     return report
 
@@ -543,7 +551,6 @@ def run_suite(
             "qp_config": qp_config,
             "qp_overrides": dict(DEFAULT_QP_OVERRIDES),
             "base_place_alignment_m": list(BASE_PLACE_ALIGNMENT_M),
-            "carry_clearance_z_m": CARRY_CLEARANCE_Z_M,
             "place_start_step": PLACE_START_STEP,
             "with_baseline": bool(with_baseline),
             "tracks": [item.summary() for item in suite],
@@ -589,7 +596,6 @@ def run_suite(
         "qp_config": qp_config,
         "qp_overrides": dict(DEFAULT_QP_OVERRIDES),
         "base_place_alignment_m": list(BASE_PLACE_ALIGNMENT_M),
-        "carry_clearance_z_m": CARRY_CLEARANCE_Z_M,
         "place_start_step": PLACE_START_STEP,
         "tracks": [],
     }
@@ -725,7 +731,6 @@ def run_suite(
                 place_delta=eff_place,
                 pick_end_step=PICK_END_STEP,
                 place_start_step=PLACE_START_STEP,
-                carry_clearance_z_m=CARRY_CLEARANCE_Z_M,
             )
             command_targets = build_candidate_targets(source.targets, transforms)
 

@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+from typing import Sequence
+
 import numpy as np
 
 from .rigid_transforms import as_pose_series, pose_inverse
@@ -111,6 +113,56 @@ def horizontal_offset_ramp(heights, clearance_z_m, *, ramp_m=0.05):
     return np.maximum.accumulate(smooth)
 
 
+def piecewise_offset_profile(
+    keyframes: Sequence[tuple[int, Sequence[float]]],
+    count: int,
+) -> np.ndarray:
+    """把有序关键帧偏置插值成逐帧 ``(count, 3)`` 平移偏置曲线。
+
+    算法与依据: 相邻关键帧之间用余弦平滑 ``0.5 - 0.5*cos(pi*t)`` 插值，端点处速度为零，
+      避免阶跃抖动；首关键帧之前恒取首帧值、末关键帧之后恒取末帧值，从而既能表达
+      「抓取前不介入、搬运中恒定、释放前归零」，也能表达任意多段的接近/搬运/入槽偏置。
+    输入:
+      · keyframes: 有序 ``(step, delta_xyz)`` 序列，步号严格递增且落在 ``[0, count)`` 内。
+      · count: 总帧数。
+    输出: 形状 (count, 3) 的 float64 平移偏置曲线。
+    失败行为: 关键帧为空、步号越界或非严格递增、偏置不是长度 3 的有限向量、``count`` 非正时抛 ValueError。
+    """
+    if count <= 0:
+        raise ValueError("count 必须为正整数")
+    steps: list[int] = []
+    offsets: list[np.ndarray] = []
+    for item in keyframes:
+        if len(item) != 2:
+            raise ValueError("关键帧必须为 (step, delta_xyz) 二元组")
+        step, delta = item
+        step = int(step)
+        offset = np.asarray(delta, dtype=np.float64).reshape(-1)
+        if offset.shape != (3,):
+            raise ValueError("关键帧偏置必须是长度 3 的平移向量")
+        if not np.all(np.isfinite(offset)):
+            raise ValueError("关键帧偏置必须为有限值")
+        if not 0 <= step < count:
+            raise ValueError(f"关键帧步号越界: {step} 不在 [0, {count}) 内")
+        if steps and step <= steps[-1]:
+            raise ValueError("关键帧步号必须严格递增")
+        steps.append(step)
+        offsets.append(offset)
+    if not steps:
+        raise ValueError("keyframes 至少需要一个关键帧")
+    profile = np.repeat(offsets[0][None], count, axis=0)
+    for index in range(len(steps) - 1):
+        start, end = steps[index], steps[index + 1]
+        span = end - start
+        for frame in range(start + 1, end):
+            t = (frame - start) / span
+            weight = 0.5 - 0.5 * float(np.cos(np.pi * t))
+            profile[frame] = offsets[index] + weight * (offsets[index + 1] - offsets[index])
+        profile[end] = offsets[index + 1]
+    profile[steps[-1]:] = offsets[-1]
+    return profile
+
+
 def build_delta_profile(
     source_pose: np.ndarray,
     candidate_pose: np.ndarray,
@@ -124,7 +176,7 @@ def build_delta_profile(
     clearance_z_m: float | None = None,
     source_eef_z: Any = None,
     clearance_ramp_m: float = 0.05,
-    carry_clearance_z_m: float = 0.0,
+    offset_keyframes: Sequence[tuple[int, Sequence[float]]] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """构造纯平移逐帧左乘变换 D(k)：抓取段对齐新起点，搬运段平滑过渡到目标终点偏移。
 
@@ -146,12 +198,9 @@ def build_delta_profile(
       · clearance_z_m 与 source_eef_z：同时给出时按源末端高度曲线把**水平分量**乘上 0..1 引入系数
         （低于安全高度线为 0，越线后 0.05 m 内平滑到 1 并单调保持），抬升段仍走原示范安全区，
         避免低空切角碍到碍面/桌沿；垂直分量始终照旧相加。默认 None 时与旧行为位级一致。
-      · carry_clearance_z_m：可选纯世界系 ``+Z`` 搬运拱高，默认 0.0 时与旧行为逐位一致。
-        非零时叠加一条拱形净空曲线：``i <= grasp_step`` 为 0（不干扰抓取前接近与夹紧）；
-        抓取段末（两段模式取 ``pick_end_step``，否则取释放段的 1/4 位置）内按余弦平滑抬升到该值；
-        搬运中段恒为该值（让重载物理箱全程高于目标架前沿）；
-        ``place_start_step``（两段模式）到 ``release_step`` 之间余弦平滑降回 0（落槽时轻柔下放、
-        绝不在释放前把双手向上拉离箱体）；释放后恒为 0。
+      · offset_keyframes：可选分段关键帧偏置曲线，经 ``piecewise_offset_profile`` 插值后
+        **叠加**在上面算出的走廊/落点偏移之上（默认 None 时与旧行为逐位一致）。用它可表达
+        任意任务的搬运净空、接近爬升或入槽下压，而不必在核心层新增任务味具名参数。
     输出:
       · ``(transforms, delta)``：``transforms`` 形状为 (count, 4, 4)，``delta`` 为起点纯平移刚体变换矩阵。
     失败行为: 位姿或 ``place_delta`` 形状/有限性非法、或阶段步号越界时抛 ValueError。
@@ -223,53 +272,9 @@ def build_delta_profile(
             raise ValueError("source_eef_z 长度必须等于 count")
         ramp = horizontal_offset_ramp(heights, clearance_z_m, ramp_m=clearance_ramp_m)
         transforms[:, :2, 3] *= ramp[:, None]
-    if carry_clearance_z_m != 0.0:
-        transforms[:, 2, 3] += _carry_clearance_curve(
-            count, grasp_step, release, pick_end_step, place_start_step, float(carry_clearance_z_m))
+    if offset_keyframes is not None:
+        transforms[:, :3, 3] += piecewise_offset_profile(offset_keyframes, count)
     return transforms, delta
-
-
-def _carry_clearance_curve(
-    count: int,
-    grasp_step: int,
-    release_step: int,
-    pick_end_step: int | None,
-    place_start_step: int | None,
-    amplitude_m: float,
-) -> np.ndarray:
-    """构造 ``build_delta_profile`` 的纯世界系 +Z 搬运拱高曲线。
-
-    算法与依据: 余弦平滑（``0.5 - 0.5*cos(pi*t)``）保证抬升与下放段速度连续，避免阶跃抖动；
-      抬升段结束步与下放段起始步沿用两段式走廊保护的边界，未指定时取释放段 1/4 与 3/4 位置。
-    输入: 总帧数、抓取/释放步、可选的 ``pick_end_step`` / ``place_start_step``、拱高幅值（m）。
-    输出: 形状 (count,) 的 float64 高度增量。
-    失败行为: 幅值非有限值时抛 ValueError。
-    """
-    if not np.isfinite(amplitude_m):
-        raise ValueError("carry_clearance_z_m 必须为有限值")
-    curve = np.zeros(count, dtype=np.float64)
-    span = release_step - grasp_step
-    rise_end = pick_end_step if pick_end_step is not None else grasp_step + span // 4
-    fall_start = place_start_step if place_start_step is not None else grasp_step + 3 * span // 4
-    rise_end = int(min(max(rise_end, grasp_step), release_step))
-    fall_start = int(min(max(fall_start, rise_end), release_step))
-    for index in range(count):
-        if index <= grasp_step:
-            weight = 0.0
-        elif index <= rise_end:
-            denom = max(rise_end - grasp_step, 1)
-            t = (index - grasp_step) / denom
-            weight = 0.5 - 0.5 * float(np.cos(np.pi * t))
-        elif index <= fall_start:
-            weight = 1.0
-        elif index <= release_step:
-            denom = max(release_step - fall_start, 1)
-            t = (index - fall_start) / denom
-            weight = 0.5 + 0.5 * float(np.cos(np.pi * t))
-        else:
-            weight = 0.0
-        curve[index] = weight * amplitude_m
-    return curve
 
 
 def build_candidate_targets(source_targets: np.ndarray, transforms: np.ndarray) -> np.ndarray:
