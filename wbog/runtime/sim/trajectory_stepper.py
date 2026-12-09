@@ -108,8 +108,18 @@ class ExecutionConfig:
     qp_bundle: QpConfigBundle | None = None
 
     @property
+    def active_indices(self) -> tuple[int, ...]:
+        """活动臂在 ``ARMS`` 中的列号元组：左 ``(0,)``、右 ``(1,)``、双臂 ``(0, 1)``。"""
+        mode = str(self.active_arm).strip().lower()
+        if mode == "both":
+            return (0, 1)
+        if mode == "left":
+            return (0,)
+        return (1,)
+
+    @property
     def active_index(self) -> int:
-        """活动臂在 ``ARMS`` 中的列号：左 0，右 1。"""
+        """兼容单臂调用方的活动臂主列号：左 0，其余（右/双臂）返回 1。"""
         return 0 if str(self.active_arm).strip().lower() == "left" else 1
 
 
@@ -156,9 +166,15 @@ def build_safe_stack_execution_config(
         fixed_only=False, min_top_z_m=min_top_z_m)
     spheres, skipped = resolve_guard_spheres(
         runtime.kinematic_model, default_guard_spheres(), radius_scale=1.0)
-    arm_prefix = f"{str(active_arm).strip().lower()}_"
-    active_spheres = tuple(
-        str(spec["name"]) for spec in spheres if str(spec["name"]).startswith(arm_prefix))
+    arm_mode = str(active_arm).strip().lower()
+    if arm_mode == "both":
+        active_spheres = tuple(str(spec["name"]) for spec in spheres)
+        decouple = False
+    else:
+        arm_prefix = f"{arm_mode}_"
+        active_spheres = tuple(
+            str(spec["name"]) for spec in spheres if str(spec["name"]).startswith(arm_prefix))
+        decouple = True
     exempt = {
         name: {"windows": SAFE_STACK_WINDOW, "spheres": active_spheres}
         for name in tuple(active_arm_exempt_names)
@@ -168,7 +184,7 @@ def build_safe_stack_execution_config(
         wait_steps=0,
         approach_replay=True,
         active_arm=str(active_arm),
-        decouple_idle_arm=True,
+        decouple_idle_arm=decouple,
         save_all_frames=bool(save_all_frames),
         record_sim_states=bool(record_sim_states),
         base_obstacles=planar["obstacles"],
@@ -478,8 +494,11 @@ class TrajectoryStepper:
         首帧参考取当前 reading 的实测闲置末端位姿（不依赖上一帧缓冲，否则第 0 步会漏锁、
         开局把闲置手甩出一米多）；之后每步投影，所以底盘大位移时闲置手随车体走。
         """
+        arm_mode = str(self.config.active_arm).strip().lower()
+        if arm_mode == "both":
+            return goals
         for arm in list(goals):
-            if arm == str(self.config.active_arm).strip().lower():
+            if arm == arm_mode:
                 continue
             if arm not in self.idle_reference:
                 measured = None
@@ -670,7 +689,11 @@ class TrajectoryStepper:
         if terminated or truncated:
             self.failure = "ENVIRONMENT_TERMINATED"
             return None
-        return float(positions[config.active_index]), float(rotations[config.active_index])
+        indices = config.active_indices
+        return (
+            float(max(positions[idx] for idx in indices)),
+            float(max(rotations[idx] for idx in indices)),
+        )
 
     def converge(self, left_target: np.ndarray, right_target: np.ndarray,
                  gripper_values: Sequence[float], source_index: int,
@@ -688,11 +711,17 @@ class TrajectoryStepper:
             "converged": False, "final_error": None, "source_index": int(source_index),
         }
         if allow_zero and self.buffers["measured_eef"]:
-            index = config.active_index
-            target = left_target if index == 0 else right_target
-            position_error, rotation_error = end_effector_error(
-                self.buffers["measured_eef"][-1][index],
-                np.asarray(target, dtype=np.float64))
+            targets = (left_target, right_target)
+            pos_errs = []
+            rot_errs = []
+            for index in config.active_indices:
+                pos_e, rot_e = end_effector_error(
+                    self.buffers["measured_eef"][-1][index],
+                    np.asarray(targets[index], dtype=np.float64))
+                pos_errs.append(float(pos_e))
+                rot_errs.append(float(rot_e))
+            position_error = max(pos_errs)
+            rotation_error = max(rot_errs)
             stats["final_error"] = [float(position_error), float(rotation_error)]
             if (position_error <= config.position_tol_m
                     and rotation_error <= config.rotation_tol_rad):

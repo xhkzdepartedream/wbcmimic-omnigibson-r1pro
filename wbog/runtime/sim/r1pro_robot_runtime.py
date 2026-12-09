@@ -9,7 +9,8 @@
 """
 from __future__ import annotations
 
-from typing import Mapping
+import math
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 
@@ -514,3 +515,174 @@ class R1ProRobotRuntime:
         in_low, in_high, out_low, out_high = self.limits_for(group)
         action = np.atleast_1d(np.asarray(action, dtype=np.float64))
         return out_low + (action - in_low) * (out_high - out_low) / (in_high - in_low)
+
+
+def _physical_gripper_contact_groups(robot: Any, *, include_palms: bool) -> dict[str, list[Any]]:
+    """收集纯物理抓取需要刷摩擦的手指 link 与可选手掌 link。"""
+    fingers = {link.name: link for links in robot.finger_links.values() for link in links}
+    groups: dict[str, list[Any]] = {"finger_friction": list(fingers.values())}
+    if include_palms:
+        groups["palm_friction"] = [robot.links[f"{arm}_gripper_link"] for arm in robot.finger_links]
+    return groups
+
+
+def apply_physical_gripper(
+    og: Any,
+    robot: Any,
+    *,
+    static_friction: float,
+    dynamic_friction: float,
+    max_effort_n: float,
+    include_palms: bool = True,
+) -> dict[str, Any]:
+    """为 ``grasping_mode == "physical"`` 机器人写入高摩擦接触材质与手指力矩并回读校验。
+
+    算法与依据:
+      · 仅在 USD 层绑定 ``PhysicsMaterial`` 不够：已初始化的 PhysX ``rigid_body_view``
+        会保留默认接触材质（实测 0.5/0.5），必须同步通过 ``set_material_properties`` 刷新
+        运行时 view，再设置手指关节 ``max_effort``（与上游 ``mmb_sim/sim/grasp.py`` 口径一致）。
+      · 写入后立即逐 link / 逐手指关节回读核验；任一未生效直接抛 ``RuntimeError``，绝不静默放行。
+    输入:
+      · og/robot: 已初始化的 OmniGibson 模块与机器人对象。
+      · static_friction / dynamic_friction: 静/动摩擦系数（要求 ``0 <= dynamic <= static``）。
+      · max_effort_n: 手指关节最大出力（N，必须为正有限值）。
+      · include_palms: 是否同时刷新 ``<arm>_gripper_link`` 手掌摩擦（双臂抱持整箱必开）。
+    输出: 含 ``applied``、实测摩擦表与 ``max_effort_n_by_joint`` 的摘要字典。
+    失败行为: 参数非法抛 ``ValueError``；PhysX 材质或关节出力回读不符抛 ``RuntimeError``。
+    """
+    if getattr(robot, "grasping_mode", None) != "physical":
+        return {"applied": False, "reason": f"grasping_mode={getattr(robot, 'grasping_mode', None)!r}"}
+    static = float(static_friction)
+    dynamic = float(dynamic_friction)
+    effort = float(max_effort_n)
+    if not all(math.isfinite(value) for value in (static, dynamic, effort)):
+        raise ValueError("物理夹爪摩擦与出力参数必须为有限数值")
+    if not (0.0 <= dynamic <= static) or effort <= 0.0:
+        raise ValueError("要求 0 <= dynamic_friction <= static_friction 且 max_effort_n > 0")
+
+    import torch
+    from omnigibson import lazy
+
+    groups = _physical_gripper_contact_groups(robot, include_palms=bool(include_palms))
+    for links in groups.values():
+        for link in links:
+            identifier = lazy.pxr.Tf.MakeValidIdentifier(link.name)
+            mat_name = f"{identifier}_physics_mat"
+            with og.sim.editing_usd():
+                material = lazy.isaacsim.core.api.materials.physics_material.PhysicsMaterial(
+                    prim_path=f"{robot.prim_path}/Looks/{mat_name}",
+                    name=mat_name,
+                    static_friction=static,
+                    dynamic_friction=dynamic,
+                )
+            for mesh in link.collision_meshes.values():
+                mesh.apply_physics_material(material)
+            view = og.sim.physics_sim_view.create_rigid_body_view(link.prim_path)
+            properties = view.get_material_properties().clone()
+            properties[..., :2] = properties.new_tensor([static, dynamic])
+            indices = torch.arange(view.count, dtype=torch.int32, device=properties.device)
+            view.set_material_properties(properties, indices)
+
+    for names in robot.finger_joint_names.values():
+        for name in names:
+            robot.joints[name].max_effort = effort
+
+    # 回读强校验，避免 USD/PhysX 静默吞修改。
+    joint_limits = {
+        name: float(robot.joints[name].max_effort)
+        for names in robot.finger_joint_names.values()
+        for name in names
+    }
+    if any(not math.isclose(value, effort, abs_tol=1e-4) for value in joint_limits.values()):
+        raise RuntimeError(f"物理夹爪 max_effort 未生效: {joint_limits}")
+    measured: dict[str, dict[str, list[float]]] = {}
+    for category, links in groups.items():
+        table: dict[str, list[float]] = {}
+        for link in links:
+            view = og.sim.physics_sim_view.create_rigid_body_view(link.prim_path)
+            pairs = view.get_material_properties()[0, :, :2].tolist()
+            if not pairs or any(
+                not math.isclose(float(val), target, abs_tol=1e-4)
+                for pair in pairs
+                for val, target in zip(pair, (static, dynamic))
+            ):
+                raise RuntimeError(f"物理夹爪摩擦未生效 ({link.name}): {pairs}")
+            table[link.name] = [float(pairs[0][0]), float(pairs[0][1])]
+        measured[category] = table
+    return {
+        "applied": True,
+        "include_palms": bool(include_palms),
+        "expected_friction": [static, dynamic],
+        "expected_max_effort_n": effort,
+        "measured": measured,
+        "max_effort_n_by_joint": joint_limits,
+    }
+
+
+def scale_robot_joint_drives(
+    robot: Any,
+    joint_names: Sequence[str],
+    *,
+    stiffness_scale: float = 1.0,
+    damping_scale: float = 1.0,
+    max_force_scale: float = 1.0,
+) -> dict[str, Any]:
+    """按比例缩放指定机器人关节的 PhysX 驱动刚度、阻尼与最大力矩并回读校验。
+
+    算法与依据:
+      · 面向双臂搬运重物等重载场景（如 ``torso_joint1`` 4×刚度/4×阻尼/2×力矩防髋俯仰下坠），
+        经 ``robot._articulation_view`` 直接修改运行态 PhysX 驱动（``save_to_usd=False``），
+        不污染资产文件。
+    输入:
+      · robot: 具备有效 ``_articulation_view`` 与 ``dof_names_ordered`` 的机器人对象。
+      · joint_names: 待缩放的关节名序列（须非空且均存在）。
+      · stiffness_scale / damping_scale / max_force_scale: 正有限缩放倍数。
+    输出: 含各关节缩放前后 ``kp/kd/max_effort`` 的摘要字典。
+    失败行为: 缩放倍数非正、关节名缺失或回读校验偏差超限时抛 ``ValueError``/``RuntimeError``。
+    """
+    names = tuple(str(name) for name in joint_names)
+    if not names:
+        raise ValueError("joint_names 不能为空")
+    scales = (float(stiffness_scale), float(damping_scale), float(max_force_scale))
+    if any((not math.isfinite(val)) or val <= 0.0 for val in scales):
+        raise ValueError("刚度、阻尼与力矩缩放倍数必须为正有限值")
+    view = getattr(robot, "_articulation_view", None)
+    if view is None or not getattr(view, "is_physics_handle_valid", lambda: True)():
+        raise RuntimeError("机器人缺少有效的 PhysX _articulation_view")
+    ordered = list(getattr(robot, "dof_names_ordered", ()))
+    missing = [name for name in names if name not in ordered]
+    if missing:
+        raise ValueError(f"机器人 DOF 列表缺少关节: {missing}")
+
+    import torch
+
+    dof_idx = torch.tensor([ordered.index(name) for name in names], dtype=torch.long)
+    kps_before, kds_before = view.get_gains()
+    eff_before = view.get_max_efforts()
+    kp_target = kps_before[:, dof_idx] * scales[0]
+    kd_target = kds_before[:, dof_idx] * scales[1]
+    eff_target = eff_before[:, dof_idx] * scales[2]
+    if scales[0] != 1.0 or scales[1] != 1.0:
+        view.set_gains(kps=kp_target, kds=kd_target, joint_indices=dof_idx, save_to_usd=False)
+    if scales[2] != 1.0:
+        view.set_max_efforts(eff_target, joint_indices=dof_idx)
+
+    kps_after, kds_after = view.get_gains()
+    eff_after = view.get_max_efforts()
+    report_joints: dict[str, dict[str, list[float]]] = {}
+    for pos, name in enumerate(names):
+        idx = int(dof_idx[pos].item())
+        before_vals = [float(kps_before[0, idx]), float(kds_before[0, idx]), float(eff_before[0, idx])]
+        after_vals = [float(kps_after[0, idx]), float(kds_after[0, idx]), float(eff_after[0, idx])]
+        expected_vals = [before_vals[i] * scales[i] for i in range(3)]
+        for actual, expected in zip(after_vals, expected_vals):
+            if not math.isclose(actual, expected, rel_tol=1e-3, abs_tol=1e-3):
+                raise RuntimeError(
+                    f"关节 {name} 驱动缩放未生效: before={before_vals}, after={after_vals}, expected={expected_vals}"
+                )
+        report_joints[name] = {"before": before_vals, "after": after_vals}
+    return {
+        "applied": True,
+        "scales": {"stiffness": scales[0], "damping": scales[1], "max_force": scales[2]},
+        "joints": report_joints,
+    }

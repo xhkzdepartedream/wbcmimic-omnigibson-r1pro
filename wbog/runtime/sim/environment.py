@@ -410,6 +410,9 @@ _ROBOT_CLASS_MODULE_PREFIX = "omnigibson.robots"
 _ROBOT_CLASS_NAME = "Robot"
 DATASET_OBJECT_CLASS_MODULE = "omnigibson.objects.dataset_object"
 DATASET_OBJECT_CLASS_NAME = "DatasetObject"
+INTERACTIVE_SCENE_CLASS_MODULE = "omnigibson.scenes.interactive_traversable_scene"
+INTERACTIVE_SCENE_CLASS_NAME = "InteractiveTraversableScene"
+FLAT_FLOOR_SCENE_CLASS_NAME = "FlatFloorTraversableScene"
 
 
 def _module_importable(module: str) -> bool:
@@ -423,6 +426,68 @@ def _module_importable(module: str) -> bool:
         return importlib.util.find_spec(module) is not None
     except (ImportError, AttributeError, ValueError):
         return False
+
+
+def missing_scene_class(scene: Mapping[str, Any]) -> str | None:
+    """检查内嵌 scene 的场景类模块在本机是否缺失。
+
+    输入: 内嵌 scene 序列化字典。
+    输出: ``init_info.class_module`` 不可导入时返回该模块名，否则返回 None。
+    失败行为: 不抛异常；缺 ``init_info`` 时返回 None。
+    """
+    init_info = scene.get("init_info") or {}
+    if not isinstance(init_info, Mapping):
+        return None
+    module = str(init_info.get("class_module") or "")
+    if module and not _module_importable(module):
+        return module
+    return None
+
+
+def needs_flat_ground_plane(recording: L3RecordingScene) -> bool:
+    """判断录制原场景是否依赖平地碰撞面（如 ``FlatFloorTraversableScene``）。
+
+    输入: ``L3RecordingScene`` 快照。
+    输出: 录制配置或内嵌 ``init_info`` 声明为 ``FlatFloorTraversableScene`` 时返回 True。
+    失败行为: 纯字段检查，不抛异常。
+    """
+    scene_cfg = recording.config.get("scene") if isinstance(recording.config, Mapping) else {}
+    scene_type = str((scene_cfg or {}).get("type") or "")
+    init_info = recording.scene.get("init_info") if isinstance(recording.scene, Mapping) else {}
+    class_name = str((init_info or {}).get("class_name") or "")
+    return FLAT_FLOOR_SCENE_CLASS_NAME in (scene_type, class_name)
+
+
+def ensure_invisible_ground_plane(og: Any) -> dict[str, Any]:
+    """为缺失实体碰撞地板的场景补充不可见零高度平地碰撞（不改变 ``dump_state`` 维度）。
+
+    算法与依据:
+      · ``InteractiveTraversableScene`` 初始化阶段断言 ``not og.sim.floor_plane``，
+        因此只能在会话创建后再在 ``stop → add_ground_plane(floor_plane_visible=False) → play``
+        中挂接不可见 USD GroundPlane；该平地不进 ``object_registry``，序列化状态维度零变化。
+    输入: og: 已初始化的 OmniGibson 模块。
+    输出: 含 ``added``/``already_present``/``floor_plane_exists`` 的摘要字典。
+    失败行为: ``og.sim`` 缺少 ``add_ground_plane`` 或调用失败时恢复播放态并原样抛出。
+    """
+    sim = og.sim
+    if getattr(sim, "floor_plane", None) is not None:
+        return {"added": False, "already_present": True, "floor_plane_exists": True}
+    add_fn = getattr(sim, "add_ground_plane", None)
+    if not callable(add_fn):
+        raise RuntimeError("当前 OmniGibson 仿真对象缺少 add_ground_plane 接口，无法补建平地碰撞")
+    was_playing = bool(getattr(sim, "is_playing", lambda: False)())
+    try:
+        if was_playing:
+            sim.stop()
+        add_fn(floor_plane_visible=False)
+    finally:
+        if was_playing and not sim.is_playing():
+            sim.play()
+    return {
+        "added": True,
+        "already_present": False,
+        "floor_plane_exists": getattr(sim, "floor_plane", None) is not None,
+    }
 
 
 def missing_object_classes(scene: Mapping[str, Any]) -> dict[str, str]:
@@ -483,6 +548,10 @@ def _sanitize_scene_file(
     args["load_room_instances"] = None
     args["include_robots"] = bool(include_robots)
     init_info["args"] = args
+    scene_module = str(init_info.get("class_module") or "")
+    if substitute_missing_classes and scene_module and not _module_importable(scene_module):
+        init_info["class_module"] = INTERACTIVE_SCENE_CLASS_MODULE
+        init_info["class_name"] = INTERACTIVE_SCENE_CLASS_NAME
     clean["init_info"] = init_info
 
     if substitute_missing_classes and not _module_importable(DATASET_OBJECT_CLASS_MODULE):
@@ -621,6 +690,11 @@ def build_l3_environment_config(
             }
     config = copy.deepcopy(dict(recording.config))
     scene_cfg = dict(config.get("scene") or {})
+    if substitute_missing_classes and (
+        missing_scene_class(recording.scene) is not None
+        or str(scene_cfg.get("type") or "") == FLAT_FLOOR_SCENE_CLASS_NAME
+    ):
+        scene_cfg["type"] = INTERACTIVE_SCENE_CLASS_NAME
     scene_cfg["scene_file"] = merged
     scene_cfg["scene_model"] = recording.scene_model
     config["scene"] = scene_cfg
@@ -718,8 +792,16 @@ def open_l3_task_session(
     from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
 
     recording_scene = read_l3_recording_scene(recording, demo=demo)
-    missing = missing_object_classes(recording_scene.scene)
-    substitute = bool(missing) if substitute_missing_classes is None else bool(substitute_missing_classes)
+    missing = dict(missing_object_classes(recording_scene.scene))
+    missing_scene = missing_scene_class(recording_scene.scene)
+    if missing_scene is not None:
+        missing["__scene__"] = missing_scene
+    flat_ground = needs_flat_ground_plane(recording_scene)
+    substitute = (
+        bool(missing) or flat_ground
+        if substitute_missing_classes is None
+        else bool(substitute_missing_classes)
+    )
     config = build_l3_environment_config(
         recording_scene,
         keep_scene_robots=True,
@@ -728,13 +810,15 @@ def open_l3_task_session(
     )
     with safe_simulation_shutdown(og):
         simulation = create_omnigibson_session(config)
+        if flat_ground and substitute:
+            ensure_invisible_ground_plane(simulation.og)
         runtime = R1ProRobotRuntime(
             simulation.og, simulation.env, simulation.robot, simulation.torch)
         yield L3TaskSession(
             simulation=simulation,
             runtime=runtime,
             recording_scene=recording_scene,
-            missing_classes=dict(missing),
+            missing_classes=missing,
             config=config,
         )
 

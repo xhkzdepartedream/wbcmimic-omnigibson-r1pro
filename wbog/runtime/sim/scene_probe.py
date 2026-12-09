@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
@@ -888,3 +889,100 @@ def resolve_required_supports(
         if isinstance(raw, str) and raw.strip() and raw.strip() in allowed:
             return [raw.strip()]
     return []
+
+
+def scale_object_mass(og: Any, obj: Any, target_total_mass_kg: float) -> dict[str, Any]:
+    """按各实体 link 原质量占比把动态物体总质量等比缩放到目标值并回读校验。
+
+    算法与依据:
+      · 录制场景反序列化常回落资产默认质量（如 0.181 kg），与任务配置（1.6 / 3.2 kg）相差近 10 倍；
+      · 与 ``set_base_mass`` 一致，在 ``og.sim.stop() → 写各非极小质量 link.mass → og.sim.play()``
+        中修改，跳过 ``mass <= 1e-6`` 的元信息虚 link（如 ``meta__*_fillable_*``），并回读总质量验证。
+    输入: og: OmniGibson 模块；obj: 目标物体；target_total_mass_kg: 目标总质量（kg，须为正有限值）。
+    输出: 含缩放前后总质量与各 link 质量的字典。
+    失败行为: 目标质量非正、物体无有效质量 link 或回读不符时抛 ``ValueError``/``RuntimeError``。
+    """
+    target = float(target_total_mass_kg)
+    if not math.isfinite(target) or target <= 0.0:
+        raise ValueError(f"target_total_mass_kg 必须为正有限值，收到 {target_total_mass_kg!r}")
+    links = getattr(obj, "links", None) or {}
+    before_links = {
+        str(name): float(getattr(link, "mass", 0.0))
+        for name, link in links.items()
+    }
+    physical_names = [name for name, mass in before_links.items() if mass > 1e-6]
+    before_total = float(sum(before_links[name] for name in physical_names))
+    if not physical_names or before_total <= 0.0:
+        raise RuntimeError(f"物体 {getattr(obj, 'name', obj)} 缺少可缩放的有效质量 link: {before_links}")
+    scale = target / before_total
+    sim = getattr(og, "sim", None)
+    was_playing = bool(getattr(sim, "is_playing", lambda: False)()) if sim is not None else False
+    try:
+        if was_playing:
+            sim.stop()
+        for name in physical_names:
+            links[name].mass = float(before_links[name] * scale)
+    finally:
+        if was_playing and not sim.is_playing():
+            sim.play()
+    after_links = {
+        str(name): float(getattr(link, "mass", 0.0))
+        for name, link in links.items()
+    }
+    after_total = float(sum(after_links[name] for name in physical_names))
+    if not math.isclose(after_total, target, rel_tol=1e-2, abs_tol=1e-3):
+        raise RuntimeError(
+            f"物体 {getattr(obj, 'name', obj)} 质量缩放未生效: target={target}, after={after_total}"
+        )
+    return {
+        "object": str(getattr(obj, "name", "")),
+        "before_total_kg": before_total,
+        "after_total_kg": after_total,
+        "target_total_kg": target,
+        "scale": scale,
+        "links_after": after_links,
+    }
+
+
+def lock_object_joints(og: Any, obj: Any, target_position: float = 0.0) -> dict[str, Any]:
+    """把带铰链关节的物体（如带盖纸箱）全部关节锁死在指定位置并回读校验。
+
+    算法与依据:
+      · 纸箱盖关节若保持自由转动（0..2.97 rad），双臂抱持时盖子张开会顶偏手掌引发掉箱；
+      · 在 ``stop/play`` 内把每个关节的 ``lower_limit`` 与 ``upper_limit`` 同时设为 ``target_position``，
+        并在播放态将关节位置与速度归零。
+    输入: og: OmniGibson 模块；obj: 目标物体；target_position: 锁定位置（弧度或米，默认 0.0）。
+    输出: 含被锁定关节名与回读上下限的字典；无关节时返回 ``locked_joints={}``。
+    失败行为: 目标位置非有限抛 ``ValueError``；底层写限位失败异常原样抛出。
+    """
+    pos = float(target_position)
+    if not math.isfinite(pos):
+        raise ValueError(f"target_position 必须为有限值，收到 {target_position!r}")
+    joints = getattr(obj, "joints", None) or {}
+    if not isinstance(joints, Mapping) or not joints:
+        return {"object": str(getattr(obj, "name", "")), "locked_joints": {}}
+    sim = getattr(og, "sim", None)
+    was_playing = bool(getattr(sim, "is_playing", lambda: False)()) if sim is not None else False
+    try:
+        if was_playing:
+            sim.stop()
+        for joint in joints.values():
+            joint.lower_limit = pos
+            joint.upper_limit = pos
+    finally:
+        if was_playing and not sim.is_playing():
+            sim.play()
+    if hasattr(obj, "set_joint_positions"):
+        import torch
+
+        zeros = torch.full((len(joints),), pos, dtype=torch.float32)
+        obj.set_joint_positions(zeros)
+        if hasattr(obj, "set_joint_velocities"):
+            obj.set_joint_velocities(torch.zeros_like(zeros))
+    locked: dict[str, dict[str, float]] = {}
+    for name, joint in joints.items():
+        locked[str(name)] = {
+            "lower": float(joint.lower_limit),
+            "upper": float(joint.upper_limit),
+        }
+    return {"object": str(getattr(obj, "name", "")), "locked_joints": locked}

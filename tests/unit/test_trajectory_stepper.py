@@ -493,6 +493,18 @@ class SafeStackConfigTest(unittest.TestCase):
         self.assertEqual(summary["exempt"], {})
         self.assertEqual(config.arm_obstacle_exempt, {})
 
+    def test_bimanual_both_active_disables_idle_and_exempts_both_arms(self):
+        env = self._env([_FixedSceneObject("shelf", (-0.8, -0.8, 0.0, 0.8, 0.8, 0.9))])
+        runtime = types.SimpleNamespace(kinematic_model=_ChainModel())
+        config, summary = stepper_mod.build_safe_stack_execution_config(
+            env, runtime, _Source([1.0] * 4, release_step=3), qp_bundle=_bundle(),
+            active_arm="both", active_arm_exempt_names=("shelf",))
+        self.assertEqual(config.active_indices, (0, 1))
+        self.assertFalse(config.decouple_idle_arm)
+        names = set(summary["exempt"]["shelf"])
+        self.assertTrue(any(n.startswith("left_") for n in names))
+        self.assertTrue(any(n.startswith("right_") for n in names))
+
 
 if __name__ == "__main__":
     unittest.main()

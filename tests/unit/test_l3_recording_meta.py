@@ -70,12 +70,12 @@ CONFIG = {
 
 def _write_recording(path: Path, *, frames: int = 6, drop_attrs: tuple[str, ...] = (),
                      demo: str = "demo_0", action_dim: int = 23, state_dim: int = 1949,
-                     scene: dict | None = None) -> None:
-    """写出一段结构等价于真实 L3 录制的最小 HDF5（``scene`` 可替换内嵌场景声明）。"""
+                     scene: dict | None = None, config: dict | None = None) -> None:
+    """写出一段结构等价于真实 L3 录制的最小 HDF5（``scene``/``config`` 可替换内嵌声明）。"""
     with h5py.File(path, "w") as handle:
         data = handle.create_group("data")
         for name, payload in (("scene_file", SCENE if scene is None else scene),
-                              ("config", CONFIG)):
+                              ("config", CONFIG if config is None else config)):
             if name not in drop_attrs:
                 data.attrs[name] = json.dumps(payload)
         data.attrs["n_episodes"] = 1
@@ -360,6 +360,102 @@ class MissingObjectClassTests(unittest.TestCase):
         self.assertEqual(sorted(embedded["objects_info"]["init_info"]),
                          sorted(scene["objects_info"]["init_info"]))
         self.assertEqual(embedded["objects_info"]["init_info"]["Robot"]["class_name"], "Robot")
+
+    def test_flat_floor_scene_fallback_and_ground_plane(self) -> None:
+        from wbog.runtime.sim import environment as module
+
+        scene = json.loads(json.dumps(SCENE))
+        scene["init_info"]["class_module"] = "mmb_sim.scenes.flat_floor"
+        scene["init_info"]["class_name"] = "FlatFloorTraversableScene"
+        cfg = json.loads(json.dumps(CONFIG))
+        cfg["scene"]["type"] = "FlatFloorTraversableScene"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "recording.hdf5"
+            _write_recording(path, scene=scene, config=cfg)
+            meta = read_l3_recording_scene(path)
+            self.assertTrue(module.needs_flat_ground_plane(meta))
+            with mock.patch.object(module, "_module_importable",
+                                   _fake_importable(BASE_AVAILABLE)):
+                self.assertEqual(module.missing_scene_class(meta.scene), "mmb_sim.scenes.flat_floor")
+                built = build_l3_environment_config(meta, camera_specs=[], substitute_missing_classes=True)
+        self.assertEqual(built["scene"]["type"], "InteractiveTraversableScene")
+        self.assertEqual(built["scene"]["scene_file"]["init_info"]["class_name"], "InteractiveTraversableScene")
+
+        calls: list[str] = []
+
+        class _FakeSim:
+            floor_plane = None
+            _playing = True
+
+            def is_playing(self):
+                return self._playing
+
+            def stop(self):
+                self._playing = False
+                calls.append("stop")
+
+            def play(self):
+                self._playing = True
+                calls.append("play")
+
+            def add_ground_plane(self, floor_plane_visible=True):
+                calls.append(f"add:{floor_plane_visible}")
+                self.floor_plane = object()
+
+        import types
+
+        fake_og = types.SimpleNamespace(sim=_FakeSim())
+        res = module.ensure_invisible_ground_plane(fake_og)
+        self.assertTrue(res["added"])
+        self.assertTrue(res["floor_plane_exists"])
+        self.assertEqual(calls, ["stop", "add:False", "play"])
+        res2 = module.ensure_invisible_ground_plane(fake_og)
+        self.assertFalse(res2["added"])
+        self.assertTrue(res2["already_present"])
+
+
+class PhysicalRuntimeHelpersTests(unittest.TestCase):
+    """纯逻辑校验物理夹爪、刚体质量缩放与关节锁定辅助。"""
+
+    def test_scale_object_mass_and_lock_joints(self) -> None:
+        import types
+        from wbog.runtime.sim.scene_probe import lock_object_joints, scale_object_mass
+
+        class _Link:
+            def __init__(self, mass: float):
+                self.mass = mass
+
+        class _Joint:
+            def __init__(self):
+                self.lower_limit = 0.0
+                self.upper_limit = 2.9
+
+        class _Obj:
+            name = "box"
+
+            def __init__(self):
+                self.links = {"base": _Link(0.15), "lid": _Link(0.03), "meta": _Link(1e-8)}
+                self.joints = {"j0": _Joint(), "j1": _Joint()}
+
+        obj = _Obj()
+        fake_og = types.SimpleNamespace(sim=None)
+        res = scale_object_mass(fake_og, obj, 1.8)
+        self.assertAlmostEqual(res["after_total_kg"], 1.8, places=5)
+        self.assertAlmostEqual(obj.links["base"].mass, 1.5, places=5)
+        self.assertAlmostEqual(obj.links["meta"].mass, 1e-8, places=10)
+        locked = lock_object_joints(fake_og, obj, 0.0)
+        self.assertEqual(locked["locked_joints"]["j0"], {"lower": 0.0, "upper": 0.0})
+
+    def test_apply_physical_gripper_skips_non_physical_and_validates(self) -> None:
+        import types
+        from wbog.runtime.sim.r1pro_robot_runtime import apply_physical_gripper
+
+        non_phys = types.SimpleNamespace(grasping_mode="assisted")
+        self.assertFalse(apply_physical_gripper(None, non_phys, static_friction=10.0,
+                                                dynamic_friction=8.0, max_effort_n=240.0)["applied"])
+        phys = types.SimpleNamespace(grasping_mode="physical")
+        with self.assertRaises(ValueError):
+            apply_physical_gripper(None, phys, static_friction=2.0, dynamic_friction=5.0, max_effort_n=240.0)
 
 
 if __name__ == "__main__":
