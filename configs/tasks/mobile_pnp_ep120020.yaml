@@ -1,0 +1,49 @@
+# 移动 PnP 任务配置（ep120020 SEG_A）：沿厨房主台面单臂侧移搬运空饭盒 packing_box_210。
+#
+# 通过 --task-config configs/tasks/mobile_pnp_ep120020.yaml 一键加载全部已验证参数，
+# 避免手拼 11 个命令行开关导致静默回退或窗口/实体错配。
+task_id: mobile_pnp_ep120020
+task_type: mobile_single_arm_pick_place
+run_defaults:
+  hdf5: /home/binjie/pnp_stage/episode_00120020.hdf5
+  start: 400
+  end: 1190
+  object: packing_box_210
+  box: packing_box_210
+  board: burner_mjvqii_0
+  active_arm: left
+  source_mode: hdf5_states
+  qp_config: configs/control/pink_t11_upright.yaml
+  safe_stack: true
+  approach_replay: true
+  skip_baseline: true
+  save_all_frames: true
+  source_cache_dir: outputs/source_cache_c3
+  camera: world
+
+# 随底盘回放相机：相对 R1Pro base_link 的机位。
+base_follow_camera:
+  name: pnp_base_follow
+  mount: base_link
+  position: [-0.2, 0.6, 2.0]
+  orientation_xyzw: [-0.193, 0.4163, 0.8062, -0.3734]
+  image_width: 540
+  image_height: 540
+
+# 正后上方居中随底盘相机：左右臂操作与跨台面搬运均居中可见。
+center_follow_camera:
+  name: pnp_center_follow
+  mount: base_link
+  position: [-0.4, 0.0, 2.0]
+  orientation_xyzw: [0.2706, -0.2706, -0.6533, 0.6533]
+  image_width: 540
+  image_height: 540
+
+# 固定世界系展示相机：完整展示机器人沿主台面移动与全身姿态。
+review_camera:
+  name: pnp_review
+  position: [5.226, -0.893, 2.005]
+  orientation_xyzw: [0.4040, 0.2175, 0.4210, 0.7824]
+  image_width: 640
+  image_height: 480
+  horizontal_aperture: 60.0

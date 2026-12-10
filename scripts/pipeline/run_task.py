@@ -64,6 +64,12 @@ def build_parser() -> argparse.ArgumentParser:
     add_shared_execution_arguments(parser)
     parser.add_argument("--camera", default=None,
                         help="取帧相机名；缺省由任务决定默认机位")
+    parser.add_argument("--task-config", default=None,
+                        help="任务 YAML 路径；优先通过配置文件加载任务默认参数与机位")
+    parser.add_argument("--replay-from", default=None,
+                        help="从已有运行目录继承已验证参数，仅覆写指定选项")
+    parser.add_argument("--require-cache-hit", action="store_true",
+                        help="要求前摇缓存必须命中，未命中在启动仿真前立即报错退出")
     parser.add_argument("--source-cache-dir", default=None,
                         help="前摇缓存根目录；命中时跳过前缀恢复与源路径回放，缺省不缓存")
     parser.add_argument("--batch-manifest", default=None,
@@ -89,10 +95,13 @@ def build_task_arguments(args: argparse.Namespace) -> list[str]:
         argv += ["--out", str(args.out)]
     for name in ("qp_config", "qp_preset", "qp_backend", "manipulability_weight", "base_weight_cap",
                  "base_weight", "waist_weight", "cap_base_linear", "camera",
+                 "task_config", "replay_from",
                  "source_cache_dir", "batch_manifest"):
         value = getattr(args, name)
         if value is not None:
             argv += [f"--{name.replace('_', '-')}", str(value)]
+    if getattr(args, "require_cache_hit", False):
+        argv.append("--require-cache-hit")
     # 执行开关一律由 task_registry.SHARED_EXECUTION_OPTIONS 驱动，避免三处重复声明。
     argv += shared_execution_arguments(args)
     return argv

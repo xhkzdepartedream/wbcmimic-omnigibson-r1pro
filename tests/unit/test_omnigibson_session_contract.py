@@ -114,19 +114,20 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SystemExit", result.stderr)
 
-    def test_safe_shutdown_handles_shutdown_failure(self):
-        """shutdown 自身抛错时不能覆盖原始异常的非零退出。
+    def test_safe_shutdown_not_hijacked_by_c_exit_zero(self):
+        """即使 shutdown 内部直接调 C 层 _exit(0)（复现 Isaac Sim Kit），异常路径仍必须非零退出。
 
         失败行为: 断言不成立时抛 AssertionError。
         """
         code = textwrap.dedent("""
+            import ctypes
             import sys
             from pathlib import Path
             sys.path.insert(0, str(Path.cwd()))
             from wbog.runtime.sim.environment import safe_simulation_shutdown
             class Og:
                 def shutdown(self):
-                    raise RuntimeError('shutdown_failure_marker')
+                    ctypes.CDLL(None)._exit(0)
             with safe_simulation_shutdown(Og()):
                 raise ValueError('body_value_marker')
         """)
@@ -136,7 +137,7 @@ class OmniGibsonSessionContractTest(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("body_value_marker", result.stderr)
-        self.assertIn("shutdown_failure_marker", result.stderr)
+        self.assertIn("Traceback", result.stderr)
 
     def test_close_simulation_session_preserves_shutdown_exit(self):
         """close_simulation_session 直接透传 shutdown 的退出语义。

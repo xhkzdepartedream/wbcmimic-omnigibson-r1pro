@@ -234,17 +234,16 @@ def safe_simulation_shutdown(og: Any) -> Iterator[None]:
     """把 ``og.shutdown()`` 包成异常安全的通用关闭上下文。
 
     算法与依据:
-      · 远端 OmniGibson 的 ``shutdown()`` 在无 Isaac app 时会直接 ``exit(0)``，
-        在 ``finally`` 中裸调会把 ``try`` 块的 traceback 与真实退出码一起吞掉；
-        因此先记录 ``sys.exc_info()``，若当前上下文正在传播异常，就把完整
-        traceback 刷到 stderr，并在关闭返回后以非零码强制退出。
-      · 正常退出直接调用 ``og.shutdown()``，允许后端原有的 ``exit(0)`` 正常结束；
-        只有上下文内正在传播异常时才拦截零退出，避免把 traceback 吞成成功。
-      · 异常分支下 ``os._exit(0)`` 在调用期间被改写为 ``SystemExit(1)``，避免绕过 finally。
+      · 正常退出调用 ``og.shutdown()``，保留后端原有的 ``exit(0)`` 正常收尾语义。
+      · 异常退出不再调用 ``og.shutdown()``：实测远端 Isaac Sim Kit 在 ``og.shutdown()``
+        内部经 C++ 层直接 ``_exit(0)``/``exit(0)``，会绕过 Python 对 ``os._exit`` 的替换，
+        把未捕获异常与 0 帧失败静默吞成 ``RC=0`` 并绕过 ``wbog-guard`` 熔断器。
+        改为刷出完整 traceback 到 stderr 后直接 ``os._exit(1)``，由操作系统内核立即回收
+        显存与文件描述符，并保证进程一定以非零码退出。
     输入: og: omnigibson 模块或提供 ``shutdown()`` 的等价对象。
     输出: 上下文管理器；退出时按正常/异常路径分别处理。
-    失败行为: 正常路径下 shutdown 的零退出按原语义结束；异常路径下无论 shutdown
-      自身是否抛错，都保证 traceback 已刷出且进程以非零码退出。
+    失败行为: 正常路径下保留后端零退出语义；异常路径下保证 traceback 已刷出且进程以
+      非零码（1）退出，不被 C++ shutdown 劫持为 0。
     """
     import sys
     import traceback
@@ -253,13 +252,8 @@ def safe_simulation_shutdown(og: Any) -> Iterator[None]:
         yield
     except BaseException:
         traceback.print_exception(*sys.exc_info(), file=sys.stderr)
+        sys.stdout.flush()
         sys.stderr.flush()
-        try:
-            _call_shutdown_without_zero_exit(og)
-        except BaseException as shutdown_exc:  # noqa: BLE001 - 关闭失败也必须留下记录
-            print(f"safe_simulation_shutdown: shutdown failed: {shutdown_exc!r}",
-                  file=sys.stderr)
-            sys.stderr.flush()
         os._exit(1)
     else:
         og.shutdown()

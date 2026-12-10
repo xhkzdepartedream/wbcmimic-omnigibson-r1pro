@@ -176,3 +176,47 @@ def store_source_entry(
         "release_step": None if source.release_step is None else int(source.release_step),
     }
     return write_meta(root, digest, payload)
+
+
+def describe_cache_mismatch(
+    root: str | os.PathLike[str],
+    *,
+    requested: Mapping[str, Any],
+) -> str:
+    """扫描缓存目录已有 ``meta.json``，生成“请求参数 vs 已有缓存条目”的差异诊断文本。
+
+    输入: root: 缓存根目录；requested: 当前请求的语义参数（含 start/end/active_arm/object/box/source_mode/hdf5）。
+    输出: 适合直接打印到 stderr 的多行诊断文本。
+    失败行为: 目录不存在或无可读条目时返回提示文本，不抛异常。
+    """
+    base = Path(root)
+    lines = [f"前摇缓存未命中（root={base}），请求参数: {dict(requested)}"]
+    if not base.is_dir():
+        lines.append("  缓存根目录尚不存在。")
+        return "\n".join(lines)
+    compare_keys = ("hdf5", "start", "end", "active_arm", "object", "box", "source_mode")
+    found = 0
+    for meta_path in sorted(base.glob(f"*/{META_NAME}")):
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        if not isinstance(meta, dict):
+            continue
+        found += 1
+        diffs = []
+        for key in compare_keys:
+            req_val = requested.get(key)
+            cached_val = meta.get(key)
+            if key == "hdf5" and req_val is not None:
+                req_val = os.path.abspath(str(req_val))
+            if req_val != cached_val:
+                diffs.append(f"{key}: req={req_val!r} vs cached={cached_val!r}")
+        tag = meta_path.parent.name
+        if diffs:
+            lines.append(f"  已有条目 {tag} 差异: " + "; ".join(diffs))
+        else:
+            lines.append(f"  已有条目 {tag} 语义字段相同（可能 HDF5 文件大小或 mtime 变化）")
+    if found == 0:
+        lines.append("  缓存目录中尚无有效 meta.json 条目。")
+    return "\n".join(lines)

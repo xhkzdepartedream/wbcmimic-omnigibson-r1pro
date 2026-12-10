@@ -314,5 +314,132 @@ class SafeStackFlagTest(unittest.TestCase):
         self.assertEqual(effective.gate_wait_steps, 30)
 
 
+class RunAugmentedYamlAndGuardTest(unittest.TestCase):
+    """run_augmented 剥离静态三明治默认参数、YAML 优先、replay-from 与缓存必中门禁测试。"""
+
+    def test_no_static_sandwich_defaults_without_yaml(self):
+        """不传 --task-config 且不传必填字段时必须 0 秒报错，不再静默回退三明治。"""
+        from wbog.tasks.pnp_lunchbox.run_augmented import _resolve_args
+
+        with self.assertRaises(SystemExit) as ctx:
+            _resolve_args([])
+        msg = str(ctx.exception)
+        for field in ("hdf5", "start", "end", "object", "box", "board", "active_arm", "source_mode"):
+            self.assertIn(field, msg)
+
+    def test_loads_mobile_pnp_yaml_and_cli_overrides(self):
+        """--task-config 加载移动 PnP YAML 全套参数，且显式 CLI 优先级更高。"""
+        from wbog.tasks.pnp_lunchbox.run_augmented import _resolve_args
+
+        args = _resolve_args([
+            "--task-config", "configs/tasks/mobile_pnp_ep120020.yaml",
+            "--camera", "none",
+            "--tags", "d2a_00,d2a_12",
+        ])
+        self.assertEqual(args.start, 400)
+        self.assertEqual(args.end, 1190)
+        self.assertEqual(args.object, "packing_box_210")
+        self.assertEqual(args.box, "packing_box_210")
+        self.assertEqual(args.board, "burner_mjvqii_0")
+        self.assertEqual(args.active_arm, "left")
+        self.assertEqual(args.source_mode, "hdf5_states")
+        self.assertTrue(args.safe_stack)
+        self.assertTrue(args.approach_replay)
+        self.assertTrue(args.skip_baseline)
+        self.assertTrue(args.save_all_frames)
+        self.assertEqual(args.source_cache_dir, "outputs/source_cache_c3")
+        self.assertEqual(args.camera, "none")
+        self.assertEqual(args.review_camera_config, "configs/tasks/mobile_pnp_ep120020.yaml")
+
+    def test_loads_static_sandwich_yaml(self):
+        """静态三明治改由 configs/tasks/pnp_lunchbox_v1.yaml 显式加载。"""
+        from wbog.tasks.pnp_lunchbox.run_augmented import _resolve_args
+
+        args = _resolve_args(["--task-config", "configs/tasks/pnp_lunchbox_v1.yaml"])
+        self.assertEqual(args.start, 1191)
+        self.assertEqual(args.end, 1843)
+        self.assertEqual(args.object, "club_sandwich_209")
+        self.assertEqual(args.board, "chopping_board_211")
+        self.assertEqual(args.active_arm, "right")
+        self.assertEqual(args.source_mode, "replay")
+
+    def test_replay_from_inherits_run_config_and_allows_override(self):
+        """--replay-from 继承原 run_summary.json 的 run_config，只覆写 --camera/--tags。"""
+        from wbog.tasks.pnp_lunchbox.run_augmented import _resolve_args
+
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_path = Path(tmp) / "run_summary.json"
+            summary_path.write_text(json.dumps({
+                "run_config": {
+                    "task_config": "configs/tasks/mobile_pnp_ep120020.yaml",
+                    "hdf5": "/tmp/fake.hdf5",
+                    "start": 400,
+                    "end": 1190,
+                    "object": "packing_box_210",
+                    "box": "packing_box_210",
+                    "board": "burner_mjvqii_0",
+                    "active_arm": "left",
+                    "source_mode": "hdf5_states",
+                    "camera": "none",
+                }
+            }), encoding="utf-8")
+            args = _resolve_args([
+                "--replay-from", tmp,
+                "--camera", "world",
+                "--tags", "d2a_00",
+            ])
+        self.assertEqual(args.hdf5, "/tmp/fake.hdf5")
+        self.assertEqual(args.start, 400)
+        self.assertEqual(args.camera, "world")
+        self.assertEqual(args.tags, "d2a_00")
+
+    def test_load_candidates_rejects_missing_tags_without_all(self):
+        """未传 --all 且未传 --tags 时不再隐式回退 cand_00,cand_04。"""
+        from wbog.tasks.pnp_lunchbox.run_augmented import _load_candidates
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cand_path = Path(tmp) / "cands.json"
+            cand_path.write_text(json.dumps({
+                "proposals": [{"tag": "cand_00", "proposal_xy": [0.0, 0.0]}]
+            }), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                _load_candidates(str(cand_path), None, False)
+
+    def test_require_cache_hit_fails_fast_with_diff_before_sim(self):
+        """--require-cache-hit 未命中时在启动仿真前以退出码 2 报错并打印参数差异。"""
+        import io
+        from contextlib import redirect_stderr
+        from wbog.data.storage.prefix_cache import write_meta
+        from wbog.tasks.pnp_lunchbox.run_augmented import _cache_digest, _verify_required_cache_hit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_hdf5 = Path(tmp) / "ep.hdf5"
+            fake_hdf5.write_bytes(b"dummy")
+            cache_root = Path(tmp) / "cache"
+            write_meta(cache_root, "0" * 64, {
+                "hdf5": str(fake_hdf5.resolve()),
+                "start": 400, "end": 1190,
+                "active_arm": "left",
+                "object": "packing_box_210", "box": "packing_box_210",
+                "source_mode": "hdf5_states",
+            })
+            bad_args = argparse.Namespace(
+                require_cache_hit=True,
+                source_cache_dir=str(cache_root),
+                hdf5=str(fake_hdf5),
+                start=0, end=791,
+                active_arm="left",
+                object="packing_box_210", box="packing_box_210",
+                source_mode="hdf5_states",
+            )
+            digest = _cache_digest(bad_args)
+            buf = io.StringIO()
+            with redirect_stderr(buf):
+                with self.assertRaises(SystemExit) as ctx:
+                    _verify_required_cache_hit(bad_args, digest)
+            self.assertEqual(ctx.exception.code, 2)
+            self.assertIn("start: req=0 vs cached=400", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

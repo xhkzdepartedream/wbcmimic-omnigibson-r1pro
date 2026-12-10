@@ -14,60 +14,83 @@ import argparse
 import json
 import os
 import shutil
+import sys
 import time
 from typing import Any, Sequence
 
 import numpy as np
+import yaml
 
-import omnigibson as og  # noqa: E402
-from wbog.runtime.sim.camera_specs import resolve_camera_from_task_config  # noqa: E402
-from wbog.runtime.sim.environment import (  # noqa: E402
+from wbog.runtime.sim.camera_specs import resolve_camera_from_task_config
+from wbog.runtime.sim.environment import (
     SimulationSession,
     build_behavior_environment,
     external_cameras,
     safe_simulation_shutdown,
 )
-from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw  # noqa: E402
-from wbog.data.config.batch_manifest import (  # noqa: E402
+from wbog.core.geometry.rigid_transforms import pose_to_matrix_xyzw
+from wbog.data.config.batch_manifest import (
     load_batch_manifest,
     normalize_tags,
 )
-from wbog.data.storage.behavior_hdf5_demonstrations import (  # noqa: E402
+from wbog.data.storage.behavior_hdf5_demonstrations import (
     load_hdf5_episode_arrays,
     load_hdf5_episode_states,
     load_hdf5_prefix_states,
 )
-from wbog.data.storage.json_files import read_json, write_json  # noqa: E402
-from wbog.runtime.sim.trajectory_stepper import ExecutionConfig, QpRequest  # noqa: E402
-from wbog.tasks.pnp_lunchbox.orchestration import run_pnp_augmentation  # noqa: E402
-from wbog.runtime.sim.trajectory_source import load_source_path_npz  # noqa: E402
-from wbog.tasks.task_registry import add_shared_execution_arguments  # noqa: E402
-from wbog.data.storage.prefix_cache import (  # noqa: E402
+from wbog.data.storage.json_files import read_json, write_json
+from wbog.runtime.sim.trajectory_stepper import ExecutionConfig, QpRequest
+from wbog.tasks.pnp_lunchbox.orchestration import run_pnp_augmentation
+from wbog.runtime.sim.trajectory_source import load_source_path_npz
+from wbog.tasks.task_registry import add_shared_execution_arguments
+from wbog.data.storage.prefix_cache import (
     SOURCE_JSON_NAME,
     SOURCE_NPZ_NAME,
+    describe_cache_mismatch,
     load_source_entry,
+    read_meta,
     source_fingerprint,
     store_source_entry,
 )
-from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime  # noqa: E402
-from wbog.tasks.pnp_lunchbox import BOARD_NAME, BOX_NAME, OBJECT_NAME  # noqa: E402
+from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
 
-# 任务身份真源在包级 ``__init__``：CLI 默认值只是同名的本地别名。
-DEFAULT_OBJECT = OBJECT_NAME
-DEFAULT_BOX = BOX_NAME
-DEFAULT_BOARD = BOARD_NAME
-DEFAULT_CANDIDATES = "outputs/runs/pnp_tabletop_random_20261123/comparison.json"
 # 汇总 JSON 同时写文件：退出时 Kit 会接管标准输出，缓冲区里的打印可能丢失。
 SUMMARY_NAME = "run_summary.json"
 
+# 必须由 --task-config YAML、--replay-from 或显式 CLI 提供的核心任务字段（不再内置三明治默认值）。
+REQUIRED_TASK_FIELDS: tuple[str, ...] = (
+    "hdf5", "start", "end", "object", "box", "board", "active_arm", "source_mode",
+)
 
-def _load_candidates(path: str, tags: str | None, use_all: bool) -> tuple[list[dict], str | None]:
+# 允许从 --task-config 的 run_defaults 块或 --replay-from 的 run_config 块继承的字段。
+_YAML_SCALAR_FIELDS: tuple[str, ...] = (
+    "hdf5", "candidates_json", "start", "end", "object", "box", "board", "counter",
+    "tags", "active_arm", "source_mode", "qp_config", "qp_preset", "qp_backend",
+    "cap_base_linear", "base_weight", "base_weight_cap", "waist_weight",
+    "manipulability_weight", "camera", "review_camera_config", "source_cache_dir",
+    "settle_steps", "wait_steps", "lift_clearance_z", "gate_wait_steps",
+    "arm_obstacle_radius_scale", "base_radius", "arm_obstacle_influence_m",
+    "arm_obstacle_gain",
+)
+_YAML_BOOL_FIELDS: tuple[str, ...] = (
+    "all", "baseline_only", "skip_baseline", "safe_stack", "approach_replay",
+    "avoid_base_obstacles", "avoid_arm_obstacles", "decouple_idle_arm",
+    "save_all_frames", "record_sim_states", "no_track_left", "no_track_right",
+    "lock_base", "require_cache_hit",
+)
+
+
+def _load_candidates(path: str | None, tags: str | None, use_all: bool) -> tuple[list[dict], str | None]:
     """从既有物理筛查结果读取候选提议与支撑台面名。"""
+    if not path:
+        raise ValueError("缺少 --candidates-json（请在 CLI 或任务 YAML 中显式指定）")
     with open(path, encoding="utf-8") as handle:
         data = json.load(handle)
     proposals = [item for item in data.get("proposals", []) if item.get("tag") != "baseline"]
     if not use_all:
-        wanted = {item.strip() for item in (tags or "cand_00,cand_04").split(",") if item.strip()}
+        if not tags:
+            raise ValueError("未传 --all 时必须显式指定 --tags（不再使用隐式默认 tag）")
+        wanted = {item.strip() for item in str(tags).split(",") if item.strip()}
         proposals = [item for item in proposals if item.get("tag") in wanted]
         missing = wanted - {item["tag"] for item in proposals}
         if missing:
@@ -79,18 +102,24 @@ def _load_candidates(path: str, tags: str | None, use_all: bool) -> tuple[list[d
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    """构造任务参数解析器（含批量清单与前摇缓存开关）。"""
+    """构造任务参数解析器（默认不内置任何单任务实体/窗口，优先通过 --task-config YAML 加载）。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--hdf5", default="/home/binjie/pnp_stage/episode_00120020.hdf5")
+    parser.add_argument("--task-config", default=None,
+                        help="任务 YAML 路径（优先方式，如 configs/tasks/mobile_pnp_ep120020.yaml）；提供 run_defaults 与机位定义")
+    parser.add_argument("--replay-from", default=None,
+                        help="从已有运行目录的 run_summary.json 继承已验证参数，仅覆写 --tags/--camera/--out 等")
+    parser.add_argument("--require-cache-hit", action="store_true",
+                        help="开启后在启动仿真前校验前摇缓存必须命中，未命中立即打印参数差异并报错退出")
+    parser.add_argument("--hdf5", default=None, help="源示范 HDF5 路径（由 --task-config 或 CLI 提供）")
     parser.add_argument("--out", default=None, help="新运行目录；默认按时间戳生成")
-    parser.add_argument("--candidates-json", default=DEFAULT_CANDIDATES)
-    parser.add_argument("--start", type=int, default=1191)
-    parser.add_argument("--end", type=int, default=1843)
-    parser.add_argument("--object", default=DEFAULT_OBJECT)
-    parser.add_argument("--box", default=DEFAULT_BOX)
-    parser.add_argument("--board", default=DEFAULT_BOARD)
+    parser.add_argument("--candidates-json", default=None, help="候选提议 JSON 路径")
+    parser.add_argument("--start", type=int, default=None, help="源轨迹起始帧（由 --task-config 或 CLI 提供）")
+    parser.add_argument("--end", type=int, default=None, help="源轨迹结束帧（由 --task-config 或 CLI 提供）")
+    parser.add_argument("--object", default=None, help="被抓物实体名（由 --task-config 或 CLI 提供）")
+    parser.add_argument("--box", default=None, help="放置目标实体名（由 --task-config 或 CLI 提供）")
+    parser.add_argument("--board", default=None, help="源初态支撑面实体名（由 --task-config 或 CLI 提供）")
     parser.add_argument("--counter", default=None, help="支撑台面名；缺省取候选 JSON")
-    parser.add_argument("--tags", default=None, help="逗号分隔的候选 tag；默认最近与最远")
+    parser.add_argument("--tags", default=None, help="逗号分隔的候选 tag；未传 --all 时必填")
     parser.add_argument("--all", action="store_true", help="执行候选 JSON 中的全部候选")
     parser.add_argument("--baseline-only", action="store_true",
                         help="只回放源动作并跑 WBC 基线，不执行候选")
@@ -107,10 +136,10 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="速度 QP 覆盖 YAML 路径（支持 preset/overrides/frozen）；优先级高于预设、低于显式 CLI")
     parser.add_argument("--qp-preset", default=None,
                         help="QP 配置预设：legacy / daqp / pink_t11；缺省用 WholeBodyQpConfig 默认值")
-    parser.add_argument("--active-arm", choices=("left", "right"), default="right",
-                        help="抓取检测所使用的手臂（left 或 right）；默认 right")
-    parser.add_argument("--source-mode", choices=("replay", "hdf5_states"), default="replay",
-                        help="源目标解码方式：replay（默认开环重放）或 hdf5_states（逐帧真值零漂移解码）")
+    parser.add_argument("--active-arm", choices=("left", "right"), default=None,
+                        help="抓取检测所使用的手臂（left 或 right；由 --task-config 或 CLI 提供）")
+    parser.add_argument("--source-mode", choices=("replay", "hdf5_states"), default=None,
+                        help="源目标解码方式：replay 或 hdf5_states（由 --task-config 或 CLI 提供）")
     parser.add_argument("--base-weight-cap", type=float, default=None,
                         help="底盘权重乘子上限 min(k, cap)；调低让底盘近目标时仍参与；缺省走 QP 配置/预设")
     parser.add_argument("--waist-weight", type=float, default=None,
@@ -119,9 +148,9 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="可操作度梯度项缩放系数；缺省走 QP 配置/预设，设 0.0 完全关闭该项")
     parser.add_argument("--qp-backend", default=None,
                         help="QP 求解后端；缺省走 QP 配置/预设，可选 daqp（需把 .deps 加入 PYTHONPATH）")
-    parser.add_argument("--review-camera-config", default="configs/tasks/pnp_lunchbox_v1.yaml",
-                        help="任务 YAML；含随底盘与固定世界系机位定义")
-    parser.add_argument("--camera", default="base",
+    parser.add_argument("--review-camera-config", default=None,
+                        help="相机定义 YAML；默认沿用 --task-config")
+    parser.add_argument("--camera", default=None,
                         help="回放取帧机位：none 为纯物理零渲染；或 base / center / world / YAML 机位键名")
     parser.add_argument("--dump-scene-geometry", default=None,
                         help="可选：在恢复到 args.start 初态后把全部场景物体 pos/orn_xyzw/aabb 落盘到指定 JSON")
@@ -133,6 +162,148 @@ def _build_parser() -> argparse.ArgumentParser:
     # task_side=True 取任务 runner 的默认值，与原先手写 16 项逐项等价。
     add_shared_execution_arguments(parser, task_side=True)
     return parser
+
+
+def _load_task_config_defaults(path: str) -> dict[str, Any]:
+    """从任务 YAML 读取 ``run_defaults`` 字典。"""
+    with open(path, "r", encoding="utf-8") as handle:
+        data = yaml.safe_load(handle) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"任务配置 YAML 顶层必须是映射: {path}")
+    defaults = data.get("run_defaults") or {}
+    if not isinstance(defaults, dict):
+        raise ValueError(f"任务配置 run_defaults 必须是映射: {path}")
+    allowed = set(_YAML_SCALAR_FIELDS) | set(_YAML_BOOL_FIELDS)
+    unknown = sorted(set(defaults) - allowed)
+    if unknown:
+        raise ValueError(f"任务配置 {path} 的 run_defaults 含未知键: {unknown}")
+    return dict(defaults)
+
+
+def _load_replay_defaults(run_dir: str) -> dict[str, Any]:
+    """从已有运行目录的 ``run_summary.json`` 读取可继承的运行配置。"""
+    summary_path = os.path.join(run_dir, SUMMARY_NAME)
+    if not os.path.isfile(summary_path):
+        raise SystemExit(f"--replay-from 目录缺少 {SUMMARY_NAME}: {summary_path}")
+    summary = read_json(summary_path)
+    if not isinstance(summary, dict):
+        raise SystemExit(f"--replay-from 摘要格式无效: {summary_path}")
+    inherited: dict[str, Any] = {}
+    run_config = summary.get("run_config")
+    if isinstance(run_config, dict):
+        inherited.update(run_config)
+    else:
+        # 兼容历史目录：从 source / control / camera 尽量还原已验证字段。
+        source = summary.get("source") or {}
+        control = summary.get("control") or {}
+        camera = summary.get("camera") or {}
+        if isinstance(source, dict):
+            for key in ("hdf5", "start", "end", "object", "box", "board", "active_arm"):
+                if source.get(key) is not None:
+                    inherited[key] = source[key]
+        if isinstance(control, dict):
+            if control.get("source_mode") is not None:
+                inherited["source_mode"] = control["source_mode"]
+            if control.get("qp_config") is not None:
+                inherited["qp_config"] = control["qp_config"]
+        if isinstance(camera, dict) and camera.get("config_path"):
+            inherited.setdefault("review_camera_config", camera["config_path"])
+    return inherited
+
+
+def _apply_defaults_to_args(args: argparse.Namespace, defaults: dict[str, Any],
+                            *, parser_defaults: argparse.Namespace) -> None:
+    """把来自 YAML / replay-from 的默认配置填回未被 CLI 显式覆盖的字段。"""
+    for key in _YAML_SCALAR_FIELDS:
+        if key not in defaults or defaults[key] is None:
+            continue
+        current = getattr(args, key, None)
+        base_default = getattr(parser_defaults, key, None)
+        if current is None or current == base_default:
+            setattr(args, key, defaults[key])
+    for key in _YAML_BOOL_FIELDS:
+        if key not in defaults:
+            continue
+        if bool(defaults[key]) and not bool(getattr(args, key, False)):
+            setattr(args, key, True)
+
+
+def _resolve_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """解析参数并按 显式 CLI > --replay-from > --task-config 合并，缺必填项立即报错。"""
+    parser = _build_parser()
+    parser_defaults = parser.parse_args([])
+    args = parser.parse_args(argv)
+
+    # 先读 --replay-from（若其记录了 task_config 且 CLI 未传，也可一并继承）。
+    replay_defaults: dict[str, Any] = {}
+    if args.replay_from:
+        replay_defaults = _load_replay_defaults(args.replay_from)
+        if not args.task_config and replay_defaults.get("task_config"):
+            args.task_config = str(replay_defaults["task_config"])
+
+    # 合并顺序：先应用 replay（高优先于 YAML），再应用 task_config（只补仍为空的项）。
+    if replay_defaults:
+        _apply_defaults_to_args(args, replay_defaults, parser_defaults=parser_defaults)
+    if args.task_config:
+        yaml_defaults = _load_task_config_defaults(args.task_config)
+        _apply_defaults_to_args(args, yaml_defaults, parser_defaults=parser_defaults)
+        if not args.review_camera_config:
+            args.review_camera_config = args.task_config
+
+    if args.camera is None:
+        args.camera = "none"
+    if str(args.camera).strip().lower() != "none" and not args.review_camera_config:
+        raise SystemExit(
+            f"指定了 --camera {args.camera!r} 但缺少机位 YAML：请传 --task-config <yaml> 或 --review-camera-config <yaml>"
+        )
+
+    missing = [field for field in REQUIRED_TASK_FIELDS if getattr(args, field, None) is None]
+    if missing:
+        raise SystemExit(
+            "缺少必填任务参数（已移除静态三明治默认参数）: "
+            + ", ".join(missing)
+            + "\n请通过 --task-config configs/tasks/mobile_pnp_ep120020.yaml"
+            + "（或 configs/tasks/pnp_lunchbox_v1.yaml / --replay-from <run_dir>）提供。"
+        )
+    return args
+
+
+def _run_config_snapshot(args: argparse.Namespace) -> dict[str, Any]:
+    """生成写入 ``run_summary.json`` 的自描述运行配置，供后续 ``--replay-from`` 零偏差复现。"""
+    snapshot: dict[str, Any] = {
+        "task_config": args.task_config,
+        "review_camera_config": args.review_camera_config,
+    }
+    for key in (*_YAML_SCALAR_FIELDS, *_YAML_BOOL_FIELDS):
+        if key == "require_cache_hit":
+            continue
+        value = getattr(args, key, None)
+        if value is not None:
+            snapshot[key] = value
+    return snapshot
+
+
+def _verify_required_cache_hit(args: argparse.Namespace, digest: str | None) -> None:
+    """开启 ``--require-cache-hit`` 时在启动仿真前 0 秒校验前摇缓存必须命中。"""
+    if not getattr(args, "require_cache_hit", False):
+        return
+    if not args.source_cache_dir:
+        raise SystemExit("开启 --require-cache-hit 时必须同时提供 --source-cache-dir")
+    if digest is None:
+        raise SystemExit(
+            f"--require-cache-hit 仅适用于 source_mode=hdf5_states，当前为 {args.source_mode!r}"
+        )
+    if read_meta(args.source_cache_dir, digest) is None:
+        detail = describe_cache_mismatch(
+            args.source_cache_dir,
+            requested={
+                "hdf5": args.hdf5, "start": args.start, "end": args.end,
+                "active_arm": args.active_arm, "object": args.object,
+                "box": args.box, "source_mode": args.source_mode,
+            },
+        )
+        print(detail, file=sys.stderr, flush=True)
+        raise SystemExit(2)
 
 
 def _resolve_camera(args: argparse.Namespace) -> dict[str, Any]:
@@ -208,7 +379,8 @@ def _prepare_scene(args: argparse.Namespace, env: Any, session: SimulationSessio
         并附 ``prefix_ms``/``source_hit``/``cache_warnings`` 便于回报分段耗时。
     失败行为: HDF5 帧区间非法时抛 ``ValueError``；缓存损坏记录到 ``cache_warnings`` 后回退完整前摇。
     """
-    import torch  # 延迟导入：本机离线环境未装 torch 时仍可导入本模块做参数与计划测试
+    import omnigibson as og
+    import torch  # 延迟导入：本机离线环境未装 omnigibson/torch 时仍可导入本模块做参数与计划测试
 
     prepared: dict[str, Any] = {"source_hit": False, "prefix_ms": 0.0,
                                 "cache_warnings": []}
@@ -446,16 +618,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         批清单下单组失败记录到该组 ``error`` 字段并继续，最终以非零退出码结束；
         仿真异常原样上抛，并在 ``finally`` 里关闭环境。
     """
-    import torch  # 延迟导入：理由同 _prepare_scene
-
-    args = _build_parser().parse_args(argv)
+    args = _resolve_args(argv)
 
     groups: list[tuple[str | None, dict[str, Any] | None]] = [(None, None)]
     if args.batch_manifest:
         manifest = load_batch_manifest(args.batch_manifest)
         groups = [(group.name, manifest.resolved(group)) for group in manifest.groups]
 
-    # 建环境之前先把所有输出目录与候选校验一遍，避免白跑一次 140 s 冷启动。
+    # 建环境之前先把所有输出目录、候选与必中缓存校验一遍，避免白跑一次 140 s 冷启动。
     planned: list[tuple[argparse.Namespace, list[dict] | None, str | None]] = []
     for group_name, settings in groups:
         effective = _group_args(args, settings)
@@ -469,11 +639,17 @@ def main(argv: Sequence[str] | None = None) -> None:
             if not effective.counter and not counter_from_json:
                 raise SystemExit("候选 JSON 未给出支撑台面，且未传 --counter")
         planned.append((effective, candidates, counter_from_json))
-    for effective, _, _ in planned:
-        os.makedirs(effective.out, exist_ok=False)
 
     camera = _resolve_camera(args)
     digest = _cache_digest(args)
+    _verify_required_cache_hit(args, digest)
+
+    for effective, _, _ in planned:
+        os.makedirs(effective.out, exist_ok=False)
+
+    import omnigibson as og  # 延迟导入：参数/YAML/缓存全部过关后再加载仿真引擎
+    import torch
+
     results: list[dict[str, Any]] = []
     with safe_simulation_shutdown(og):
         env, _, _, _ = build_behavior_environment(
@@ -521,11 +697,13 @@ def main(argv: Sequence[str] | None = None) -> None:
                 prepared["cache_source"] = prepared.get("cache_source") or _cached_source(
                     args, digest, effective.out)
 
+        run_config = _run_config_snapshot(args)
         if len(results) == 1 and args.batch_manifest is None:
             payload: dict[str, Any] = dict(results[0])
             payload["cold_start"] = cold_start
+            payload["run_config"] = run_config
         else:
-            payload = {"cold_start": cold_start, "runs": results}
+            payload = {"cold_start": cold_start, "run_config": run_config, "runs": results}
         # 必须在 with 内落盘：退出 with 时 og.shutdown() 会直接终止进程，之后的代码跑不到。
         write_json(os.path.join(results[0]["out_dir"], SUMMARY_NAME), payload)
         try:

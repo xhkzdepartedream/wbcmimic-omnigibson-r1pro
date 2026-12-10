@@ -71,23 +71,22 @@ python -m wbog.tasks.pnp_lunchbox.screen \
 python -m scripts.eval.assess_run --task pnp_lunchbox \
   outputs/runs/<run>/cand_board_00 -- --geom <场景几何 JSON> --out /tmp/assess.json
 
-# 2) 先验证源目标解码与 WBC 基线
-python -m wbog.tasks.pnp_lunchbox.run_augmented --out outputs/runs/pnp_augmented_<ts> \
-  --baseline-only
+# 2) 先验证源目标解码与 WBC 基线（必须显式传 --task-config YAML，不再内置静态三明治默认值）
+python -m wbog.tasks.pnp_lunchbox.run_augmented \
+  --task-config configs/tasks/pnp_lunchbox_v1.yaml \
+  --out outputs/runs/pnp_augmented_<ts> --baseline-only
 
-# 3) 指定候选；基线已验证时可跳过重复的 WBC 基线
-python -m wbog.tasks.pnp_lunchbox.run_augmented --out outputs/runs/pnp_augmented_<ts> \
-  --candidates-json /tmp/new_candidates.json --tags cand_board_00
-python -m wbog.tasks.pnp_lunchbox.run_augmented --out outputs/runs/pnp_augmented_<ts> \
-  --tags cand_board_00 --skip-baseline
+# 3) 移动 PnP 优先使用专用 YAML（已内置窗口/实体/安全栈/缓存/全帧保存），亦可 --replay-from 已有目录
+python -m scripts.pipeline.run_task --task pnp_lunchbox \
+  --task-config configs/tasks/mobile_pnp_ep120020.yaml \
+  --out outputs/runs/pnp_augmented_<ts> --require-cache-hit \
+  -- --candidates-json /tmp/new_candidates.json --tags d2a_00
 ```
 
-`--candidates-json` 读的是含 `proposals` 字段的 JSON：既可以是 `screen.py` 的输出，
-也可以是历史物理筛查的 `comparison.json`（默认值即指向历史运行目录）。本入口不重新采样。
+`--candidates-json` 读的是含 `proposals` 字段的 JSON：必须显式指定，且未传 `--all` 时必须显式传 `--tags`（不再使用隐式默认候选文件或默认 tag）。本入口不重新采样。
 
-外部相机由 `--camera` 选择：默认 `base`（随底盘相机 `pnp_base_follow`，540×540，来自任务 YAML
-的 `base_follow_camera`），`--camera world` 回到固定世界系展示相机 `pnp_review`（`review_camera`）。
-实际机位写进 `<out>/camera.json` 与 `comparison.json` 的 `camera` 字段。
+外部相机由 `--camera` 选择：未指定且 YAML 未配置时默认 `none`（纯物理零渲染）；配置 YAML 中可选择 `base`（`base_follow_camera`）、`center`（`center_follow_camera`）或 `world`（`review_camera`）。
+实际机位写进 `<out>/camera.json` 与 `run_summary.json` 的 `camera` 字段。
 
 ## 算法要点
 
@@ -112,4 +111,4 @@ python -m wbog.tasks.pnp_lunchbox.run_augmented --out outputs/runs/pnp_augmented
 
 - 源动作不变；抓取端是否成功取决于扰动后物体是否仍在夹爪可达范围——这正是 DR 对照要观察的。
 - 放置段目标仍是固定 `packing_box_210`，不做整条手轨迹的全局刚体平移。
-- 物体名只出现在 `configs/tasks/pnp_lunchbox_v1.yaml` 与本包 CLI 默认值，不在通用层硬编码。
+- 物体名与源窗口由任务 YAML（`configs/tasks/mobile_pnp_ep120020.yaml` / `configs/tasks/pnp_lunchbox_v1.yaml`）或显式 CLI 声明，`run_augmented` 不再内置三明治默认值，也不在通用层硬编码。

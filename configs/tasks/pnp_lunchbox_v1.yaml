@@ -7,6 +7,18 @@
 # 被抓物与放置目标在此声明，不写进通用层。
 task_id: pnp_lunchbox_v1
 task_type: single_arm_pick_place
+# 静态三明治桌面 PnP 运行默认配置：run_augmented 不再内置三明治默认值，
+# 需要跑静态三明治时通过 --task-config configs/tasks/pnp_lunchbox_v1.yaml 显式加载。
+run_defaults:
+  hdf5: /home/binjie/pnp_stage/episode_00120020.hdf5
+  start: 1191
+  end: 1843
+  object: club_sandwich_209
+  box: packing_box_210
+  board: chopping_board_211
+  active_arm: right
+  source_mode: replay
+  camera: base
 roles:
   manipulated_object:
     source: scene_object
