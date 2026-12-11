@@ -50,8 +50,9 @@ class _Object:
 class _Robot:
     """假机器人：只暴露 ``_ag_obj_in_hand`` 供抓取判定使用。"""
 
-    def __init__(self, holding=()) -> None:
+    def __init__(self, holding=(), grasping_mode="assisted") -> None:
         self._ag_obj_in_hand = {f"link_{i}": item for i, item in enumerate(holding)}
+        self.grasping_mode = grasping_mode
 
 
 class _KinematicModel:
@@ -112,11 +113,11 @@ def _targets(count: int, pose=None) -> np.ndarray:
     return np.repeat(np.stack([base, base])[None], count, axis=0)
 
 
-def _stepper(runtime, source, targets, *, config=None, solve_fn=None, action_fn=None, step_observer=None):
+def _stepper(runtime, source, targets, *, config=None, solve_fn=None, action_fn=None, step_observer=None, robot=None):
     """装配一个不需要真环境语义的 stepper。"""
     env = types.SimpleNamespace(scene=types.SimpleNamespace(
         objects=[_Object("target_obj"), _Object("box_obj", (0.0, 1.0, 0.5))],
-        robots=[_Robot()]))
+        robots=[robot or _Robot()]))
     fake_state = types.SimpleNamespace(base_pose_world=runtime.base_pose)
     patcher = mock.patch.object(stepper_mod, "capture_robot_state",
                                 lambda runtime, reading=None, **_: fake_state)
@@ -135,6 +136,41 @@ def _stepper(runtime, source, targets, *, config=None, solve_fn=None, action_fn=
     # 生产代码在构造后不再调用 capture_robot_state 之外的注入点，故此处仍需要打补丁包住 run。
     stepper._fake_state = fake_state
     return stepper, patcher
+
+
+class ExecutionConfigValidationTest(unittest.TestCase):
+    """``ExecutionConfig`` 构造期校验：活动臂拼错与非法数值不得静默回落。"""
+
+    def test_valid_active_arms_are_normalized(self) -> None:
+        """``left`` / ``right`` / ``both`` 含大小写空格均合法且被规范化。"""
+        for raw, normalized, indices in (
+            (" LEFT ", "left", (0,)), ("Right", "right", (1,)),
+            ("both", "both", (0, 1))):
+            config = ExecutionConfig(active_arm=raw)
+            self.assertEqual(config.active_arm, normalized)
+            self.assertEqual(config.active_indices, indices)
+            self.assertEqual(config.active_index, 0 if normalized == "left" else 1)
+
+    def test_bad_active_arm_is_rejected(self) -> None:
+        """拼错或空活动臂直接 ``ValueError``，不静默按右臂执行。"""
+        for active_arm in ("lef", "LEFT_ARM", "", None):
+            with self.subTest(active_arm=active_arm):
+                with self.assertRaises(ValueError):
+                    ExecutionConfig(active_arm=active_arm)
+
+    def test_invalid_numeric_fields_are_rejected(self) -> None:
+        """半径/时间步为 0、非负量/步数为负、门控等待与倾角上限非法时均构造失败。"""
+        cases = (
+            {"base_radius_m": 0.0}, {"base_obstacle_influence_m": -0.1},
+            {"control_dt": 0.0}, {"wait_steps": -1}, {"start_index": -1},
+            {"gate_wait_steps": -1}, {"max_base_tilt_abort_deg": 0.0},
+            {"base_obstacle_margin_m": -0.01}, {"position_tol_m": -1e-3},
+            {"base_smooth_tau_s": -0.05},
+        )
+        for kwargs in cases:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    ExecutionConfig(**kwargs)
 
 
 class StepOnceTest(unittest.TestCase):
@@ -171,6 +207,31 @@ class StepOnceTest(unittest.TestCase):
         self.stepper.step_once(_pose(), _pose(), [0.5, 0.5], 2)
         self.assertEqual(self.stepper.tracker.grasp_step, 0)
         self.assertEqual(self.stepper.tracker.release_step, 2)
+
+    def test_physical_mode_record_clears_assisted_grasp_fields(self) -> None:
+        """纯物理抓取下 finalize 记录 grasping_mode，并把辅助抓取字段清空。"""
+        runtime = _Runtime()
+        stepper, patcher = _stepper(
+            runtime, _Source([[0.5, 0.5]] * 2), _targets(2),
+            robot=_Robot(holding=[object()], grasping_mode="physical"))
+        with patcher:
+            record = stepper.run_sequence()
+        self.assertEqual(record["grasping_mode"], "physical")
+        for key in ("grasp_step", "grasp_source_index", "release_step",
+                    "release_source_index", "grasp_triggered", "held_at_end"):
+            self.assertIsNone(record[key], key)
+
+    def test_missing_grasping_mode_keeps_assisted_boolean_defaults(self) -> None:
+        """离线假机器人未定义 grasping_mode 时，record 如实写 None 且保留布尔抓取标记。"""
+        runtime = _Runtime()
+        bare_robot = types.SimpleNamespace(_ag_obj_in_hand={})
+        stepper, patcher = _stepper(
+            runtime, _Source([[0.5, 0.5]] * 2), _targets(2), robot=bare_robot)
+        with patcher:
+            record = stepper.run_sequence()
+        self.assertIsNone(record["grasping_mode"])
+        self.assertIs(record["grasp_triggered"], False)
+        self.assertIs(record["held_at_end"], False)
 
     def test_solver_failure_stops_and_records(self) -> None:
         """求解器返回非 SOLVED 时立刻早停并写入 failure/failure_message。"""

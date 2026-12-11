@@ -17,7 +17,7 @@
   ``passed`` / ``boundary`` / ``failed``，供 ``scripts/tools/summarize_run.py`` 复用。
 · 中立返回物：``AssessmentOutcome``（判定载荷 + 落盘路径 + 是否通过）也住在本模块，
   由碰撞评估器与任务注册表共用，避免为一个 3 字段冻结数据类单独开文件。
-· 底盘姿态（可选）：传入最大底盘倾角时，超过倾角红线（默认 15°）直接判失败。
+· 底盘姿态（可选）：传入最大底盘倾角时，达到或超过倾角红线（默认 15°）直接判失败。
 
 为什么不按帧数豁免：早期 PnP 实现用 ``PRE_GRASP_EXEMPT_FRAMES`` 把抓取前的固定帧数
 排除在判定之外，该阈值来自单一场景的扫描结果（close_start=279 时取 80），换任务、
@@ -53,7 +53,7 @@ STAGE1_OBJECT_DISP_TOL_M = 0.030
 STAGE2_BOX_DISP_TOL_M = 0.020
 """阶段二盒子位移容差（米）。"""
 BASE_TILT_TOL_DEG = 15.0
-"""底盘最大倾角红线（度）：超过该值视为失稳或倾翻。"""
+"""底盘最大倾角红线（度）：达到或超过该值视为失稳或倾翻。"""
 
 
 def classify_run_verdict(
@@ -75,6 +75,7 @@ def classify_run_verdict(
       · row: 汇总行，读取 ``initial_state_legal`` / ``failure`` / ``collision_passed`` /
         ``executed_actions`` / ``status`` / ``grasp_step`` / ``grasp_triggered`` /
         ``base_tilt_max_deg`` / ``final_error_vs_goal_m``。
+      · ``grasping_mode='physical'`` 时没有辅助抓取边沿，不套用抓取 gate。
       · error_threshold_m: 末位误差边界线（米），超过即 boundary。
       · tilt_threshold_deg: 底盘倾角红线（度），达到即 failed。
     输出: ``"passed"`` / ``"boundary"`` / ``"failed"`` 三值字符串；字段缺失视为不违规。
@@ -90,11 +91,12 @@ def classify_run_verdict(
     executed = row.get("executed_actions")
     if executed is not None and int(executed) <= 0:
         return "failed"
-    if (row.get("status") != "BASELINE" and row.get("grasp_step") is None
-            and row.get("grasp_triggered") is False):
-        return "failed"
     tilt = row.get("base_tilt_max_deg")
     if tilt is not None and float(tilt) >= float(tilt_threshold_deg):
+        return "failed"
+    if (row.get("grasping_mode") != "physical" and row.get("status") != "BASELINE"
+            and row.get("grasp_step") is None
+            and row.get("grasp_triggered") is False):
         return "failed"
     err = row.get("final_error_vs_goal_m")
     if err is not None and float(err) > float(error_threshold_m):
@@ -170,7 +172,7 @@ def evaluate_two_stage_contact_semantics(
       · 位移分档：阶段一盒子、阶段一物体、阶段二盒子超过对应硬容差即判撞；
         阶段一物体在无非活动部位撞击且处于 ``(stage1_obj_disp_warn_m, stage1_obj_disp_tol_m]``
         区间时，视为抓前轻触微动，记入 ``warnings`` 而不判失败。
-      · 底盘倾角：传入 ``max_base_tilt_deg`` 且超过 ``base_tilt_tol_deg`` 时直接判失败。
+      · 底盘倾角：传入 ``max_base_tilt_deg`` 且达到或超过 ``base_tilt_tol_deg`` 时直接判失败。
       · 阶段二：``robot_box`` 命中判撞；``object_box`` 在释放前只登记步号。
       · 同体模式：``same_body=True``（或 ``manipulated_body`` 与 ``support_body`` 同名）时
         物体与盒子是同一刚体，阶段一把两类接触对合并后统一走活动夹爪白名单（缺明细或
@@ -234,11 +236,13 @@ def evaluate_two_stage_contact_semantics(
                        {"contact_parts": sorted(parts), "same_body": True})
     else:
         for step in stage1_indices:
-            if not (0 <= step < len(robot_box_contact)) or not robot_box_contact[step]:
-                continue
-            record_hit("stage1", step, "robot_box_contact")
-        for step in stage1_indices:
-            if not (0 <= step < len(robot_object_contact)) or not robot_object_contact[step]:
+            box_hit = (0 <= step < len(robot_box_contact)
+                       and bool(robot_box_contact[step]))
+            object_hit = (0 <= step < len(robot_object_contact)
+                          and bool(robot_object_contact[step]))
+            if box_hit:
+                record_hit("stage1", step, "robot_box_contact")
+            if not object_hit:
                 continue
             parts = step_contact_parts(pairs_by_step, step, "robot_object")
             if parts and parts <= active_parts:
@@ -267,7 +271,7 @@ def evaluate_two_stage_contact_semantics(
     stage2_box_clear = same_body_effective or (
         not robot_box_stage2 and stage2_box_displacement_m <= stage2_box_disp_tol_m)
     tilt_value = None if max_base_tilt_deg is None else float(max_base_tilt_deg)
-    base_tilt_clear = tilt_value is None or tilt_value <= float(base_tilt_tol_deg)
+    base_tilt_clear = tilt_value is None or tilt_value < float(base_tilt_tol_deg)
 
     warnings: list[dict[str, Any]] = []
     if stage1_object_clear and stage1_object_displacement_m > stage1_obj_disp_warn_m:

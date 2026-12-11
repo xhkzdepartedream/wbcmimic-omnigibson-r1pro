@@ -162,6 +162,7 @@ def summarize_single_run(
         "executed_actions": wbc.get("executed_actions"),
         "planned_actions": wbc.get("planned_actions"),
         "failure": wbc.get("failure"),
+        "grasping_mode": wbc.get("grasping_mode"),
         "grasp_step": wbc.get("grasp_step"),
         "release_step": wbc.get("release_step"),
         "grasp_triggered": wbc.get("grasp_triggered"),

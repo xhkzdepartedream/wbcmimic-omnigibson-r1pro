@@ -224,13 +224,45 @@ def project_base_velocity_onto_halfspaces(velocity_xy: Sequence[float],
     return velocity, violation
 
 
+def _require_finite_number(
+    name: str,
+    value: Any,
+    *,
+    positive: bool = False,
+) -> float:
+    """校验配置标量为有限非负数，``positive=True`` 时要求严格大于 0。
+
+    分条:
+      · 拒绝 bool 与非实数类型，避免把开关注入数值字段。
+      · ``positive=False`` 时要求 ``>= 0``，拦截负容差、负增益与负平滑时间常数。
+    """
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+            value, (int, float, np.integer, np.floating)):
+        raise ValueError(f"{name} 必须是有限数值，实际 {value!r}")
+    number = float(value)
+    if not math.isfinite(number) or (positive and number <= 0.0) or (not positive and number < 0.0):
+        requirement = "有限且 > 0" if positive else "有限且 >= 0"
+        raise ValueError(f"{name} 必须{requirement}，实际 {value!r}")
+    return number
+
+
+def _require_nonnegative_int(name: str, value: Any) -> int:
+    """校验步数/索引字段为非负整数。"""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise ValueError(f"{name} 必须是非负整数，实际 {value!r}")
+    number = int(value)
+    if number < 0:
+        raise ValueError(f"{name} 必须 >= 0，实际 {value!r}")
+    return number
+
+
 @dataclass
 class ExecutionConfig:
     """一次轨迹执行的开关集合；默认值与旧 ``run_controller_trajectory`` 逐项一致。
 
     输入: 各字段可在构造时覆盖；``qp_bundle`` 为可选已装配配置包（本类不构建）。
     输出: 不可变语义的普通数据容器（可直接 ``dataclasses.replace`` 派生变体）。
-    失败行为: 构造阶段不做校验；非法值在推进到对应步骤时由下层抛错。
+    失败行为: 构造阶段即校验活动臂名、步数/索引与数值字段；非法值直接 ``ValueError``。
     """
 
     control_dt: float = 1.0 / 30.0
@@ -264,20 +296,55 @@ class ExecutionConfig:
     max_base_tilt_abort_deg: float | None = None
     qp_bundle: QpConfigBundle | None = None
 
+    def __post_init__(self) -> None:
+        """在构造阶段收口配置错误，避免拼错臂名或负半径静默跑完整条轨迹。
+
+        分条:
+          · 活动臂只接受 ``left`` / ``right`` / ``both``，并统一回写规范小写值。
+          · 步数、索引与非负量在入口校验；半径、影响范围、时间步与限速必须严格为正。
+          · 可选限速/倾角上限仅在显式给值时校验，``None`` 仍表示不启用。
+        """
+        mode = str(self.active_arm).strip().lower()
+        if mode not in {"left", "right", "both"}:
+            raise ValueError("active_arm 只能是 left/right/both，实际 "
+                             f"{self.active_arm!r}")
+        self.active_arm = mode
+
+        self.control_dt = _require_finite_number(
+            "control_dt", self.control_dt, positive=True)
+        self.wait_steps = _require_nonnegative_int("wait_steps", self.wait_steps)
+        self.start_index = _require_nonnegative_int("start_index", self.start_index)
+        self.gate_wait_steps = _require_nonnegative_int(
+            "gate_wait_steps", self.gate_wait_steps)
+
+        for name in ("base_radius_m", "base_obstacle_influence_m",
+                     "arm_obstacle_influence_m"):
+            setattr(self, name, _require_finite_number(name, getattr(self, name),
+                                                        positive=True))
+        for name in ("base_obstacle_margin_m", "base_obstacle_gain",
+                     "arm_obstacle_gain", "position_tol_m", "rotation_tol_rad",
+                     "base_smooth_tau_s"):
+            setattr(self, name, _require_finite_number(name, getattr(self, name)))
+        for name in ("base_accel_limit_mps2", "base_decel_limit_mps2",
+                     "base_yaw_accel_limit_rps2", "base_yaw_decel_limit_rps2",
+                     "max_base_tilt_abort_deg"):
+            value = getattr(self, name)
+            if value is not None:
+                setattr(self, name, _require_finite_number(name, value, positive=True))
+
     @property
     def active_indices(self) -> tuple[int, ...]:
         """活动臂在 ``ARMS`` 中的列号元组：左 ``(0,)``、右 ``(1,)``、双臂 ``(0, 1)``。"""
-        mode = str(self.active_arm).strip().lower()
-        if mode == "both":
+        if self.active_arm == "both":
             return (0, 1)
-        if mode == "left":
+        if self.active_arm == "left":
             return (0,)
         return (1,)
 
     @property
     def active_index(self) -> int:
         """兼容单臂调用方的活动臂主列号：左 0，其余（右/双臂）返回 1。"""
-        return 0 if str(self.active_arm).strip().lower() == "left" else 1
+        return 0 if self.active_arm == "left" else 1
 
 
 def build_safe_stack_execution_config(
@@ -580,6 +647,10 @@ class TrajectoryStepper:
         self.target_object = by_name[object_name]
         self.support_object = by_name.get(box_name)
         self.robot = env.scene.robots[0]
+        raw_grasping_mode = getattr(self.robot, "grasping_mode", None)
+        self.grasping_mode = (
+            None if raw_grasping_mode is None
+            else (str(raw_grasping_mode).strip().lower() or None))
         self.solve_fn = solve_fn or solve_whole_body_velocity
         self.action_fn = action_fn or map_body_velocity_to_environment_action
         self.frame_fn = frame_fn or save_camera_frames_async
@@ -900,8 +971,10 @@ class TrajectoryStepper:
             rotations.append(rotation_error)
         self.buffers["position_error_m"].append(positions)
         self.buffers["rotation_error_rad"].append(rotations)
-        held = self.target_object in (getattr(self.robot, "_ag_obj_in_hand", {}) or {}).values()
-        self.tracker.update(held, self.executed, source_index)
+        if self.grasping_mode != "physical":
+            held = self.target_object in (
+                getattr(self.robot, "_ag_obj_in_hand", {}) or {}).values()
+            self.tracker.update(held, self.executed, source_index)
         self.executed += 1
         if self.frame_sink is not None and (
                 config.save_all_frames or self.executed == 1
@@ -1116,12 +1189,19 @@ class TrajectoryStepper:
             "start_index": int(config.start_index),
             "failure": self.failure,
             "failure_message": self.failure_message,
-            "grasp_step": self.tracker.grasp_step,
-            "grasp_source_index": self.tracker.grasp_source,
-            "release_step": self.tracker.release_step,
-            "release_source_index": self.tracker.release_source,
-            "grasp_triggered": self.tracker.grasp_step is not None,
-            "held_at_end": bool(self.tracker.held_before),
+            "grasping_mode": self.grasping_mode,
+            "grasp_step": (None if self.grasping_mode == "physical"
+                            else self.tracker.grasp_step),
+            "grasp_source_index": (None if self.grasping_mode == "physical"
+                                    else self.tracker.grasp_source),
+            "release_step": (None if self.grasping_mode == "physical"
+                              else self.tracker.release_step),
+            "release_source_index": (None if self.grasping_mode == "physical"
+                                      else self.tracker.release_source),
+            "grasp_triggered": (None if self.grasping_mode == "physical"
+                                 else self.tracker.grasp_step is not None),
+            "held_at_end": (None if self.grasping_mode == "physical"
+                             else bool(self.tracker.held_before)),
             "first_wait": self.first_wait,
             "pre_release_wait": self.pre_release_wait,
             "qp_config": qp_config,

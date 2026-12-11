@@ -13,7 +13,8 @@ from scripts.tools import summarize_run as sr
 def _write_mock_run(run_dir: Path, *, tag: str, legal: bool = True, failure: str | None = None,
                     grasp: int | None = 328, release: int | None = 662,
                     err: float = 0.015, tilt: float = 0.8, pitch_min: float = -2.1,
-                    collision: dict | None = None) -> None:
+                    collision: dict | None = None,
+                    grasping_mode: str = "assisted") -> None:
     """构造最小标准运行子目录（record.json + posture.json + 帧目录）。
 
     ``collision`` 非 None 时额外落盘 ``collision_assessment.json``，用于验证
@@ -33,6 +34,7 @@ def _write_mock_run(run_dir: Path, *, tag: str, legal: bool = True, failure: str
             "release_step": release,
             "grasp_triggered": grasp is not None,
             "held_at_end": False,
+            "grasping_mode": grasping_mode,
             "object_displacement_m": 0.80 if grasp is not None else 0.0,
             "max_left_position_error_m": 0.25,
             "max_right_position_error_m": 0.12,
@@ -151,6 +153,18 @@ class CollisionVerdictLinkageTest(unittest.TestCase):
         self.assertIsNone(legacy["collision_first_reason"])
         self.assertIsNone(legacy["visibility_passed"])
         self.assertEqual(legacy["verdict"], "passed")
+        self.assertEqual(legacy["grasping_mode"], "assisted")
+
+    def test_physical_mode_skips_grasp_gate_in_summary(self) -> None:
+        """纯物理模式无辅助抓取边沿时汇总仍判 passed 并透传模式。"""
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "phys"
+            _write_mock_run(run_dir, tag="phys", grasp=None, release=None,
+                            grasping_mode="physical")
+            row = self._summarize(run_dir)
+        self.assertEqual(row["grasping_mode"], "physical")
+        self.assertIsNone(row["grasp_step"])
+        self.assertEqual(row["verdict"], "passed")
 
     def test_malformed_collision_file_is_ignored(self):
         """评估 JSON 损坏时按缺失处理，不中断汇总。"""

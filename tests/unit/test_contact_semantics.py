@@ -124,17 +124,48 @@ class ContactSemanticsTests(unittest.TestCase):
         self.assertEqual(result["warnings"], [])
 
     def test_base_tilt_threshold_blocks_tipover_and_allows_small_tilt(self):
-        """底盘倾角超过 15° 判失稳失败，小倾角与未传倾角时通过。"""
+        """底盘倾角达到/超过 15° 判失稳失败，小倾角与未传倾角时通过。"""
         ok = self._evaluate(max_base_tilt_deg=5.0)
         self.assertTrue(ok["passed"])
         self.assertTrue(ok["base"]["tilt_clear"])
         self.assertAlmostEqual(ok["base"]["max_tilt_deg"], 5.0)
+
+        boundary = self._evaluate(max_base_tilt_deg=15.0)
+        self.assertFalse(boundary["passed"])
+        self.assertFalse(boundary["base"]["tilt_clear"])
+        self.assertEqual(boundary["first_collision"]["reason"], "base_tilt_exceeded")
 
         tipped = self._evaluate(max_base_tilt_deg=20.0)
         self.assertFalse(tipped["passed"])
         self.assertFalse(tipped["base"]["tilt_clear"])
         self.assertEqual(tipped["first_collision"]["reason"], "base_tilt_exceeded")
         self.assertEqual(tipped["first_collision"]["stage"], "base")
+
+    def test_stage1_first_collision_uses_execution_order(self):
+        """阶段一首次判撞按执行先后：早步物体非法接触压过晚步盒子接触。"""
+        result = self._evaluate(
+            robot_box=[7],
+            robot_object=[3],
+            pairs={3: _pairs(robot_object=["other_robot"]),
+                   7: _pairs(robot_box=["right_gripper"])})
+        self.assertFalse(result["passed"])
+        first = result["first_collision"]
+        self.assertEqual(first["reason"], "inactive_part_hits_object")
+        self.assertEqual(first["step"], 3)
+        self.assertEqual(result["stage1"]["contact_steps"], 2)
+        self.assertEqual(result["stage1"]["blocked_object_contact_steps"], [3])
+
+    def test_stage1_same_step_box_contact_takes_priority(self):
+        """同一步盒子与非法物体接触并存时，首次原因固定为 robot_box_contact。"""
+        result = self._evaluate(
+            robot_box=[4],
+            robot_object=[4],
+            pairs={4: _pairs(robot_box=["other_robot"]),
+                   })
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["first_collision"]["reason"], "robot_box_contact")
+        self.assertEqual(result["first_collision"]["step"], 4)
+        self.assertEqual(result["stage1"]["blocked_object_contact_steps"], [4])
 
     def test_stage1_box_displacement_exceeded(self):
         """盒子位移超过容差时判撞。"""
@@ -261,6 +292,15 @@ class ClassifyRunVerdictTests(unittest.TestCase):
         self.assertEqual(classify_run_verdict(dict(base, final_error_vs_goal_m=0.06)),
                          "boundary")
         self.assertEqual(classify_run_verdict(dict(base, base_tilt_max_deg=15.0)), "failed")
+
+    def test_physical_grasping_skips_grasp_gate(self):
+        """纯物理模式无辅助抓取边沿时不再被误判 failed。"""
+        row = {"status": "EXECUTED", "executed_actions": 10, "grasp_step": None,
+               "grasp_triggered": None, "grasping_mode": "physical",
+               "final_error_vs_goal_m": 0.01}
+        self.assertEqual(classify_run_verdict(row), "passed")
+        self.assertEqual(classify_run_verdict(dict(row, grasping_mode="assisted",
+                                                   grasp_triggered=False)), "failed")
 
     def test_collision_failure_forces_failed(self):
         """碰撞裁判 failed 时即使精度与倾角都达标也判 failed。"""
