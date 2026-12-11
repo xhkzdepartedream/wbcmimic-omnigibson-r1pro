@@ -126,7 +126,7 @@ class WeightSwitchTests(unittest.TestCase):
         """problem 携带 cfg.solver 快照；覆盖 SolverConfig 后组装结果同步变化。"""
         default = self._problem(new.WholeBodyQpConfig())
         self.assertEqual(default['solver']['max_iter'], 200000)
-        self.assertEqual(default['solver']['backend'], 'osqp')
+        self.assertEqual(default['solver']['backend'], 'daqp')
 
         cfg = new.WholeBodyQpConfig(solver=new.SolverConfig(max_iter=42, eps_abs=1e-6))
         p = self._problem(cfg)

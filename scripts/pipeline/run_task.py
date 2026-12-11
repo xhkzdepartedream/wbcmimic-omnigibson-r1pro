@@ -50,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--qp-preset", default=None,
                         help="QP 配置预设：legacy / daqp / pink_t11；缺省用任务默认配置")
     parser.add_argument("--qp-backend", default=None,
-                        help="QP 求解后端；缺省不传，用预设或 SolverConfig 默认（osqp）")
+                        help="QP 求解后端；缺省不传，用预设或 SolverConfig 默认（daqp）")
     parser.add_argument("--manipulability-weight", type=float, default=None,
                         help="可操作度梯度项缩放；缺省不传，用预设或 WholeBodyQpConfig 默认")
     parser.add_argument("--base-weight-cap", type=float, default=None,

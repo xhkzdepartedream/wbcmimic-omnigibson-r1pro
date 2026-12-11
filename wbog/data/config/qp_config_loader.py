@@ -231,7 +231,7 @@ def build_qp_bundle(
       1. ``WholeBodyQpConfig()`` 默认值；
       2. 预设（显式 ``qp_preset`` 优先于 YAML 的 ``preset``）；
       3. ``--qp-config`` YAML 中的覆盖字段与 ``frozen``；
-      4. 显式 CLI/函数参数覆盖（未给预设且未给 YAML 时，沿用旧 PnP 历史回落值 0.35 / 0.01 / 1000 / 1.0 / osqp）。
+      4. 显式 CLI/函数参数覆盖（未给预设且未给 YAML 时，沿用旧 PnP 历史回落值 0.35 / 0.01 / 1000 / 1.0 / daqp）。
     输入: control_dt 为控制周期；其余均为可选覆盖项。
     输出: 校验通过的 ``QpConfigBundle``。
     失败行为: YAML 非法、预设未知或任一字段值非法时抛 ``ValueError`` / ``FileNotFoundError``。
@@ -255,7 +255,7 @@ def build_qp_bundle(
         "track_right": bool(track_right),
         "lock_base": bool(lock_base),
     })
-    backend = "osqp" if (legacy and qp_backend is None) else qp_backend
+    backend = "daqp" if (legacy and qp_backend is None) else qp_backend
     if backend is not None:
         solver_override = dict(cli_map.get("solver") or {})
         solver_override["backend"] = str(backend)

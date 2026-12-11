@@ -211,7 +211,7 @@ class PnpPhaseWaitTests(unittest.TestCase):
         self.assertEqual(qp["solver"]["max_iter"], 200000)
         self.assertEqual(qp["solver"]["eps_abs"], 1e-8)
         self.assertEqual(qp["solver"]["eps_rel"], 1e-8)
-        self.assertEqual(qp["solver"]["backend"], "osqp")
+        self.assertEqual(qp["solver"]["backend"], "daqp")
         self.assertEqual(qp["manipulability_weight"], 1.0)
 
     def test_manipulability_weight_reaches_recorded_config(self):
@@ -219,13 +219,13 @@ class PnpPhaseWaitTests(unittest.TestCase):
         record, _, _ = self._run(wait_steps=3, manipulability_weight=0.0)
         self.assertEqual(record["qp_config"]["manipulability_weight"], 0.0)
 
-    def test_qp_backend_defaults_to_osqp_and_records_override(self):
-        """默认后端仍为 osqp；显式传 qp_backend 时 qp_config.solver.backend 准确落盘。"""
+    def test_qp_backend_defaults_to_daqp_and_records_override(self):
+        """默认后端为 daqp；显式传 qp_backend 时 qp_config.solver.backend 准确落盘。"""
         default, _, _ = self._run(wait_steps=3)
-        self.assertEqual(default["qp_config"]["solver"]["backend"], "osqp")
+        self.assertEqual(default["qp_config"]["solver"]["backend"], "daqp")
         # 桩化 solve 不关心后端名，只要名字被原样记录即可（真实后端由 QP 层单测覆盖）。
-        override, _, _ = self._run(wait_steps=3, qp_backend="daqp")
-        self.assertEqual(override["qp_config"]["solver"]["backend"], "daqp")
+        override, _, _ = self._run(wait_steps=3, qp_backend="osqp")
+        self.assertEqual(override["qp_config"]["solver"]["backend"], "osqp")
 
     def test_qp_preset_reaches_recorded_config(self):
         """显式预设原样落盘：记录预设名与预设生效值，显式覆盖项仍压过预设。

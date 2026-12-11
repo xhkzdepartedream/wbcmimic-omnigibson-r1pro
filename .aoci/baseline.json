@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-11T12:22:04Z",
+  "updated_at": "2026-12-11T14:47:26Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "8d205b04ff3dafc0f5c089e3af25e5202a9e7753c88fc409b5950edd194b9f8c",
-      "size": 28812,
-      "normalized_sha256": "8d205b04ff3dafc0f5c089e3af25e5202a9e7753c88fc409b5950edd194b9f8c"
+      "sha256": "04fc0f583bddac4948fb77356dff4d34f48e6391fe3f000b111e48f823188af4",
+      "size": 28832,
+      "normalized_sha256": "04fc0f583bddac4948fb77356dff4d34f48e6391fe3f000b111e48f823188af4"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -131,9 +131,9 @@
     },
     "scripts/pipeline/run_task.py": {
       "role": "index",
-      "sha256": "813816f430b8f059998ecb8e7fc2796d19e30e9d982939139416f427f7998926",
+      "sha256": "b04acccedbfca807c0a4b3e1d3811586fa6e4eb5d9aeb599763cb753fd0fe106",
       "size": 7247,
-      "normalized_sha256": "813816f430b8f059998ecb8e7fc2796d19e30e9d982939139416f427f7998926"
+      "normalized_sha256": "b04acccedbfca807c0a4b3e1d3811586fa6e4eb5d9aeb599763cb753fd0fe106"
     },
     "scripts/pipeline/screen_room_candidates.py": {
       "role": "index",
@@ -365,9 +365,9 @@
     },
     "wbog/core/control/qp_config.py": {
       "role": "index",
-      "sha256": "78bcc43bc2bba9e9b61fabfa8293f57c98f45cf18fb802edafd9f01a5ae033a1",
-      "size": 28293,
-      "normalized_sha256": "78bcc43bc2bba9e9b61fabfa8293f57c98f45cf18fb802edafd9f01a5ae033a1"
+      "sha256": "7e075e439d0037cff5cd1f83e11438a0381f9d23aa3cda62aaa0b1698a6f7016",
+      "size": 28310,
+      "normalized_sha256": "7e075e439d0037cff5cd1f83e11438a0381f9d23aa3cda62aaa0b1698a6f7016"
     },
     "wbog/core/control/whole_body_velocity_qp.py": {
       "role": "index",
@@ -467,9 +467,9 @@
     },
     "wbog/data/config/qp_config_loader.py": {
       "role": "index",
-      "sha256": "a615983371c807b33d7afa63699518745d05029080f19537c60797685d553d4f",
+      "sha256": "455d95c05f4dffb1379643cda64aced16012de42729ddd645bd01f7f21f3c5a3",
       "size": 12444,
-      "normalized_sha256": "a615983371c807b33d7afa63699518745d05029080f19537c60797685d553d4f"
+      "normalized_sha256": "455d95c05f4dffb1379643cda64aced16012de42729ddd645bd01f7f21f3c5a3"
     },
     "wbog/data/config/seed_manifest.py": {
       "role": "index",

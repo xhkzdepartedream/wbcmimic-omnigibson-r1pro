@@ -41,9 +41,9 @@ class VelocityKinematicModel(Protocol):
 
 @dataclass
 class SolverConfig:
-    """QP 后端的求解设置；默认值即当前已验证的 OSQP 配置，可随配置覆盖并记录到问题快照。"""
+    """QP 后端的求解设置；默认使用精度更高、对条件数更稳健的 DAQP，可按需切回 OSQP 并记录到问题快照。"""
 
-    backend: str = "osqp"
+    backend: str = "daqp"
     eps_abs: float = 1e-8
     eps_rel: float = 1e-8
     max_iter: int = 200000
