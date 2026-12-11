@@ -364,33 +364,72 @@ class GateTest(unittest.TestCase):
 
 
 class ExemptMaskTest(unittest.TestCase):
-    """球体豁免掩码：只豁免列出的球体与窗口内障碍。"""
+    """球体豁免掩码：按静态物体名与球体名豁免，不按时间窗口。"""
 
     def test_only_listed_spheres_are_exempt(self) -> None:
-        """按名字与窗口双重过滤，未列出的球体始终受保护。"""
+        """同名物体的指定球体豁免，未列出的球体与其他物体始终受保护。"""
         runtime = _Runtime()
         stepper, patcher = _stepper(
             runtime, _Source([[0.5, 0.5]]), _targets(1),
             config=ExecutionConfig(
                 wait_steps=0,
-                arm_obstacle_exempt={"counter": {"windows": [[0, 10]],
-                                                 "spheres": ("right_elbow",)}}))
+                arm_obstacle_exempt={"counter": ("right_elbow",)}))
         self.addCleanup(patcher.stop)
         box = types.SimpleNamespace(name="counter")
-        mask = stepper.exempt_mask(["right_elbow", "right_wrist"], [box], 3)
+        other = types.SimpleNamespace(name="wall")
+        mask = stepper.exempt_mask(["right_elbow", "right_wrist"], [box, other])
         self.assertIsNotNone(mask)
         self.assertTrue(mask[0, 0])
         self.assertFalse(mask[1, 0])
-        self.assertIsNone(stepper.exempt_mask(["right_elbow"], [box], 99))
+        self.assertFalse(mask[0, 1])
 
     def test_guard_inequalities_without_obstacles(self) -> None:
         """没有臂部障碍时直接返回 (None, 0)，不调用运动学。"""
         stepper, patcher = _stepper(_Runtime(), _Source([[0.5, 0.5]]), _targets(1))
         self.addCleanup(patcher.stop)
-        matrix, rows = stepper.guard_inequalities(types.SimpleNamespace(base_pose_world=_pose()),
-                                                  np.zeros(21), 0)
+        matrix, rows = stepper.guard_inequalities(
+            types.SimpleNamespace(base_pose_world=_pose()), np.zeros(21))
         self.assertIsNone(matrix)
         self.assertEqual(rows, 0)
+
+
+class PostureReferenceValidationTest(unittest.TestCase):
+    """``ExecutionConfig.posture_reference`` 构造期校验与首帧回退。"""
+
+    def test_explicit_reference_not_overwritten_by_first_frame(self) -> None:
+        """显式 21 维参考不被首帧 q21 覆盖，且不共享调用方数组。"""
+        reference = np.arange(21, dtype=np.float64)
+        config = ExecutionConfig(wait_steps=0, posture_reference=reference)
+        runtime = _Runtime()
+        runtime.q21 = lambda _reading=None: np.full(21, -9.0)
+        stepper, patcher = _stepper(runtime, _Source([[0.5, 0.5]]), _targets(1), config=config)
+        self.addCleanup(patcher.stop)
+        with patcher:
+            stepper.step_once(_pose(), _pose(), [0.5, 0.5], 0)
+        np.testing.assert_allclose(stepper.posture_reference, np.arange(21))
+        np.testing.assert_allclose(config.posture_reference, np.arange(21))
+        reference[0] = 123.0
+        self.assertEqual(config.posture_reference[0], 0.0)
+
+    def test_none_reference_uses_first_frame(self) -> None:
+        """默认 None 时首帧读取一次 q21 作为参考。"""
+        config = ExecutionConfig(wait_steps=0)
+        runtime = _Runtime()
+        runtime.q21 = lambda _reading=None: np.full(21, 7.0)
+        stepper, patcher = _stepper(runtime, _Source([[0.5, 0.5]]), _targets(1), config=config)
+        self.addCleanup(patcher.stop)
+        with patcher:
+            stepper.step_once(_pose(), _pose(), [0.5, 0.5], 0)
+        self.assertIsNone(config.posture_reference)
+        np.testing.assert_allclose(stepper.posture_reference, np.full(21, 7.0))
+
+    def test_invalid_reference_is_rejected(self) -> None:
+        """长度错误、二维、含 NaN/Inf 的参考直接拒绝。"""
+        for bad in (np.zeros(20), np.zeros((21, 1)), np.array([np.nan] + [0.0] * 20),
+                    np.array([np.inf] + [0.0] * 20)):
+            with self.subTest(shape=np.shape(bad)):
+                with self.assertRaises(ValueError):
+                    ExecutionConfig(posture_reference=bad)
 
 
 class PostureArtifactsTest(unittest.TestCase):

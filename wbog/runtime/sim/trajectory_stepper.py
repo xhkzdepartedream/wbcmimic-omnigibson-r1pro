@@ -14,11 +14,13 @@ import json
 import math
 import os
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
+from wbog.core.control.qp_config import VELOCITY_DIM
 from wbog.core.control.whole_body_velocity_qp import solve_whole_body_velocity
 from wbog.core.geometry.end_effector_targets import (
     base_local_hold_reference,
@@ -69,9 +71,6 @@ _CONTACT_FLAGS = (
     "contact_object_box",
     "contact_probe_available",
 )
-
-SAFE_STACK_WINDOW = ((0, 10**6),)
-"""安全栈豁免时间窗（全域）：豁免在整个轨迹生效，与旧任务层 ``FULL_WINDOW`` 等价。"""
 
 
 class BaseVelocitySmoother:
@@ -283,7 +282,8 @@ class ExecutionConfig:
     arm_guard_spheres: Sequence[Mapping[str, Any]] | None = None
     arm_obstacle_influence_m: float = 0.12
     arm_obstacle_gain: float = 1.0
-    arm_obstacle_exempt: Mapping[str, Any] | None = None
+    arm_obstacle_exempt: Mapping[str, Sequence[str]] | None = None
+    posture_reference: Sequence[float] | np.ndarray | None = None
     gate_steps: Sequence[int] = ()
     gate_wait_steps: int = 0
     position_tol_m: float = DEFAULT_POSITION_TOL_M
@@ -302,6 +302,8 @@ class ExecutionConfig:
         分条:
           · 活动臂只接受 ``left`` / ``right`` / ``both``，并统一回写规范小写值。
           · 步数、索引与非负量在入口校验；半径、影响范围、时间步与限速必须严格为正。
+          · ``arm_obstacle_exempt`` 只接受物体名到非空球体名序列的静态映射，拒绝旧窗口字典。
+          · ``posture_reference`` 非 ``None`` 时必须是一维 21 维有限向量；默认 ``None`` 沿用首帧实测。
           · 可选限速/倾角上限仅在显式给值时校验，``None`` 仍表示不启用。
         """
         mode = str(self.active_arm).strip().lower()
@@ -331,6 +333,38 @@ class ExecutionConfig:
             value = getattr(self, name)
             if value is not None:
                 setattr(self, name, _require_finite_number(name, value, positive=True))
+
+        if self.arm_obstacle_exempt is not None:
+            if not isinstance(self.arm_obstacle_exempt, Mapping):
+                raise ValueError(
+                    "arm_obstacle_exempt 必须是物体名到球体名序列的映射")
+            checked: dict[str, tuple[str, ...]] = {}
+            for name, spheres in self.arm_obstacle_exempt.items():
+                if not isinstance(name, str) or not name.strip():
+                    raise ValueError(
+                        f"arm_obstacle_exempt 的物体名必须是非空字符串，实际 {name!r}")
+                if (isinstance(spheres, (str, bytes, bytearray, Mapping))
+                        or not isinstance(spheres, Collection)):
+                    raise ValueError(
+                        f"arm_obstacle_exempt[{name!r}] 必须是球体名序列，实际 {spheres!r}")
+                names = tuple(spheres)
+                if not names:
+                    raise ValueError(
+                        f"arm_obstacle_exempt[{name!r}] 不能为空，避免关闭该物体全部球体保护")
+                if any(not isinstance(item, str) or not item.strip() for item in names):
+                    raise ValueError(
+                        f"arm_obstacle_exempt[{name!r}] 的球体名必须是非空字符串")
+                checked[name] = tuple(str(item).strip() for item in names)
+            self.arm_obstacle_exempt = checked
+
+        if self.posture_reference is not None:
+            reference = np.asarray(self.posture_reference, dtype=float)
+            if reference.ndim != 1 or reference.shape[0] != VELOCITY_DIM:
+                raise ValueError(
+                    f"posture_reference 必须是长度 {VELOCITY_DIM} 的一维向量，实际形状 {reference.shape}")
+            if not np.all(np.isfinite(reference)):
+                raise ValueError("posture_reference 必须全部为有限数值")
+            self.posture_reference = reference.astype(np.float64, copy=True)
 
     @property
     def active_indices(self) -> tuple[int, ...]:
@@ -369,6 +403,7 @@ def build_safe_stack_execution_config(
     base_yaw_decel_limit_rps2: float | None = None,
     base_smooth_tau_s: float = 0.0,
     max_base_tilt_abort_deg: float | None = None,
+    posture_reference: Sequence[float] | np.ndarray | None = None,
     qp_config_label: str | None = None,
     min_top_z_m: float | None = 0.05,
 ) -> tuple[ExecutionConfig, dict[str, Any]]:
@@ -383,7 +418,8 @@ def build_safe_stack_execution_config(
       · qp_bundle: 调用方装配好的 QP 配置包（本函数不构建，也不推断）。
       · active_arm: 活动臂名，同时决定豁免球体的前缀。
       · planar_exclude/spatial_exclude: 不参与底盘层/手臂层避障的操作对象名。
-      · active_arm_exempt_names: 对活动臂球体全窗豁免的实体名。
+      · active_arm_exempt_names: 对活动臂球体静态豁免的实体名。
+      · posture_reference: 可选 21 维参考构型；``None`` 仍取第 1 步实测 ``q21``。
       · save_all_frames: 是否逐帧存图；record_sim_states: 是否逐帧落序列化仿真状态；
         gate_wait_steps: 门控等待步。
       · qp_config_label: 仅用于汇总字段回写（不参与装配）。
@@ -414,7 +450,7 @@ def build_safe_stack_execution_config(
             str(spec["name"]) for spec in spheres if str(spec["name"]).startswith(arm_prefix))
         decouple = True
     exempt = {
-        name: {"windows": SAFE_STACK_WINDOW, "spheres": active_spheres}
+        name: active_spheres
         for name in tuple(active_arm_exempt_names)
         if name and active_spheres
     }
@@ -443,6 +479,7 @@ def build_safe_stack_execution_config(
         base_yaw_decel_limit_rps2=base_yaw_decel_limit_rps2,
         base_smooth_tau_s=float(base_smooth_tau_s),
         max_base_tilt_abort_deg=max_base_tilt_abort_deg,
+        posture_reference=posture_reference,
         qp_bundle=qp_bundle,
     )
     summary = {
@@ -451,7 +488,7 @@ def build_safe_stack_execution_config(
         "spatial_count": len(spatial["obstacles"]),
         "spheres": [str(spec["name"]) for spec in spheres],
         "skipped_links": sorted(set(skipped)),
-        "exempt": {name: list(spec["spheres"]) for name, spec in exempt.items()},
+        "exempt": {name: list(spheres) for name, spheres in exempt.items()},
         "gate_steps": list(config.gate_steps),
         "record_sim_states": bool(config.record_sim_states),
         "qp_config": qp_config_label,
@@ -695,16 +732,13 @@ class TrajectoryStepper:
         self.idle_active = bool(self.config.decouple_idle_arm)
         self.gate_set = {int(step) for step in (self.config.gate_steps or ())}
         self.gate_waits: list[dict[str, Any]] = []
-        self.exempt_spec: dict[str, tuple[list[tuple[int, int]], tuple[str, ...]]] = {}
-        for name, spec in (self.config.arm_obstacle_exempt or {}).items():
-            if isinstance(spec, Mapping):
-                windows = [(int(lo), int(hi)) for lo, hi in spec.get("windows", ())]
-                spheres = tuple(str(item) for item in spec.get("spheres", ()))
-            else:
-                windows = [(int(lo), int(hi)) for lo, hi in spec]
-                spheres = ()
-            self.exempt_spec[str(name)] = (windows, spheres)
-        self.posture_reference: np.ndarray | None = None
+        self.exempt_spec: dict[str, tuple[str, ...]] = {
+            str(name): tuple(str(item) for item in spheres)
+            for name, spheres in (self.config.arm_obstacle_exempt or {}).items()
+        }
+        self.posture_reference: np.ndarray | None = (
+            self.config.posture_reference.copy()
+            if self.config.posture_reference is not None else None)
         smoother_on = (
             self.config.base_accel_limit_mps2 is not None
             or self.config.base_yaw_accel_limit_rps2 is not None
@@ -782,23 +816,19 @@ class TrajectoryStepper:
             goals[arm] = project_base_local(self.idle_reference[arm], state.base_pose_world)
         return goals
 
-    def exempt_mask(self, names: Sequence[str], boxes: Sequence[Any],
-                    source_index: int) -> np.ndarray | None:
-        """构造 (球体, 障碍) 豁免掩码，只豁免指定球体，肘/腕与闲置臂始终受保护。"""
+    def exempt_mask(self, names: Sequence[str], boxes: Sequence[Any]) -> np.ndarray | None:
+        """构造 (球体, 障碍) 静态豁免掩码，只豁免指定球体，其它球体始终受保护。"""
         if not self.exempt_spec:
             return None
         mask = np.zeros((len(names), len(boxes)), dtype=bool)
         for col, item in enumerate(boxes):
-            windows, spheres = self.exempt_spec.get(str(item.name), ((), ()))
-            if not any(lo <= source_index <= hi for lo, hi in windows):
-                continue
+            spheres = self.exempt_spec.get(str(item.name), ())
             for row, sphere_name in enumerate(names):
-                if not spheres or sphere_name in spheres:
+                if sphere_name in spheres:
                     mask[row, col] = True
         return mask if mask.any() else None
 
-    def guard_inequalities(self, state: Any, q21: np.ndarray,
-                           source_index: int) -> tuple[Any, int]:
+    def guard_inequalities(self, state: Any, q21: np.ndarray) -> tuple[Any, int]:
         """构造当前步的球体避障不等式；无激活对时返回 ``(None, 0)``。"""
         if not self.guard_spheres or not self.config.arm_obstacles:
             return None, 0
@@ -826,7 +856,7 @@ class TrajectoryStepper:
             np.asarray(centers, dtype=np.float64), jacs, boxes, radii,
             influence_distance_m=self.config.arm_obstacle_influence_m,
             gain=self.config.arm_obstacle_gain, sphere_names=names,
-            exempt=self.exempt_mask(names, boxes, int(source_index)))
+            exempt=self.exempt_mask(names, boxes))
         if not matrix.shape[0]:
             return None, 0
         return (matrix, lows, highs), int(matrix.shape[0])
@@ -887,7 +917,7 @@ class TrajectoryStepper:
                 extra = (matrix, lows, highs)
                 base_block = (matrix, lows, highs)
                 active_obstacles = int(sum(1 for item in debug if item.get("active")))
-        spatial_extra, spatial_rows = self.guard_inequalities(state, q21, source_index)
+        spatial_extra, spatial_rows = self.guard_inequalities(state, q21)
         if spatial_extra is not None:
             if extra is None:
                 extra = spatial_extra
@@ -1179,9 +1209,8 @@ class TrajectoryStepper:
             ],
             "influence_distance_m": float(config.arm_obstacle_influence_m),
             "gain": float(config.arm_obstacle_gain),
-            "exempt_spec": {name: {"windows": [[lo, hi] for lo, hi in windows],
-                                   "spheres": list(spheres)}
-                            for name, (windows, spheres) in self.exempt_spec.items()},
+            "exempt_spec": {name: list(spheres)
+                            for name, spheres in self.exempt_spec.items()},
         }
         record = {
             "executed_actions": executed,
@@ -1343,7 +1372,7 @@ def run_controller_trajectory(
     注入 QP（``u_base = 0`` 恒可行）；``decouple_idle_arm`` 为真时闲置臂目标改为底盘局部系
     保持（首帧实测锁定，之后按当前底盘位姿投影）；``arm_obstacles`` 与 ``arm_guard_spheres``
     同时非空时按关键连杆 FK/雅可比构造球体避障半空间，``arm_obstacle_exempt`` 按障碍物名给
-    抓/放窗口豁免；``gate_wait_steps`` 大于 0 时对 ``gate_steps`` 里的关键步先就地伺服补足
+    指定球体静态豁免；``gate_wait_steps`` 大于 0 时对 ``gate_steps`` 里的关键步先就地伺服补足
     到位，随后**仍执行该帧**（伺服不替代该帧，否则整条轨迹会平移一帧）。
     QP 侧配置取自 ``execution_config.qp_bundle``；未给出时按 ``control_dt`` 装配历史回落
     （cap 0.35 m/s、y 权重 0.01、可操作度 1.0、osqp），与旧调用约定逐位一致。

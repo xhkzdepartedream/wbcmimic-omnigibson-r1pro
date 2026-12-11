@@ -64,11 +64,8 @@ from wbog.tasks.task_registry import (
 )
 
 DEFAULT_RECORDING = "data/behavior/l3_recordings/r02-shelf-restock_000003/recording.hdf5"
-DEFAULT_QP_CONFIG = "configs/control/pink_t11_turn.yaml"
-DEFAULT_QP_OVERRIDES: dict[str, float] = {
-    "base_weight_cap": 10.0,
-    "chest_pitch_max_rad": 0.45,
-}
+DEFAULT_QP_CONFIG = "configs/control/pink_t11_carry.yaml"
+DEFAULT_QP_OVERRIDES: dict[str, float] = {}
 
 CARTON_NAME = "r02_target_carton"
 RACK_NAME = "r02_target_rack"

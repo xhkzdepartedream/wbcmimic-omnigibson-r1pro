@@ -4,8 +4,11 @@
 preset: pink_t11
 frozen: []
 overrides:
+  # 显式写出自库默认，生效数值不变。
   cap_base_linear: 0.35
   cap_joint_revolute: 1.2
+  base_weight_cap: 1000.0
+  yaw_extra_weight: 200.0
   trunk_posture_cost: 0.03
   chest_pitch_min_rad: -0.035
   chest_pitch_max_rad: 0.35

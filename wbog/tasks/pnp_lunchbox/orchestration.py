@@ -157,7 +157,7 @@ def run_pnp_augmentation(
         write_json(os.path.join(out_dir, "base_obstacles.json"), avoidance)
 
     arm_obstacles: list[Any] = []
-    arm_obstacle_exempt: dict[str, dict[str, Any]] = {}
+    arm_obstacle_exempt: dict[str, tuple[str, ...]] = {}
     guard_spheres: list[dict[str, Any]] = []
     skipped_guard_links: list[str] = []
     if avoid_arm_obstacles:
@@ -178,9 +178,8 @@ def run_pnp_augmentation(
         arm_prefix = f"{str(active_arm).strip().lower()}_"
         active_spheres = tuple(
             spec["name"] for spec in guard_spheres if str(spec["name"]).startswith(arm_prefix))
-        full_window = [(0, 10**6)]
         arm_obstacle_exempt = {
-            str(name): {"windows": full_window, "spheres": active_spheres}
+            str(name): active_spheres
             for name in (board_name, counter_name) if name and active_spheres
         }
         # 台面高度以下且顶面不高于抓取手部的家具（工作台/砧板/柜面）对活动臂同样不构成障碍：
@@ -192,8 +191,7 @@ def run_pnp_augmentation(
             grasp_z = float(targets[grasp_index, local_active, 2, 3])
             for item in arm_obstacles:
                 if float(item.high[2]) <= grasp_z + 0.05:
-                    arm_obstacle_exempt.setdefault(
-                        str(item.name), {"windows": full_window, "spheres": active_spheres})
+                    arm_obstacle_exempt.setdefault(str(item.name), active_spheres)
         arm_avoidance = {
             "enabled": True,
             "influence_distance_m": float(base.arm_obstacle_influence_m),
@@ -208,9 +206,8 @@ def run_pnp_augmentation(
             "obstacle_names": [item.name for item in arm_obstacles],
             "obstacles": [{"name": item.name, "low": list(item.low), "high": list(item.high)}
                           for item in arm_obstacles],
-            "exempt": {name: {"windows": [[lo, hi] for lo, hi in spec["windows"]],
-                              "spheres": list(spec["spheres"])}
-                       for name, spec in arm_obstacle_exempt.items()},
+            "exempt": {name: list(spheres)
+                       for name, spheres in arm_obstacle_exempt.items()},
             "extraction": {key: value for key, value in extraction3d.items() if key != "obstacles"},
         }
         summary["arm_obstacle_avoidance"] = arm_avoidance

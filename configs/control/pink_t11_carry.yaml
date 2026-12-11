@@ -1,0 +1,15 @@
+# R02 长距移动搬运用 QP 配置（长距移动 + 转向工况，如 R02）。
+# 前提警告：base_weight_cap=10.0 叠加 yaw_extra_weight=0.2 时必须配合底盘加减速限幅，
+# 否则高重心 R1Pro 易产生阶跃共振翻覆；本配置不得升格为裸库默认值。
+# 生效数值等价于 pink_t11_turn.yaml + base_weight_cap=10.0 + chest_pitch_max_rad=0.45。
+preset: pink_t11
+frozen: []
+overrides:
+  cap_base_linear: 0.35
+  cap_joint_revolute: 1.2
+  trunk_posture_cost: 0.03
+  chest_pitch_min_rad: -0.035
+  chest_pitch_max_rad: 0.45
+  cap_base_yaw: 0.8
+  yaw_extra_weight: 0.2
+  base_weight_cap: 10.0
