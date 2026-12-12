@@ -64,6 +64,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--width", type=int, default=160, help="重渲染宽度（像素）")
     parser.add_argument("--height", type=int, default=90, help="重渲染高度（像素）")
     parser.add_argument("--stride", type=int, default=1, help="每 stride 帧重渲染一帧")
+    parser.add_argument("--external-camera", default="",
+                        help="外置随车相机简写（center/base）；给定时只渲染该相机，"
+                             "按 --width/--height 覆盖分辨率并做挂载距离防呆，不建 3 路机载相机")
+    parser.add_argument("--render-passes", type=int, default=1,
+                        help="每帧 load_state 后执行几次 og.sim.render() 再读帧（默认 1；"
+                             ">1 可压掉 RTX 时域降噪噪点与闪烁）")
+    parser.add_argument("--black-retries", type=int, default=MAX_BLACK_FRAME_RETRIES,
+                        help=f"近黑帧最多重渲次数（默认 {MAX_BLACK_FRAME_RETRIES}，可调高消 Fabric 黑帧）")
     parser.add_argument("--filter-visibility", action="store_true",
                         help="只导出 visibility_assessment.json 中 passed 为真的目录")
     parser.add_argument("--require-grasp", action="store_true",
@@ -218,6 +226,31 @@ def filter_candidates(
     return selected, skipped
 
 
+def external_camera_key(args: argparse.Namespace) -> str:
+    """返回归一化的外置随车相机简写（``''`` 表示不用外置相机、走机载三视角）。"""
+    return str(getattr(args, "external_camera", "") or "").strip().lower()
+
+
+def resolve_external_camera_spec(args: argparse.Namespace) -> dict[str, Any] | None:
+    """按 ``--external-camera`` 构造覆盖分辨率后的外置随车相机规格。
+
+    输入: args: 命令行命名空间（含 ``external_camera``/``width``/``height``）。
+    输出: OmniGibson external_sensors 规格字典；未启用外置相机时返回 ``None``。
+    失败行为: 相机简写未知时由 ``default_follow_camera_spec`` 抛 ``ValueError``。
+    """
+    key = external_camera_key(args)
+    if not key:
+        return None
+    from wbog.runtime.sim.camera_specs import default_follow_camera_spec
+
+    spec = default_follow_camera_spec(key)
+    spec["sensor_kwargs"] = {
+        "image_width": int(args.width),
+        "image_height": int(args.height),
+    }
+    return spec
+
+
 def resolve_expected_views(args: argparse.Namespace) -> tuple[str, ...]:
     """取本轨最终应具备的视角集合（``--expected-views`` 缺省时等于 ``--views``）。
 
@@ -243,8 +276,9 @@ def plan_export(args: argparse.Namespace) -> dict[str, Any]:
         validate_render_budget,
     )
 
-    views = parse_views(args.views)
-    expected_views = resolve_expected_views(args)
+    ext_key = external_camera_key(args)
+    views = (ext_key,) if ext_key else parse_views(args.views)
+    expected_views = (ext_key,) if ext_key else resolve_expected_views(args)
     exported_views = discover_episode_views(args.out_hdf5) if args.resume else {}
     completed = discover_completed_tags(args.out_hdf5) if args.resume else set()
     # 已「满足本次请求」的标签：要么已置 complete，要么已含本次 --views 的全部视角。
@@ -382,9 +416,11 @@ def render_candidates(
     )
     from wbog.runtime.sim.camera_specs import export_robot_sensors_metadata
     from wbog.runtime.sim.environment import (
+        assert_cameras_mounted_near_robot,
         build_l3_environment_config,
         create_omnigibson_session,
         ensure_invisible_ground_plane,
+        external_cameras,
         flush_render_pipeline,
         missing_object_classes,
         missing_scene_class,
@@ -393,8 +429,13 @@ def render_candidates(
         safe_simulation_shutdown,
     )
 
-    views = parse_views(args.views)
-    expected_views = resolve_expected_views(args)
+    ext_key = external_camera_key(args)
+    ext_spec = resolve_external_camera_spec(args)
+    # 外置随车相机模式：只渲染这一路，写入 obs/rgb_<ext_key>；不开 3 路机载相机。
+    views = (ext_key,) if ext_key else parse_views(args.views)
+    expected_views = (ext_key,) if ext_key else resolve_expected_views(args)
+    render_passes = max(1, int(getattr(args, "render_passes", 1)))
+    black_retries = max(0, int(getattr(args, "black_retries", MAX_BLACK_FRAME_RETRIES)))
     stride = max(1, int(args.stride))
     out_path = Path(args.out_hdf5)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -407,6 +448,9 @@ def render_candidates(
         "width": int(args.width),
         "height": int(args.height),
         "stride": stride,
+        "external_camera": ext_key,
+        "render_passes": render_passes,
+        "black_retries": black_retries,
         "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "dry_run": False,
         "episodes": [],
@@ -423,7 +467,7 @@ def render_candidates(
     config = build_l3_environment_config(
         scene,
         keep_scene_robots=True,
-        camera_specs=[],
+        camera_specs=[ext_spec] if ext_spec is not None else [],
         substitute_missing_classes=substitute,
         robot_obs_modalities=["rgb"],
         robot_sensor_resolution=(int(args.width), int(args.height)))
@@ -436,10 +480,20 @@ def render_candidates(
                 scene_object_count=len(session.env.scene.objects),
                 views=list(views), modalities=["rgb"],
                 width=int(args.width), height=int(args.height))
-            robot_sensors = (getattr(session.robot, "sensors", None)
-                             or getattr(session.robot, "_sensors", None)
-                             or getattr(session.env, "sensors", None) or {})
-            bindings = resolve_triview_sensor_bindings(robot_sensors, views)
+            if ext_spec is not None:
+                # 外置随车相机：绑到 env 的 external_sensors，并做挂载距离防呆。
+                ext_cameras = external_cameras(session.env)
+                cam_name = str(ext_spec["name"])
+                if cam_name not in ext_cameras:
+                    raise KeyError(f"外置相机 {cam_name!r} 未创建；可选 {sorted(ext_cameras)}")
+                distances = assert_cameras_mounted_near_robot(session.env, session.robot)
+                manifest["mount_distance_m"] = distances
+                bindings = {ext_key: (cam_name, ext_cameras[cam_name])}
+            else:
+                robot_sensors = (getattr(session.robot, "sensors", None)
+                                 or getattr(session.robot, "_sensors", None)
+                                 or getattr(session.env, "sensors", None) or {})
+                bindings = resolve_triview_sensor_bindings(robot_sensors, views)
             flush_render_pipeline(session.og, passes=2)
             # 分视角多遍：先查出每条标签已写出的视角，只补渲染缺失的那几路。
             exported_views = discover_episode_views(out_path) if args.resume else {}
@@ -475,12 +529,16 @@ def render_candidates(
                             serialized=True)
                         if position == 0:
                             flush_render_pipeline(session.og, passes=3)
-                        else:
-                            session.og.sim.render()
+                        # 每帧 load_state 后渲染 render_passes 次再读帧（默认 1，与旧行为逐位一致）；
+                        # >1 时多遍渲染压掉 RTX 时域降噪噪点与闪烁。首帧已有 flush 覆盖，不再额外渲染。
+                        if position > 0:
+                            for _ in range(render_passes):
+                                session.og.sim.render()
                         frames, retried, residual_black = capture_views_with_black_retry(
                             session.og.sim.render,
                             lambda view: _sensor_rgb(bindings[view][1]),
                             missing,
+                            retries=black_retries,
                             sanitize=lambda frame: sanitize_rgb_frame(
                                 frame, expected_hw=(int(args.height), int(args.width))))
                         retried_frames += int(retried)
@@ -550,6 +608,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--stride 必须 >= 1")
     if args.width <= 0 or args.height <= 0:
         parser.error("--width/--height 必须为正")
+    if getattr(args, "render_passes", 1) < 1:
+        parser.error("--render-passes 必须 >= 1")
+    if getattr(args, "black_retries", 3) < 0:
+        parser.error("--black-retries 必须 >= 0")
+    ext_key = external_camera_key(args)
+    if ext_key and ext_key not in ("base", "center", "base_follow_camera", "center_follow_camera"):
+        parser.error(f"--external-camera 仅支持 center/base（收到 {ext_key!r}）")
     # 实跑与 --dry-run 共用同一份计划：选片与预算预检都不再有第二处实现。
     plan = plan_export(args)
     if args.dry_run:

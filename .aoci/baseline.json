@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-11T14:47:26Z",
+  "updated_at": "2026-12-12T11:02:44Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "04fc0f583bddac4948fb77356dff4d34f48e6391fe3f000b111e48f823188af4",
-      "size": 28832,
-      "normalized_sha256": "04fc0f583bddac4948fb77356dff4d34f48e6391fe3f000b111e48f823188af4"
+      "sha256": "332873b32b7e7339b394fd2a31063531648d89fd30b2bfba21f5af9c191313d9",
+      "size": 28866,
+      "normalized_sha256": "332873b32b7e7339b394fd2a31063531648d89fd30b2bfba21f5af9c191313d9"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -179,9 +179,9 @@
     },
     "scripts/tools/rerender_export_dataset.py": {
       "role": "index",
-      "sha256": "71ff128cfba0f66b94fddbbf1b0e54756542a5775e5c400b2843ede775aeea64",
-      "size": 27775,
-      "normalized_sha256": "71ff128cfba0f66b94fddbbf1b0e54756542a5775e5c400b2843ede775aeea64"
+      "sha256": "5f244afc285bcfc6bbb90493780d8a9a8692087330a2770a5b7d9c829b0b19a2",
+      "size": 31756,
+      "normalized_sha256": "5f244afc285bcfc6bbb90493780d8a9a8692087330a2770a5b7d9c829b0b19a2"
     },
     "scripts/tools/summarize_run.py": {
       "role": "index",
@@ -881,9 +881,9 @@
     },
     "wbog/runtime/sim/camera_specs.py": {
       "role": "index",
-      "sha256": "c2a051fac3f535934e52314a2a4ca495fb5e788f700b45a6a9f01c061363efa8",
-      "size": 22207,
-      "normalized_sha256": "c2a051fac3f535934e52314a2a4ca495fb5e788f700b45a6a9f01c061363efa8"
+      "sha256": "6b4496af81db95df7e26969ef3fea84280741ccb38b12b59b315ab25466375d7",
+      "size": 23170,
+      "normalized_sha256": "6b4496af81db95df7e26969ef3fea84280741ccb38b12b59b315ab25466375d7"
     },
     "wbog/runtime/sim/contact_sampling.py": {
       "role": "index",
@@ -893,9 +893,9 @@
     },
     "wbog/runtime/sim/environment.py": {
       "role": "index",
-      "sha256": "c6b7bd71912cac356f6c329cfb7ea929d6595e633c73b92052ad614bc1f075a1",
-      "size": 46679,
-      "normalized_sha256": "c6b7bd71912cac356f6c329cfb7ea929d6595e633c73b92052ad614bc1f075a1"
+      "sha256": "a3026c1c210d999c2d249bb02357b8ba4831073e308b9b1df7d4f7bf7b87d2ec",
+      "size": 49884,
+      "normalized_sha256": "a3026c1c210d999c2d249bb02357b8ba4831073e308b9b1df7d4f7bf7b87d2ec"
     },
     "wbog/runtime/sim/initial_state_updates.py": {
       "role": "index",

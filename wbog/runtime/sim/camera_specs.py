@@ -12,7 +12,7 @@
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Mapping
 
 import numpy as np
 
@@ -109,6 +109,25 @@ def resolve_camera_from_task_config(
     return review_camera_from_task_config(task_config_path, camera_key=key), key, "world"
 
 
+def robot_prim_prefix(robot_config: Mapping[str, Any]) -> str:
+    """按 OmniGibson 的命名规则返回机器人 articulation 的 prim 前缀。
+
+    算法与依据:
+      · OmniGibson ``Robot.__init__`` 把机器人建在 ``/controllable__{robot_type}__{name}``，
+        ``robot_type`` 取配置的 ``type`` 或 ``model``；
+      · 录制 HDF5 的真实机器人条目只有 ``model``/``name``、没有 ``type``，因此只读 ``type``
+        会拼出裸 ``name`` 前缀（如 ``r1pro``），挂到空 prim 上，随车相机停在世界原点拍空墙。
+    输入: robot_config: 单个机器人配置映射（真实形态含 ``model``/``name``）。
+    输出: 形如 ``controllable__r1pro__r1pro`` 的前缀（不含首尾斜杠）。
+    失败行为: 配置缺 ``name`` 时抛 ``ValueError``。
+    """
+    name = robot_config.get("name")
+    if not name or not str(name).strip():
+        raise ValueError("无法解析相机挂载点：机器人配置缺少 name")
+    robot_type = robot_config.get("type") or robot_config.get("model") or name
+    return f"controllable__{str(robot_type).lower()}__{name}"
+
+
 def _resolve_mount_prim_path(robot_configs: list[dict], mount: str, camera_name: str) -> str:
     """由机器人配置解析相机挂载的 prim 路径。
 
@@ -116,23 +135,16 @@ def _resolve_mount_prim_path(robot_configs: list[dict], mount: str, camera_name:
       · robot_configs: HDF5 或任务 YAML 中的机器人配置列表。
       · mount: 挂载链路名；当前仅支持 ``base_link``。
       · camera_name: 相机名，作为挂载路径末段。
-    输出: 返回以 ``/`` 开头的相对 prim 路径。
+    输出: 返回以 ``/`` 开头的相对 prim 路径，前缀与场景机器人真实 prim 一致。
     失败行为: 无机器人配置、配置缺 name 或 mount 非法时抛 ``ValueError``。
     """
     if mount != "base_link":
         raise ValueError(f"base_follow_camera.mount 仅支持 base_link，收到 {mount!r}")
     if not robot_configs:
         raise ValueError("无法解析相机挂载点：机器人配置为空")
-    robot = next(
-        (item for item in robot_configs if str(item.get("type", "")).lower() == "r1pro"),
-        robot_configs[0],
-    )
-    robot_name = robot.get("name")
-    if not robot_name:
-        raise ValueError("无法解析相机挂载点：R1Pro 配置缺少 name")
-    robot_type = robot.get("type")
-    prefix = f"controllable__{str(robot_type).lower()}__{robot_name}" if robot_type else str(robot_name)
-    return f"/{prefix}/{mount}/{camera_name}"
+    is_r1pro = lambda item: str(item.get("type") or item.get("model") or "").lower() == "r1pro"
+    robot = next((item for item in robot_configs if is_r1pro(item)), robot_configs[0])
+    return f"/{robot_prim_prefix(robot)}/{mount}/{camera_name}"
 
 
 def camera_spec_from_task_config(

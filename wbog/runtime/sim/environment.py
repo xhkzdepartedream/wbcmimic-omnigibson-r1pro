@@ -808,6 +808,9 @@ def open_l3_task_session(
         simulation = create_omnigibson_session(config)
         if flat_ground and substitute:
             ensure_invisible_ground_plane(simulation.og)
+        # 随车相机挂到错误 prim（如缺 controllable__ 前缀）会停在世界原点拍空墙；
+        # 会话建好后、load_state 之前即时校验挂载距离，装配错立即抛错而非产出废片。
+        assert_cameras_mounted_near_robot(simulation.env, simulation.robot)
         runtime = R1ProRobotRuntime(
             simulation.og, simulation.env, simulation.robot, simulation.torch)
         yield L3TaskSession(
@@ -996,3 +999,63 @@ def external_cameras(env):
         return {n: s for n, s in env._external_sensors[0].items() if s is not None}
     except Exception:  # noqa: BLE001 - 相机是可选诊断能力
         return {}
+
+
+#: 随车相机与机器人基座的合理挂载距离上限（米）。R1Pro 机位相对 base_link 偏移约 2 m，
+#: 挂到错误空 prim 时会停在世界原点、离机器人 6 m 以上；4 m 阈值可两者分开。
+CAMERA_MOUNT_MAX_DISTANCE_M = 4.0
+
+
+def camera_mount_distance(camera_world_pos, robot_world_pos) -> float:
+    """纯函数：算相机到机器人基座的三维距离，供挂载防呆与离线单测共用。
+
+    输入: camera_world_pos / robot_world_pos 为长度 3 的位置序列。
+    输出: 欧氏距离（米）。
+    失败行为: 位置非三维或含非有限数时抛 ``ValueError``。
+    """
+    import math
+
+    import numpy as np
+
+    camera = np.asarray(camera_world_pos, dtype=float).reshape(-1)
+    robot = np.asarray(robot_world_pos, dtype=float).reshape(-1)
+    if camera.shape != (3,) or robot.shape != (3,):
+        raise ValueError("相机与机器人位置都必须是 3 维")
+    if not (np.all(np.isfinite(camera)) and np.all(np.isfinite(robot))):
+        raise ValueError("相机与机器人位置必须全部有限")
+    return math.sqrt(float(np.sum((camera - robot) ** 2)))
+
+
+def assert_cameras_mounted_near_robot(
+    env, robot, *, max_distance_m: float = CAMERA_MOUNT_MAX_DISTANCE_M
+) -> dict[str, float]:
+    """运行时防呆：逐个外部相机核对与机器人的距离，挂偏时立即抛错。
+
+    算法与依据:
+      · 随车相机相对 base_link 偏移约 2 m；若挂载路径拼错（例如缺 ``controllable__`` 前缀），
+        相机会停在世界原点，距机器人 6 m 以上，拍到的全是空墙；
+      · 在会话刚建好、尚未 load_state 时检查一次即可拦下装配错误，不依赖渲染内容。
+    输入: env/robot 为会话句柄；max_distance_m 为允许的最大挂载距离。
+    输出: 相机名到实测距离的字典。
+    失败行为: 任一相机距离超过阈值（或位姿读取失败）时抛 ``RuntimeError``，列出相机名与距离。
+    """
+    cameras = external_cameras(env)
+    if not cameras:
+        return {}
+    robot_pos, _ = robot.get_position_orientation()
+    distances: dict[str, float] = {}
+    far: list[str] = []
+    for name, sensor in cameras.items():
+        try:
+            cam_pos, _ = sensor.get_position_orientation()
+            distance = camera_mount_distance(cam_pos, robot_pos)
+        except Exception as exc:  # noqa: BLE001 - 读不到位姿同样视为挂载异常
+            raise RuntimeError(f"相机 {name!r} 挂载校验失败：无法读取世界位姿：{exc}") from exc
+        distances[str(name)] = distance
+        if distance > float(max_distance_m):
+            far.append(f"{name}={distance:.2f}m")
+    if far:
+        raise RuntimeError(
+            "随车相机挂载距离超过 "
+            f"{float(max_distance_m):.1f}m（疑似挂到空 prim / 世界原点）：{', '.join(far)}")
+    return distances

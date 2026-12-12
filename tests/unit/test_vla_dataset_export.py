@@ -516,6 +516,43 @@ class ExportDryRunTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             exporter.parse_views(" , ,")
 
+    def test_new_cli_flags_parse_with_unchanged_defaults(self):
+        """三个新开关解析正确，旧调用下默认值不变（render-passes=1/black-retries=3）。"""
+        args = exporter.build_parser().parse_args(self.args_base)
+        self.assertEqual(exporter.external_camera_key(args), "")
+        self.assertIsNone(exporter.resolve_external_camera_spec(args))
+        self.assertEqual(getattr(args, "render_passes"), 1)
+        self.assertEqual(getattr(args, "black_retries"), 3)
+
+        args2 = exporter.build_parser().parse_args(
+            self.args_base + ["--external-camera", "center",
+                              "--render-passes", "3", "--black-retries", "8",
+                              "--width", "640", "--height", "480"])
+        self.assertEqual(exporter.external_camera_key(args2), "center")
+        spec = exporter.resolve_external_camera_spec(args2)
+        self.assertEqual(spec["sensor_kwargs"], {"image_width": 640, "image_height": 480})
+        self.assertEqual(spec["pose_frame"], "parent")
+
+    def test_external_camera_dry_run_uses_only_that_view(self):
+        """外置相机模式 dry-run：视角/期望视角都只有该相机键，不再列机载三视角。"""
+        self._make_run("rand_00")
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = exporter.main(self.args_base + ["--external-camera", "center"])
+        self.assertEqual(code, 0)
+        plan = json.loads(buffer.getvalue())
+        self.assertEqual(plan["views"], ["center"])
+        self.assertEqual(plan["expected_views"], ["center"])
+
+    def test_main_rejects_invalid_new_flag_values(self):
+        """新开关负值/未知相机由 argparse 明确拒绝，不静默降级。"""
+        with self.assertRaises(SystemExit):
+            exporter.main(self.args_base + ["--render-passes", "0"])
+        with self.assertRaises(SystemExit):
+            exporter.main(self.args_base + ["--black-retries", "-1"])
+        with self.assertRaises(SystemExit):
+            exporter.main(self.args_base + ["--external-camera", "bogus"])
+
     def test_render_candidates_passes_width_height_and_checks_frame_shape(self):
         """重渲染按 ``(width, height)`` 建环境，且帧尺寸与 ``(height, width)`` 不符时记入失败。"""
         import contextlib
@@ -593,6 +630,56 @@ class ExportDryRunTest(unittest.TestCase):
         self.assertEqual(manifest_bad["episodes"], [])
         self.assertEqual(len(manifest_bad["failed"]), 1)
         self.assertIn("帧尺寸不符", manifest_bad["failed"][0]["error"])
+
+    def test_render_passes_renders_requested_times_per_frame(self):
+        """``--render-passes N`` 时每帧 load_state 后恰好多渲 N-1 次（首帧 flush 另算）。"""
+        import contextlib
+        from unittest import mock
+        from wbog.runtime.sim import camera_specs as cam_mod
+        from wbog.runtime.sim import environment as env_mod
+
+        run_dir = self._make_run("rand_00", frames=4)
+        args = exporter.build_parser().parse_args([
+            "--run-root", str(self.root), "--recording", "dummy.hdf5",
+            "--out-hdf5", str(self.root / "passes.hdf5"), "--views", "head",
+            "--width", "16", "--height", "16", "--stride", "2",
+            "--render-passes", "3", "--black-retries", "0"])
+        renders = {"count": 0}
+
+        class _FakeSensor:
+            prim_path = "/World/r1pro/zed_link/Camera"
+
+            def get_obs(self):
+                return {"rgb": np.full((16, 16, 3), 12, dtype=np.uint8)}, {}
+
+        def _fake_session():
+            def _render():
+                renders["count"] += 1
+
+            og = types.SimpleNamespace(sim=types.SimpleNamespace(
+                load_state=lambda *a, **k: None, render=_render))
+            torch_stub = types.SimpleNamespace(
+                float32="f32", tensor=lambda values, dtype=None: values)
+            return types.SimpleNamespace(
+                og=og, torch=torch_stub,
+                env=types.SimpleNamespace(scene=types.SimpleNamespace(objects=[1, 2])),
+                robot=types.SimpleNamespace(sensors={"cam": _FakeSensor()}))
+
+        with mock.patch.object(env_mod, "read_l3_recording_scene",
+                               lambda _: types.SimpleNamespace(scene={})), \
+                mock.patch.object(env_mod, "missing_object_classes", lambda _: []), \
+                mock.patch.object(env_mod, "build_l3_environment_config", lambda *a, **k: {}), \
+                mock.patch.object(env_mod, "create_omnigibson_session", lambda _: _fake_session()), \
+                mock.patch.object(env_mod, "safe_simulation_shutdown",
+                                  lambda _: contextlib.nullcontext()), \
+                mock.patch.object(env_mod, "flush_render_pipeline", lambda *a, **k: None), \
+                mock.patch.object(cam_mod, "export_robot_sensors_metadata", lambda _: {}):
+            manifest = exporter.render_candidates(
+                args, [{"tag": "rand_00", "dir": str(run_dir)}], [])
+        self.assertEqual(manifest["failed"], [])
+        # 2 帧（stride=2 over 4），首帧 0 次额外 render + 次帧 3 次 = 3
+        self.assertEqual(renders["count"], 3)
+        self.assertEqual(manifest["render_passes"], 3)
 
 
 @unittest.skipUnless(importlib.util.find_spec("osqp") is not None,

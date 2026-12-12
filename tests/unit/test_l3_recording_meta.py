@@ -17,7 +17,10 @@ import h5py
 import numpy as np
 
 from wbog.runtime.sim.environment import (
+    CAMERA_MOUNT_MAX_DISTANCE_M,
     build_l3_environment_config,
+    camera_mount_distance,
+    assert_cameras_mounted_near_robot,
     read_l3_recording_scene,
 )
 
@@ -195,16 +198,35 @@ class BuildConfigTests(unittest.TestCase):
         self.assertEqual(after.get("sensor_config"), before.get("sensor_config"))
 
     def test_mount_spec_rewritten_from_robot_config(self):
-        """``/base_link/`` 挂载路径按实际机器人配置改写，前导斜杠保留。"""
+        """``/base_link/`` 挂载路径按真实机器人 prim 规则改写（model 字段也算 robot_type）。"""
         meta = read_l3_recording_scene(self.path)
         spec = {"sensor_type": "VisionSensor", "name": "pnp_base_follow",
                 "pose_frame": "parent", "relative_prim_path": "/base_link/pnp_base_follow",
                 "sensor_kwargs": {"image_width": 16, "image_height": 16}}
         config = build_l3_environment_config(meta, camera_specs=[spec])
         cameras = config["env"]["external_sensors"]
-        # 夹具里的机器人配置没有 type 字段，前缀回退成 name
-        self.assertEqual(cameras[0]["relative_prim_path"], "/r1pro/base_link/pnp_base_follow")
+        # 真实机器人 prim 是 /controllable__r1pro__r1pro（robot.py:330），model=type；
+        # 夹具 config.robots 只有 model 没有 type，仍须拼出完整前缀，不能回退成裸 name。
+        self.assertEqual(
+            cameras[0]["relative_prim_path"],
+            "/controllable__r1pro__r1pro/base_link/pnp_base_follow")
         self.assertEqual(cameras[0]["modalities"], ["rgb"])
+
+    def test_mount_spec_real_shape_with_type_field(self):
+        """含 type 字段的真实形态回归：type 优先、拼出的前缀与 scene 机器人 prim 一致。"""
+        from wbog.runtime.sim.camera_specs import robot_prim_prefix
+
+        # 真实 L3 recording 的 config.robots[0] 只有 model（探针实测），但旧式含 type 的配置也要兼容。
+        self.assertEqual(
+            robot_prim_prefix({"type": "r1pro", "name": "r1pro", "model": "r1pro"}),
+            "controllable__r1pro__r1pro")
+        self.assertEqual(
+            robot_prim_prefix({"model": "r1pro", "name": "r1pro"}),
+            "controllable__r1pro__r1pro")
+        # 只有 name、既无 type 也无 model 时，退回 name 作为 robot_type。
+        self.assertEqual(robot_prim_prefix({"name": "solo"}), "controllable__solo__solo")
+        with self.assertRaises(ValueError):
+            robot_prim_prefix({"model": "r1pro"})
 
     def test_legacy_path_replaced_and_objects_cleared(self):
         """旧绝对路径被内嵌 scene 字典替换，配置自带物体清空，相机默认关闭。"""
@@ -456,6 +478,57 @@ class PhysicalRuntimeHelpersTests(unittest.TestCase):
         phys = types.SimpleNamespace(grasping_mode="physical")
         with self.assertRaises(ValueError):
             apply_physical_gripper(None, phys, static_friction=2.0, dynamic_friction=5.0, max_effort_n=240.0)
+
+
+class CameraMountGuardTests(unittest.TestCase):
+    """随车相机挂载距离防呆（纯函数 + 假对象，不依赖 omnigibson）。"""
+
+    def test_camera_mount_distance_real_shape(self):
+        """真实形态：相机随机器人移动时距离恒定约 2 m；挂到世界原点则 6 m 以上。"""
+        robot_pos = [-1.06, 5.85, 0.005]
+        mounted_cam = [robot_pos[0] - 0.4, robot_pos[1], robot_pos[2] + 2.0]
+        world_origin_cam = [-0.4, 0.0, 2.0]  # 探针实测的错误挂点
+        near = camera_mount_distance(mounted_cam, robot_pos)
+        far = camera_mount_distance(world_origin_cam, robot_pos)
+        self.assertAlmostEqual(near, 2.04, places=1)
+        self.assertGreater(far, CAMERA_MOUNT_MAX_DISTANCE_M)
+        self.assertLess(near, CAMERA_MOUNT_MAX_DISTANCE_M)
+
+    def test_camera_mount_distance_rejects_bad_shapes(self):
+        with self.assertRaises(ValueError):
+            camera_mount_distance([1.0, 2.0], [0.0, 0.0, 0.0])
+        with self.assertRaises(ValueError):
+            camera_mount_distance([1.0, float("nan"), 0.0], [0.0, 0.0, 0.0])
+
+    def test_guard_raises_on_far_camera_and_passes_on_near(self):
+        """挂偏（世界原点）相机触发 RuntimeError，近距离相机返回实测距离字典。"""
+        from unittest import mock
+
+        class _Robot:
+            def get_position_orientation(self):
+                return ([-1.06, 5.85, 0.005], [0.0, 0.0, 0.0, 1.0])
+
+        class _Sensor:
+            def __init__(self, pos):
+                self._pos = pos
+
+            def get_position_orientation(self):
+                return (self._pos, [0.0, 0.0, 0.0, 1.0])
+
+        far_sensor = _Sensor([-0.4, 0.0, 2.0])
+        near_sensor = _Sensor([-1.46, 5.85, 2.005])
+        with mock.patch.object(
+            __import__("wbog.runtime.sim.environment", fromlist=["external_cameras"]),
+            "external_cameras", return_value={"center": far_sensor}):
+            with self.assertRaises(RuntimeError) as ctx:
+                assert_cameras_mounted_near_robot(object(), _Robot())
+            self.assertIn("center", str(ctx.exception))
+            self.assertIn("挂载距离", str(ctx.exception))
+        with mock.patch.object(
+            __import__("wbog.runtime.sim.environment", fromlist=["external_cameras"]),
+            "external_cameras", return_value={"center": near_sensor}):
+            distances = assert_cameras_mounted_near_robot(object(), _Robot())
+        self.assertLess(distances["center"], CAMERA_MOUNT_MAX_DISTANCE_M)
 
 
 if __name__ == "__main__":
