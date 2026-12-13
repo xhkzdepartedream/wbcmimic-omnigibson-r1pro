@@ -638,12 +638,23 @@ def run_suite(
                     required_supports=tuple(proposal.required_supports),
                     max_tilt_deg=PICK_TILT_PASS_DEG,
                     max_slide_m=0.05,
+                    # 洗碗机是空心容器、整体 AABB 实心包住整个腔体；腔内盘子必然与其 AABB
+                    # 相交，瞬移前的 AABB 穿模预检会把它误判为穿模。改在沉降后只记录清单，
+                    # 由下面的业务后验按「除容器内壁与薄搁架外零穿模」放行。
+                    pre_overlap_check=False,
                 )
+                # 业务后验：允许与容器内壁/薄搁架 AABB 相交，其它物体相交才是真穿模。
+                overlaps = [str(name) for name in settle.get("aabb_overlap_objects", [])]
+                unexpected = [name for name in overlaps
+                              if name not in (DISHWASHER_NAME, RACK_NAME)]
+                settle["unexpected_overlaps"] = unexpected
+                settle["overlap_after_settling"] = True
+                legal = bool(settle.get("passed", False)) and not unexpected
                 record: dict[str, Any] = {
                     "tag": tag, "track": proposal.summary(),
                     "pick_init": {k: v for k, v in settle.items() if k != "pose"},
                     "base_delta_xy_yaw": list(proposal.base_delta_xy_yaw),
-                    "initial_state_legal": bool(settle.get("passed", False)),
+                    "initial_state_legal": legal,
                 }
                 if not record["initial_state_legal"]:
                     record.update(status="INITIAL_STATE_ILLEGAL", wbc=None)
