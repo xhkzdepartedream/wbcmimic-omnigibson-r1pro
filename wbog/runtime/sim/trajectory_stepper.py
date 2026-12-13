@@ -294,6 +294,7 @@ class ExecutionConfig:
     base_yaw_decel_limit_rps2: float | None = None
     base_smooth_tau_s: float = 0.0
     max_base_tilt_abort_deg: float | None = None
+    abort_if_ungrasped_after_steps: int | None = None
     qp_bundle: QpConfigBundle | None = None
 
     def __post_init__(self) -> None:
@@ -327,6 +328,9 @@ class ExecutionConfig:
                      "arm_obstacle_gain", "position_tol_m", "rotation_tol_rad",
                      "base_smooth_tau_s"):
             setattr(self, name, _require_finite_number(name, getattr(self, name)))
+        if self.abort_if_ungrasped_after_steps is not None:
+            self.abort_if_ungrasped_after_steps = _require_nonnegative_int(
+                "abort_if_ungrasped_after_steps", self.abort_if_ungrasped_after_steps)
         for name in ("base_accel_limit_mps2", "base_decel_limit_mps2",
                      "base_yaw_accel_limit_rps2", "base_yaw_decel_limit_rps2",
                      "max_base_tilt_abort_deg"):
@@ -403,6 +407,7 @@ def build_safe_stack_execution_config(
     base_yaw_decel_limit_rps2: float | None = None,
     base_smooth_tau_s: float = 0.0,
     max_base_tilt_abort_deg: float | None = None,
+    abort_if_ungrasped_after_steps: int | None = None,
     posture_reference: Sequence[float] | np.ndarray | None = None,
     qp_config_label: str | None = None,
     min_top_z_m: float | None = 0.05,
@@ -479,6 +484,7 @@ def build_safe_stack_execution_config(
         base_yaw_decel_limit_rps2=base_yaw_decel_limit_rps2,
         base_smooth_tau_s=float(base_smooth_tau_s),
         max_base_tilt_abort_deg=max_base_tilt_abort_deg,
+        abort_if_ungrasped_after_steps=abort_if_ungrasped_after_steps,
         posture_reference=posture_reference,
         qp_bundle=qp_bundle,
     )
@@ -1085,6 +1091,16 @@ class TrajectoryStepper:
             for index in range(start, self.count):
                 if self.failure is not None:
                     break
+                abort_after = config.abort_if_ungrasped_after_steps
+                if (abort_after is not None and self.grasping_mode != "physical"
+                        and self.tracker.grasp_step is None):
+                    grasp_at = getattr(self.source, "grasp_step", None)
+                    if grasp_at is not None and int(index) >= int(grasp_at) + int(abort_after):
+                        self.failure = "UNGRASPED_EARLY_ABORT"
+                        self.failure_message = (
+                            f"源帧 {int(index)} 已超过抓取帧 {int(grasp_at)} + {int(abort_after)} 步，"
+                            "抓取始终未触发，提前终止以省算力")
+                        break
                 gate_hit = (config.gate_wait_steps > 0 and index in self.gate_set
                             and self.executed > 0)
                 if gate_hit:

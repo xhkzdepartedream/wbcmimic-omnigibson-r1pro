@@ -23,7 +23,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -56,10 +56,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--task", default="",
                         help="可选任务标识；给定时若该任务登记了 prepare_rerender_scene 钩子，"
                              "在会话建好后补齐动态物体，使 registry 与生产 sim_states 一致（默认空零回归）")
-    parser.add_argument("--out-hdf5", required=True,
-                        help="导出的标准数据集路径（不存在则新建，已存在则追加）")
-    parser.add_argument("--views", default=",".join(DEFAULT_VIEWS),
-                        help="逗号分隔的视角名，缺省 head,left_wrist,right_wrist")
+    parser.add_argument("--out-hdf5", default="",
+                        help="导出的标准数据集路径（不存在则新建，已存在则追加）；"
+                             "配合 --skip-hdf5 时可不填")
+    parser.add_argument("--views", default="",
+                        help="逗号分隔的视角名；缺省 head,left_wrist,right_wrist。"
+                             "给 --external-camera 时会自动并入该外置视角，可在同一次会话里与机载"
+                             "视角一起出齐（如 --external-camera base --views head,right_wrist）")
     parser.add_argument("--expected-views", default="",
                         help="本轨最终应具备的全部视角（缺省同 --views）；用于分视角多遍合并")
     parser.add_argument("--preview-out", default="",
@@ -75,6 +78,16 @@ def build_parser() -> argparse.ArgumentParser:
                              ">1 可压掉 RTX 时域降噪噪点与闪烁）")
     parser.add_argument("--black-retries", type=int, default=MAX_BLACK_FRAME_RETRIES,
                         help=f"近黑帧最多重渲次数（默认 {MAX_BLACK_FRAME_RETRIES}，可调高消 Fabric 黑帧）")
+    parser.add_argument("--no-fast-state", action="store_true",
+                        help="调试用：强制逐帧走完整 og.sim.load_state，关闭直写状态快径")
+    parser.add_argument("--mp4-out-dir", default="",
+                        help="可选：把渲染帧经管道直出 MP4 到该目录（每视角一条，可再加并排合成）")
+    parser.add_argument("--mp4-fps", type=float, default=0.0,
+                        help="MP4 帧率；缺省 30/stride，可用该参数显式覆盖")
+    parser.add_argument("--hstack-views", default="",
+                        help="可选：把这些视角并排拼成一条 MP4（如 head,right_wrist）")
+    parser.add_argument("--skip-hdf5", action="store_true",
+                        help="只出 MP4，不写 HDF5（需配合 --mp4-out-dir）")
     parser.add_argument("--filter-visibility", action="store_true",
                         help="只导出 visibility_assessment.json 中 passed 为真的目录")
     parser.add_argument("--require-grasp", action="store_true",
@@ -265,6 +278,96 @@ def resolve_expected_views(args: argparse.Namespace) -> tuple[str, ...]:
     return parse_views(text if text else args.views)
 
 
+def resolve_views(args: argparse.Namespace) -> tuple[str, ...]:
+    """取本次真正要渲染的视角集合（外置相机与机载视角可同时出齐）。
+
+    输入: args: 命令行命名空间（含 ``views`` 与 ``external_camera``）。
+    输出: 视角元组；给了外置相机但 ``--views`` 为空时只渲染外置一路，保持旧行为。
+    失败行为: ``--views`` 与缺省口径都解析不出视角时由 ``parse_views`` 抛 ``ValueError``。
+    """
+    explicit = str(getattr(args, "views", "") or "").strip()
+    ext_key = external_camera_key(args)
+    if not explicit:
+        return (ext_key,) if ext_key else parse_views(",".join(DEFAULT_VIEWS))
+    views = list(parse_views(explicit))
+    if ext_key and ext_key not in views:
+        views = [ext_key] + views
+    return tuple(views)
+
+
+def resolve_mp4_fps(args: argparse.Namespace, stride: int) -> float:
+    """返回 MP4 编码帧率：显式给了 ``--mp4-fps`` 就用它，否则按 ``30/stride`` 推算。"""
+    explicit = float(getattr(args, "mp4_fps", 0.0) or 0.0)
+    if explicit > 0:
+        return explicit
+    return 30.0 / max(1, int(stride))
+
+
+def enable_offline_render_defaults() -> dict[str, Any]:
+    """离线重渲染的渲染侧减负默认：无头 app + 关掉 viewer 相机，且不覆盖用户已有设置。
+
+    算法与依据:
+      · 实测非 headless 起的是带窗口的 Kit app，`_viewer_camera` 会多渲一路 960×720；
+      · ``gm.HEADLESS`` 只由环境变量决定，必须在本进程首次 ``import omnigibson`` 之前设好；
+      · ``gm.RENDER_VIEWER_CAMERA`` 与 HEADLESS 是两个独立开关，headless 并不会删 viewer 相机。
+    输入: 无（只改本进程环境变量与宏默认）。
+    输出: 记录实际生效值的字典，供 manifest 留痕。
+    失败行为: 本函数不做 I/O；``setdefault`` 保证用户显式设置优先。
+    """
+    os.environ.setdefault("OMNIGIBSON_HEADLESS", "1")
+    applied: dict[str, Any] = {"headless_env": os.environ.get("OMNIGIBSON_HEADLESS")}
+    try:
+        from omnigibson.macros import gm
+
+        gm.RENDER_VIEWER_CAMERA = False
+        applied["render_viewer_camera"] = bool(gm.RENDER_VIEWER_CAMERA)
+        applied["headless"] = bool(gm.HEADLESS)
+    except Exception as error:  # noqa: BLE001 - 无仿真依赖时只留痕不阻断
+        applied["error"] = f"{type(error).__name__}: {error}"
+    return applied
+
+
+def disable_unrequested_cameras(
+    og: Any,
+    *,
+    keep: Iterable[str],
+    robot_sensors: Mapping[str, Any],
+    external: Mapping[str, Any],
+) -> list[str]:
+    """关掉本次不参与导出的相机 render product，避免它们每帧白渲。
+
+    输入:
+      · og: 已启动的 OmniGibson 模块（需要 ``sim.editing_usd`` 与 ``sim.render``）。
+      · keep: 本次绑定到的相机名集合（``bindings`` 里的传感器名）。
+      · robot_sensors/external: 机器人机载传感器映射与外置相机映射。
+    输出: 被关闭的相机名列表（按发现顺序）。
+    失败行为: 缺 ``render_product``/``hydra_texture`` 的传感器静默跳过；USD 编辑异常原样抛出。
+    """
+    keep_names = {str(name) for name in keep}
+    targets: list[tuple[str, Any]] = []
+    for name, sensor in list(robot_sensors.items()):
+        if str(name) not in keep_names:
+            targets.append((str(name), sensor))
+    for name, sensor in list(external.items()):
+        if str(name) not in keep_names:
+            targets.append((str(name), sensor))
+    disabled: list[str] = []
+    pending = []
+    for name, sensor in targets:
+        texture = getattr(getattr(sensor, "render_product", None), "hydra_texture", None)
+        if texture is None or not bool(getattr(texture, "updates_enabled", False)):
+            continue
+        pending.append((name, texture))
+    if not pending:
+        return disabled
+    with og.sim.editing_usd():
+        for name, texture in pending:
+            texture.updates_enabled = False
+            disabled.append(name)
+    og.sim.render()
+    return disabled
+
+
 def plan_export(args: argparse.Namespace) -> dict[str, Any]:
     """离线生成导出计划：候选筛选、断点跳过与渲染预算预检。
 
@@ -280,10 +383,13 @@ def plan_export(args: argparse.Namespace) -> dict[str, Any]:
     )
 
     ext_key = external_camera_key(args)
-    views = (ext_key,) if ext_key else parse_views(args.views)
-    expected_views = (ext_key,) if ext_key else resolve_expected_views(args)
-    exported_views = discover_episode_views(args.out_hdf5) if args.resume else {}
-    completed = discover_completed_tags(args.out_hdf5) if args.resume else set()
+    views = resolve_views(args)
+    expected_text = str(getattr(args, "expected_views", "") or "").strip()
+    expected_views = (parse_views(expected_text) if expected_text else views)
+    out_hdf5 = str(getattr(args, "out_hdf5", "") or "").strip()
+    resume = bool(args.resume) and bool(out_hdf5)
+    exported_views = discover_episode_views(out_hdf5) if resume else {}
+    completed = discover_completed_tags(out_hdf5) if resume else set()
     # 已「满足本次请求」的标签：要么已置 complete，要么已含本次 --views 的全部视角。
     satisfied = {tag for tag, present in exported_views.items()
                  if set(views) <= present} | completed
@@ -292,7 +398,7 @@ def plan_export(args: argparse.Namespace) -> dict[str, Any]:
     selected, skipped = filter_candidates(
         candidates, require_grasp=args.require_grasp,
         filter_visibility=args.filter_visibility,
-        completed_tags=satisfied, resume=args.resume,
+        completed_tags=satisfied, resume=resume,
         max_episodes=args.max_episodes,
         require_passed=bool(getattr(args, "require_passed", False)))
     object_count, count_source = (0, "unknown")
@@ -305,7 +411,7 @@ def plan_export(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "dry_run": True,
         "run_root": str(args.run_root),
-        "out_hdf5": str(args.out_hdf5),
+        "out_hdf5": out_hdf5,
         "recording": str(args.recording),
         "views": list(views),
         "expected_views": list(expected_views),
@@ -380,10 +486,20 @@ def capture_views_with_black_retry(
 
 
 def _black_views(frames: Mapping[str, Any], *, black_mean: float) -> int:
-    """统计一批视角帧里整幅均值 <= ``black_mean`` 的视角数。"""
+    """统计一批视角帧里整幅均值 <= ``black_mean`` 的视角数。
+
+    算法与依据:
+      · 判据与 ``black_frame_flags`` 一致，但采样 1/16 像素并保持整型累加：
+        实测 640×480 下由 0.50 ms 降到 0.10 ms，黑/非黑同判（10/10 一致）；
+      · 只在渲染循环里用，离线质检仍走全幅 ``black_frame_flags``。
+    输入: frames: 视角名到帧的映射；black_mean: 近黑判据。
+    输出: 近黑视角数。
+    失败行为: 帧无法转成数组时异常原样抛出。
+    """
     count = 0
     for frame in frames.values():
-        if float(np.asarray(frame).reshape(-1).astype(np.float64).mean()) <= float(black_mean):
+        sampled = np.asarray(frame)[::4, ::4]
+        if float(sampled.mean()) <= float(black_mean):
             count += 1
     return count
 
@@ -417,8 +533,10 @@ def render_candidates(
         validate_render_budget,
         write_vla_demo_hdf5,
     )
+    from wbog.data.media.rgb_video_export import PipeVideoWriter, hstack_rgb_frames
     from wbog.runtime.sim.camera_specs import export_robot_sensors_metadata
     from wbog.runtime.sim.environment import (
+        FlatStateFastInjector,
         assert_cameras_mounted_near_robot,
         build_l3_environment_config,
         create_omnigibson_session,
@@ -434,17 +552,36 @@ def render_candidates(
 
     ext_key = external_camera_key(args)
     ext_spec = resolve_external_camera_spec(args)
-    # 外置随车相机模式：只渲染这一路，写入 obs/rgb_<ext_key>；不开 3 路机载相机。
-    views = (ext_key,) if ext_key else parse_views(args.views)
-    expected_views = (ext_key,) if ext_key else resolve_expected_views(args)
+    # 外置相机只是「多一路视角」：给了 --views 就与机载视角在同一会话里一起出齐。
+    views = resolve_views(args)
+    expected_text = str(getattr(args, "expected_views", "") or "").strip()
+    expected_views = (parse_views(expected_text) if expected_text else views)
     render_passes = max(1, int(getattr(args, "render_passes", 1)))
     black_retries = max(0, int(getattr(args, "black_retries", MAX_BLACK_FRAME_RETRIES)))
     stride = max(1, int(args.stride))
-    out_path = Path(args.out_hdf5)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path = Path(args.manifest_out) if args.manifest_out else out_path.parent / MANIFEST_FILENAME
+    skip_hdf5 = bool(getattr(args, "skip_hdf5", False))
+    out_text = str(getattr(args, "out_hdf5", "") or "").strip()
+    out_path = Path(out_text) if out_text else None
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+    mp4_dir_text = str(getattr(args, "mp4_out_dir", "") or "").strip()
+    mp4_dir = Path(mp4_dir_text) if mp4_dir_text else None
+    if mp4_dir is not None:
+        mp4_dir.mkdir(parents=True, exist_ok=True)
+    hstack_text = str(getattr(args, "hstack_views", "") or "").strip()
+    hstack_views = list(parse_views(hstack_text)) if hstack_text else []
+    mp4_fps = resolve_mp4_fps(args, stride)
+    manifest_default_dir = (out_path.parent if out_path is not None
+                            else (mp4_dir if mp4_dir is not None else Path(args.run_root)))
+    manifest_path = (Path(args.manifest_out) if args.manifest_out
+                     else manifest_default_dir / MANIFEST_FILENAME)
     manifest: dict[str, Any] = {
-        "out_hdf5": str(out_path),
+        "out_hdf5": (str(out_path) if out_path is not None else ""),
+        "skip_hdf5": skip_hdf5,
+        "mp4_out_dir": (str(mp4_dir) if mp4_dir is not None else ""),
+        "mp4_fps": mp4_fps,
+        "hstack_views": list(hstack_views),
+        "fast_state": {"enabled": not bool(getattr(args, "no_fast_state", False))},
         "recording": str(args.recording),
         "views": list(views),
         "expected_views": list(expected_views),
@@ -474,6 +611,7 @@ def render_candidates(
         substitute_missing_classes=substitute,
         robot_obs_modalities=["rgb"],
         robot_sensor_resolution=(int(args.width), int(args.height)))
+    manifest["offline_render"] = enable_offline_render_defaults()
     session = create_omnigibson_session(config)
     try:
         with safe_simulation_shutdown(session.og):
@@ -483,20 +621,34 @@ def render_candidates(
                 scene_object_count=len(session.env.scene.objects),
                 views=list(views), modalities=["rgb"],
                 width=int(args.width), height=int(args.height))
+            robot_sensors = (getattr(session.robot, "sensors", None)
+                             or getattr(session.robot, "_sensors", None)
+                             or getattr(session.env, "sensors", None) or {})
+            ext_cameras = external_cameras(session.env)
+            bindings: dict[str, tuple[str, Any]] = {}
             if ext_spec is not None:
                 # 外置随车相机：绑到 env 的 external_sensors，并做挂载距离防呆。
-                ext_cameras = external_cameras(session.env)
                 cam_name = str(ext_spec["name"])
                 if cam_name not in ext_cameras:
                     raise KeyError(f"外置相机 {cam_name!r} 未创建；可选 {sorted(ext_cameras)}")
                 distances = assert_cameras_mounted_near_robot(session.env, session.robot)
                 manifest["mount_distance_m"] = distances
-                bindings = {ext_key: (cam_name, ext_cameras[cam_name])}
-            else:
-                robot_sensors = (getattr(session.robot, "sensors", None)
-                                 or getattr(session.robot, "_sensors", None)
-                                 or getattr(session.env, "sensors", None) or {})
-                bindings = resolve_triview_sensor_bindings(robot_sensors, views)
+                bindings[ext_key] = (cam_name, ext_cameras[cam_name])
+            onboard_views = [view for view in views if view != ext_key]
+            if onboard_views:
+                bindings.update(resolve_triview_sensor_bindings(robot_sensors, onboard_views))
+            unbindable = [view for view in views if view not in bindings]
+            if unbindable:
+                raise KeyError(f"视角 {unbindable!r} 未绑定到任何相机；可选 "
+                               f"{sorted(set(bindings) | set(ext_cameras))}")
+            # 未参与本次导出的相机一律停掉 render product，杜绝每帧白渲。
+            manifest["disabled_cameras"] = disable_unrequested_cameras(
+                session.og,
+                keep={name for name, _sensor in bindings.values()},
+                robot_sensors=robot_sensors,
+                external=ext_cameras)
+            injector = (None if bool(getattr(args, "no_fast_state", False))
+                        else FlatStateFastInjector(session.og, session.env.scene))
             # 可选任务场景补齐钩子：生产 run 若往场景动态加过物体（如支撑体），registry
             # 与无该物体的重渲染场景不一致，回放状态会对象 index 越界。给定 --task 且任务
             # 登记了 prepare_rerender_scene 时在此补齐；默认无钩子即零回归。
@@ -511,7 +663,8 @@ def render_candidates(
                     manifest["scene_prepared_by_task"] = task_id
             flush_render_pipeline(session.og, passes=2)
             # 分视角多遍：先查出每条标签已写出的视角，只补渲染缺失的那几路。
-            exported_views = discover_episode_views(out_path) if args.resume else {}
+            resume_enabled = bool(args.resume) and out_path is not None and not skip_hdf5
+            exported_views = discover_episode_views(out_path) if resume_enabled else {}
             manifest["budget"] = budget
             manifest["sensor_bindings"] = {view: name for view, (name, _) in bindings.items()}
             manifest["sensors_meta"] = export_robot_sensors_metadata(session.robot)
@@ -521,7 +674,7 @@ def render_candidates(
                 tag = item["tag"]
                 present = exported_views.get(tag, set())
                 missing = [view for view in views if view not in present]
-                if args.resume and not missing:
+                if resume_enabled and not missing:
                     manifest["skipped"].append({"tag": tag, "reason": "already_exported"})
                     continue
                 try:
@@ -537,29 +690,89 @@ def render_candidates(
                     frames_by_view: dict[str, list[Any]] = {view: [] for view in missing}
                     retried_frames = 0
                     residual_black_frames = 0
-                    for position, index in enumerate(indices):
-                        flat = states[index][:int(sizes[index])]
-                        session.og.sim.load_state(
-                            session.torch.tensor(flat.tolist(), dtype=session.torch.float32),
-                            serialized=True)
-                        if position == 0:
-                            flush_render_pipeline(session.og, passes=3)
-                        # 每帧 load_state 后渲染 render_passes 次再读帧（默认 1，与旧行为逐位一致）；
-                        # >1 时多遍渲染压掉 RTX 时域降噪噪点与闪烁。首帧已有 flush 覆盖，不再额外渲染。
-                        if position > 0:
-                            for _ in range(render_passes):
-                                session.og.sim.render()
-                        frames, retried, residual_black = capture_views_with_black_retry(
-                            session.og.sim.render,
-                            lambda view: _sensor_rgb(bindings[view][1]),
-                            missing,
-                            retries=black_retries,
-                            sanitize=lambda frame: sanitize_rgb_frame(
-                                frame, expected_hw=(int(args.height), int(args.width))))
-                        retried_frames += int(retried)
-                        residual_black_frames += int(residual_black)
-                        for view in missing:
-                            frames_by_view[view].append(frames[view])
+                    fast_frames = 0
+                    fast_fallbacks = 0
+                    mp4_writers: dict[str, Any] = {}
+                    hstack_writer = None
+                    mp4_close_error = ""
+                    try:
+                        if mp4_dir is not None:
+                            for view in missing:
+                                mp4_writers[view] = PipeVideoWriter(
+                                    mp4_dir / f"{tag}_{view}.mp4",
+                                    int(args.width), int(args.height), mp4_fps)
+                            if hstack_views:
+                                absent = [item for item in hstack_views if item not in missing]
+                                if absent:
+                                    raise KeyError(
+                                        f"--hstack-views 里的 {absent!r} 不在本次视角内")
+                                hstack_writer = PipeVideoWriter(
+                                    mp4_dir / f"{tag}_hstack.mp4",
+                                    int(args.width) * len(hstack_views), int(args.height), mp4_fps)
+                        for position, index in enumerate(indices):
+                            flat = states[index][:int(sizes[index])]
+                            if injector is not None and injector.inject(flat):
+                                fast_frames += 1
+                            else:
+                                if injector is not None:
+                                    fast_fallbacks += 1
+                                session.og.sim.load_state(
+                                    session.torch.tensor(flat.tolist(),
+                                                         dtype=session.torch.float32),
+                                    serialized=True)
+                            if position == 0:
+                                flush_render_pipeline(session.og, passes=3)
+                            # 每帧 load_state 后渲染 render_passes 次再读帧（默认 1，与旧行为逐位一致）；
+                            # >1 时多遍渲染压掉 RTX 时域降噪噪点与闪烁。首帧已有 flush 覆盖，不再额外渲染。
+                            if position > 0:
+                                for _ in range(render_passes):
+                                    session.og.sim.render()
+                            frames, retried, residual_black = capture_views_with_black_retry(
+                                session.og.sim.render,
+                                lambda view: _sensor_rgb(bindings[view][1]),
+                                missing,
+                                retries=black_retries,
+                                sanitize=lambda frame: sanitize_rgb_frame(
+                                    frame, expected_hw=(int(args.height), int(args.width))))
+                            retried_frames += int(retried)
+                            residual_black_frames += int(residual_black)
+                            for view in missing:
+                                frames_by_view[view].append(frames[view])
+                                writer = mp4_writers.get(view)
+                                if writer is not None:
+                                    writer.write(frames[view])
+                            if hstack_writer is not None:
+                                hstack_writer.write(
+                                    hstack_rgb_frames([frames[item] for item in hstack_views]))
+                    finally:
+                        for view, writer in mp4_writers.items():
+                            try:
+                                writer.close()
+                            except Exception as error:  # noqa: BLE001 - 关流失败只留痕
+                                mp4_close_error = f"{view}: {type(error).__name__}: {error}"
+                        if hstack_writer is not None:
+                            try:
+                                hstack_writer.close()
+                            except Exception as error:  # noqa: BLE001
+                                mp4_close_error = f"hstack: {type(error).__name__}: {error}"
+                    if out_path is None or skip_hdf5:
+                        mp4_files = [str(item.output) for item in mp4_writers.values()]
+                        if hstack_writer is not None:
+                            mp4_files.append(str(hstack_writer.output))
+                        manifest["episodes"].append({
+                            "tag": tag,
+                            "exported_frames": len(indices),
+                            "source_frames": int(states.shape[0]),
+                            "rendered_views": list(missing),
+                            "retried_frames": retried_frames,
+                            "residual_black_frames": residual_black_frames,
+                            "fast_frames": fast_frames,
+                            "fast_fallbacks": fast_fallbacks,
+                            "mp4_files": mp4_files,
+                            "mp4_error": mp4_close_error,
+                            "seconds": round(time.time() - started, 2),
+                        })
+                        continue
                     write_vla_demo_hdf5(
                         out_path,
                         source_tag=tag,
@@ -581,6 +794,9 @@ def render_candidates(
                         "rendered_views": list(missing),
                         "retried_frames": retried_frames,
                         "residual_black_frames": residual_black_frames,
+                        "fast_frames": fast_frames,
+                        "fast_fallbacks": fast_fallbacks,
+                        "mp4_error": mp4_close_error,
                         "seconds": round(time.time() - started, 2),
                     })
                 except Exception as error:  # noqa: BLE001 - 单轨失败不拖垮整批
@@ -588,6 +804,14 @@ def render_candidates(
                         "tag": tag, "error": f"{type(error).__name__}: {error}"})
                 # 每处理完一轨就落盘：中断后仍能看到已成功/已失败的轨。
                 atomic_write_json(manifest_path, manifest)
+            manifest["fast_state"] = (
+                dict(injector.stats()) if injector is not None
+                else {"enabled": False})
+            if out_path is None or skip_hdf5:
+                manifest["inspection"] = None
+                manifest["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                atomic_write_json(manifest_path, manifest)
+                return manifest
             manifest["inspection"] = inspect_vla_hdf5(out_path) if out_path.is_file() else None
             if manifest["inspection"] is not None:
                 manifest["inspection_passed"] = bool(manifest["inspection"].get("passed"))
@@ -627,6 +851,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--render-passes 必须 >= 1")
     if getattr(args, "black_retries", 3) < 0:
         parser.error("--black-retries 必须 >= 0")
+    if bool(getattr(args, "skip_hdf5", False)) and not str(getattr(args, "mp4_out_dir", "")).strip():
+        parser.error("--skip-hdf5 需要同时给 --mp4-out-dir，否则没有任何产物")
+    if not bool(getattr(args, "skip_hdf5", False)) and not str(getattr(args, "out_hdf5", "")).strip():
+        parser.error("未给 --skip-hdf5 时必须给 --out-hdf5")
+    if str(getattr(args, "hstack_views", "")).strip() and not str(
+            getattr(args, "mp4_out_dir", "")).strip():
+        parser.error("--hstack-views 只在 --mp4-out-dir 下生效，请同时给出")
     ext_key = external_camera_key(args)
     if ext_key and ext_key not in ("base", "center", "base_follow_camera", "center_follow_camera"):
         parser.error(f"--external-camera 仅支持 center/base（收到 {ext_key!r}）")

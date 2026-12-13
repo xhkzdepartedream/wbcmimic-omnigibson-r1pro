@@ -105,6 +105,9 @@ SHARED_EXECUTION_OPTIONS: tuple[ExecutionOption, ...] = (
     ExecutionOption("record_sim_states", "--record-sim-states", "flag",
                     "逐帧落序列化仿真状态到 sim_states.npz，供离线分视角重渲染；默认关闭",
                     task_default=False),
+    ExecutionOption("abort_ungrasped_after", "--abort-ungrasped-after", "int",
+                    "抓取式抓取在源抓取帧之后 N 步仍没抓上就提前终止（省算力）；缺省不启用",
+                    task_default=None, forward_default=None),
 )
 
 #: 允许写进批清单的执行覆盖键（执行开关子集；``qp_config`` 属 QP 配置，同样按批清单覆盖）。

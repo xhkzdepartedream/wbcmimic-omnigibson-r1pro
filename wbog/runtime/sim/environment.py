@@ -197,6 +197,228 @@ def flush_render_pipeline(og: Any, *, passes: int = 2) -> int:
     return count
 
 
+@dataclass(frozen=True)
+class FastStatePlan:
+    """单个活动对象在扁平状态向量里的精确切片下标。
+
+    输入: name 为场景内对象名；pos/ori/joint_pos 为扁平向量内的下标元组。
+    输出: 不可变计划，供 ``FlatStateFastInjector`` 逐帧按位取值。
+    失败行为: 本类只做数据承载，不做校验。
+    """
+
+    name: str
+    pos: tuple[int, ...]
+    ori: tuple[int, ...]
+    joint_pos: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class FastStateLayout:
+    """按状态向量长度缓存的注入布局。
+
+    输入: width 为扁平状态长度；plans 为需要逐帧写入的活动对象计划。
+    输出: 不可变布局；同一长度直接复用，长度变化（如吸附态切换）触发重建。
+    失败行为: 本类只做数据承载，不做校验。
+    """
+
+    width: int
+    plans: tuple[FastStatePlan, ...]
+
+
+def _registry_children(node: Any) -> list[Any]:
+    """返回注册表的直接子项；兼容 ``objects`` / ``registry`` 两种属性名。
+
+    输入: node: 注册表对象。
+    输出: 子项列表（无子项时为空列表）。
+    失败行为: 属性访问抛错时原样抛出。
+    """
+    for attr in ("objects", "registry"):
+        value = getattr(node, attr, None)
+        if value is not None:
+            return list(value)
+    return []
+
+
+def _is_sub_registry(node: Any) -> bool:
+    """判断子项是否是嵌套注册表（而不是实体）：实体有 ``deserialize``，注册表没有。
+
+    输入: node: 注册表内的一个子项。
+    输出: True 表示应递归展开。
+    失败行为: 属性访问抛错时原样抛出。
+    """
+    if hasattr(node, "deserialize"):
+        return False
+    return hasattr(node, "objects") or hasattr(node, "registry")
+
+
+class FlatStateFastInjector:
+    """把扁平仿真状态直接写成位姿/关节，绕开全量 ``og.sim.load_state``。
+
+    算法与依据:
+      · 实测 ``og.sim.load_state`` 单帧约 81 ms，其中 ``registry.load_state`` 占 98%；
+        离线纯重渲染只依赖活动对象（机器人 + 非 fixed 或含关节的物体）的位姿与关节。
+      · 布局口径取自 OmniGibson 真源：``Scene.serialize`` 为 ``pos(3)+ori(4)+registry``，
+        ``Registry.serialize`` 为 ``条目数(1)`` + 每项 ``hash_key(1)`` + 子状态，
+        ``EntityPrim._dump_state`` 把位姿放在 ``root_link`` 子字典里（**不在对象顶层**）。
+      · 注入动作与 ``EntityPrim._load_state`` 对齐：``root_link.set_position_orientation``
+        + ``set_joint_positions`` + 关节速度清零 + ``wake``，随后 ``sync_physx_to_fabric``。
+      · 绝不在外层再包 ``editing_usd()``：这些 setter 内部自己开，嵌套会断言失败。
+    输入: og 为已启动的 OmniGibson 模块；scene 为 ``env.scene``；sync 控制是否推 Fabric。
+    输出: ``inject`` 返回 True 表示本帧已按扁平状态写入；False 表示调用方必须回落全量加载。
+    失败行为: 布局校验不通过或任一对象写入异常时返回 False 并记录 ``reason``，不抛异常。
+    """
+
+    def __init__(self, og: Any, scene: Any, *, sync: bool = True) -> None:
+        self._og = og
+        self._scene = scene
+        self._sync = bool(sync)
+        self._layout: FastStateLayout | None = None
+        self._objects: dict[str, Any] = {}
+        self.fast_injects = 0
+        self.layout_builds = 0
+        self.fallbacks = 0
+        self.reason = ""
+        self.reason_detail = ""
+
+    # ---------------------------------------------------------------- 统计
+    def stats(self) -> dict[str, Any]:
+        """返回注入器运行计数，供 manifest 记录与验收比对。"""
+        return {
+            "fast_injects": self.fast_injects,
+            "layout_builds": self.layout_builds,
+            "full_loads": self.layout_builds,
+            "fallbacks": self.fallbacks,
+            "reason": self.reason,
+            "last_fallback_reason": self.reason,
+            "reason_detail": self.reason_detail,
+            "layout_width": None if self._layout is None else self._layout.width,
+            "n_active_objects": None if self._layout is None else len(self._layout.plans),
+        }
+
+    # ---------------------------------------------------------------- 布局
+    def _walk(self, node: Any, flat: Any, off: int, plans: list[FastStatePlan]) -> int:
+        """递归走一遍注册表树，收集活动对象的切片下标并返回消耗的长度。"""
+        import torch
+
+        n_entries = int(flat[off])
+        off += 1
+        children = _registry_children(node)
+        if n_entries != len(children):
+            raise ValueError(f"注册表条目数不一致：{n_entries} vs {len(children)}")
+        for child in children:
+            off += 1  # hash_key 槽
+            if _is_sub_registry(child):  # 复合注册表（system_registry / object_registry）
+                off = self._walk(child, flat, off, plans)
+                continue
+            _state, used = child.deserialize(torch.as_tensor(flat[off:], dtype=torch.float32))
+            used = int(used)
+            n_joints = int(getattr(child, "n_joints", 0) or 0)
+            is_static = bool(getattr(child, "fixed_base", False)) and n_joints == 0
+            if not is_static:
+                canary = torch.arange(1.0, float(used + 1), dtype=torch.float32)
+                probe, _probe_used = child.deserialize(canary)
+                root = probe.get("root_link", {}) if isinstance(probe, dict) else {}
+                pos = root.get("pos") if isinstance(root, dict) else None
+                ori = root.get("ori") if isinstance(root, dict) else None
+                joint = probe.get("joint_pos") if isinstance(probe, dict) else None
+                if pos is None or ori is None:
+                    raise ValueError(f"对象 {getattr(child, 'name', '?')!r} 缺少 root_link.pos/ori")
+                def _idx(values: Any) -> tuple[int, ...]:
+                    return tuple(int(x) - 1 + off for x in values.reshape(-1).tolist())
+                plans.append(FastStatePlan(
+                    name=str(getattr(child, "name", "")),
+                    pos=_idx(pos),
+                    ori=_idx(ori),
+                    joint_pos=() if joint is None else _idx(joint),
+                ))
+                self._objects[str(getattr(child, "name", ""))] = child
+            off += used
+        return off
+
+    def _build_layout(self, flat: Any) -> FastStateLayout | None:
+        """按给定扁平状态建一份布局；结构对不上时置 ``reason`` 并返回 None。"""
+        width = int(len(flat))
+        plans: list[FastStatePlan] = []
+        self._objects = {}
+        try:
+            end = self._walk(self._scene._registry, flat, 7, plans)
+        except Exception as exc:  # noqa: BLE001 - 布局不匹配一律回落，不中断导出
+            self.reason = "width_mismatch" if width < 7 else "layout_mismatch"
+            self.reason_detail = f"{type(exc).__name__}: {exc}"
+            return None
+        if end != width:
+            self.reason = "width_mismatch"
+            self.reason_detail = f"computed={end} width={width}"
+            return None
+        if not plans:
+            self.reason = "empty_layout"
+            self.reason_detail = "没有可写的活动对象"
+            return None
+        self.layout_builds += 1
+        self.reason = ""
+        self.reason_detail = ""
+        return FastStateLayout(width=width, plans=tuple(plans))
+
+    def layout_for(self, width: int, flat: Any = None) -> FastStateLayout | None:
+        """取长度 ``width`` 的布局；已缓存则直接复用，否则用 ``flat`` 重建。"""
+        if self._layout is not None and self._layout.width == int(width):
+            return self._layout
+        if flat is None:
+            self.reason = "layout_missing_sample"
+            self.reason_detail = f"width={int(width)}"
+            return None
+        self._layout = self._build_layout(flat)
+        return self._layout
+
+    # ---------------------------------------------------------------- 注入
+    def inject(self, flat: Any) -> bool:
+        """把一帧扁平状态写进场景，返回是否成功（False 时调用方须回落全量加载）。
+
+        输入: flat: 一维 numpy/序列，长度为当帧 ``state_size``。
+        输出: True 表示已写入位姿/关节并推过 Fabric；False 表示未写入。
+        失败行为: 布局不符或写入异常时累加 ``fallbacks`` 并写 ``reason``，不抛异常。
+        """
+        import torch
+
+        array = flat
+        layout = self.layout_for(int(len(array)), array)
+        if layout is None:
+            self.fallbacks += 1
+            return False
+        device = self._og.sim.device
+        try:
+            for plan in layout.plans:
+                obj = self._objects.get(plan.name)
+                if obj is None:
+                    raise ValueError(f"对象 {plan.name!r} 不在场景内")
+                obj.root_link.set_position_orientation(
+                    position=torch.tensor([float(array[i]) for i in plan.pos],
+                                          dtype=torch.float32, device=device),
+                    orientation=torch.tensor([float(array[i]) for i in plan.ori],
+                                             dtype=torch.float32, device=device))
+                if plan.joint_pos:
+                    positions = torch.tensor([float(array[i]) for i in plan.joint_pos],
+                                             dtype=torch.float32, device=device)
+                    obj.set_joint_positions(positions)
+                    obj.set_joint_velocities(torch.zeros_like(positions))
+                obj.wake()
+        except Exception as exc:  # noqa: BLE001 - 单帧写入失败即整体回落
+            self.reason = "write_error"
+            self.reason_detail = f"{type(exc).__name__}: {exc}"
+            self.fallbacks += 1
+            return False
+        if self._sync:
+            try:
+                self._og.sim.sync_physx_to_fabric()
+            except Exception as exc:  # noqa: BLE001 - 同步失败同样回落
+                self.reason = "sync_error"
+                self.reason_detail = f"{type(exc).__name__}: {exc}"
+                self.fallbacks += 1
+                return False
+        self.fast_injects += 1
+        return True
+
+
 def _call_shutdown_without_zero_exit(og: Any) -> None:
     """异常退出时关闭仿真，并阻止 shutdown 把失败吞成零退出。
 

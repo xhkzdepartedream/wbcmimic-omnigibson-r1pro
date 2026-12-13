@@ -317,6 +317,151 @@ def build_rgb_video_export_command(
     return command
 
 
+def build_pipe_video_command(
+    output: str | Path,
+    width: int,
+    height: int,
+    fps: float,
+    *,
+    crf: int = 23,
+) -> list[str]:
+    """构造「从 stdin 收原始 rgb24 帧直出 MP4」的 ffmpeg 参数列表。
+
+    输入:
+      · output: 输出视频路径。
+      · width/height: 单帧像素宽高，必须为正。
+      · fps: 编码帧率，必须为正。
+      · crf: libx264 质量参数（0-51，越小越清晰）。
+    输出: 可直接交给 ``subprocess.Popen`` 的参数列表（输入为 ``pipe:0``）。
+    失败行为: 宽高或 fps 非正、crf 越界时抛 ``ValueError``。
+    """
+    if int(width) <= 0 or int(height) <= 0:
+        raise ValueError("width/height must be positive")
+    if not float(fps) > 0:
+        raise ValueError("fps must be positive")
+    if not 0 <= int(crf) <= 51:
+        raise ValueError("crf must be within 0..51")
+    return [
+        "ffmpeg",
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        f"{int(width)}x{int(height)}",
+        "-r",
+        str(float(fps)),
+        "-i",
+        "pipe:0",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-crf",
+        str(int(crf)),
+        str(output),
+    ]
+
+
+def hstack_rgb_frames(frames: Sequence[Any]) -> Any:
+    """把同高的多视角帧按给定顺序水平拼成一张更宽的帧。
+
+    输入: frames: 至少一帧，形状 ``(H, W, 3)``（可与 RGBA/浮点混用，由 ``sanitize_rgb_frame`` 清洗）。
+    输出: ``(H, sum(W), 3) uint8`` 新数组。
+    失败行为: 空序列或高度不一致时抛 ``ValueError``。
+    """
+    import numpy as np
+
+    cleaned = [sanitize_rgb_frame(item) for item in frames]
+    if not cleaned:
+        raise ValueError("至少需要一帧")
+    heights = {item.shape[0] for item in cleaned}
+    if len(heights) > 1:
+        raise ValueError(f"并排拼接要求高度一致，收到 {sorted(heights)}")
+    return np.concatenate(cleaned, axis=1)
+
+
+class PipeVideoWriter:
+    """把内存帧直接灌进 ffmpeg 的管道编码器（不经 PNG 落盘与二次解码）。
+
+    算法与依据:
+      · 旧链路是「HDF5/PNG 落盘 → ffmpeg 读盘编码」，多一次写盘与解码；
+      · 本类在渲染循环里逐帧 ``write``，ffmpeg 在后台线程消费 stdin，主循环不再等待编码。
+    输入: output/width/height/fps/crf 见 ``build_pipe_video_command``。
+    输出: 上下文管理器；``close`` 后可用 ``frames`` 统计帧数、``returncode`` 查 ffmpeg 退出码。
+    失败行为: 构造失败、单帧尺寸不符、ffmpeg 非零退出时抛 ``RuntimeError``/``ValueError``。
+    """
+
+    def __init__(
+        self,
+        output: str | Path,
+        width: int,
+        height: int,
+        fps: float,
+        *,
+        crf: int = 23,
+    ) -> None:
+        import subprocess
+
+        self.output = Path(output)
+        self.width = int(width)
+        self.height = int(height)
+        self.frames = 0
+        self.output.parent.mkdir(parents=True, exist_ok=True)
+        self._command = build_pipe_video_command(self.output, self.width, self.height, fps, crf=crf)
+        self._process = subprocess.Popen(self._command, stdin=subprocess.PIPE,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self._closed = False
+
+    @property
+    def command(self) -> list[str]:
+        """返回本写入器使用的 ffmpeg 参数列表（便于测试与日志）。"""
+        return list(self._command)
+
+    def write(self, frame: Any) -> None:
+        """清洗并写入一帧；尺寸必须与构造参数一致。"""
+        if self._closed:
+            raise RuntimeError("PipeVideoWriter 已关闭")
+        cleaned = sanitize_rgb_frame(frame)
+        if cleaned.shape[0] != self.height or cleaned.shape[1] != self.width:
+            raise ValueError(
+                f"帧尺寸不符：期望 ({self.height}, {self.width})，实得 {cleaned.shape[:2]}")
+        assert self._process.stdin is not None
+        self._process.stdin.write(cleaned.tobytes())
+        self.frames += 1
+
+    def close(self) -> None:
+        """关闭 stdin 并等待 ffmpeg 退出；非零退出码抛 ``RuntimeError``。"""
+        if self._closed:
+            return
+        self._closed = True
+        if self._process.stdin is not None:
+            self._process.stdin.close()
+        stderr = b""
+        if self._process.stderr is not None:
+            stderr = self._process.stderr.read() or b""
+        code = self._process.wait()
+        if code != 0:
+            raise RuntimeError(
+                f"ffmpeg 退出码 {code}：{stderr.decode(errors='replace')[:400]}")
+
+    def __enter__(self) -> "PipeVideoWriter":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is None:
+            self.close()
+            return
+        if not self._closed:
+            self._closed = True
+            if self._process.stdin is not None:
+                self._process.stdin.close()
+            self._process.wait()
+
+
 def describe_frame_pattern(directory: str | Path) -> str:
     """返回按序号命名的帧文件 glob 模式。
 

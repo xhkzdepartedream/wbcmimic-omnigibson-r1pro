@@ -173,6 +173,63 @@ class ExecutionConfigValidationTest(unittest.TestCase):
                     ExecutionConfig(**kwargs)
 
 
+class UngraspedEarlyAbortTest(unittest.TestCase):
+    """抓空早停：只在显式开启、非物理抓取且源路径给出抓取帧时生效。"""
+
+    def _run(self, source, config, *, robot=None, count=6):
+        """跑一条短轨迹并返回 stepper（不检查落盘产物）。"""
+        runtime = _Runtime()
+        stepper, patcher = _stepper(
+            runtime, source, _targets(count), config=config, robot=robot)
+        with patcher:
+            stepper.run_sequence()
+        return stepper
+
+    def test_disabled_by_default_runs_all_frames(self) -> None:
+        """缺省 ``None`` 时行为与旧版逐位一致：整条轨迹跑完且不置 failure。"""
+        stepper = self._run(_Source([[0.5, 0.5]] * 6), ExecutionConfig(wait_steps=0))
+        self.assertIsNone(stepper.failure)
+        self.assertEqual(stepper.executed, 6)
+
+    def test_aborts_after_grasp_step_plus_budget(self) -> None:
+        """源抓取帧之后 N 步仍未抓上即早停，并记录专用失败码。"""
+        source = _Source([[0.5, 0.5]] * 6)
+        source.grasp_step = 1
+        stepper = self._run(
+            source, ExecutionConfig(wait_steps=0, abort_if_ungrasped_after_steps=2))
+        self.assertEqual(stepper.failure, "UNGRASPED_EARLY_ABORT")
+        self.assertEqual(stepper.executed, 3)
+
+    def test_grasp_success_keeps_running(self) -> None:
+        """真的抓上之后不再触发早停，整条轨迹照常执行。"""
+        source = _Source([[0.5, 0.5]] * 6)
+        source.grasp_step = 0
+        stepper, patcher = _stepper(
+            _Runtime(), source, _targets(6),
+            config=ExecutionConfig(wait_steps=0, abort_if_ungrasped_after_steps=1))
+        with patcher:
+            stepper.robot._ag_obj_in_hand = {"grip": stepper.target_object}
+            stepper.run_sequence()
+        self.assertIsNone(stepper.failure)
+        self.assertEqual(stepper.executed, 6)
+        self.assertEqual(stepper.tracker.grasp_step, 0)
+
+    def test_physical_grasping_never_aborts(self) -> None:
+        """纯物理抓取没有辅助抓取边沿，早停开关不参与判定。"""
+        source = _Source([[0.5, 0.5]] * 6)
+        source.grasp_step = 0
+        stepper = self._run(
+            source, ExecutionConfig(wait_steps=0, abort_if_ungrasped_after_steps=1),
+            robot=_Robot(grasping_mode="physical"))
+        self.assertIsNone(stepper.failure)
+        self.assertEqual(stepper.executed, 6)
+
+    def test_negative_budget_is_rejected(self) -> None:
+        """负步数与其它非负量一致地构造失败。"""
+        with self.assertRaises(ValueError):
+            ExecutionConfig(abort_if_ungrasped_after_steps=-1)
+
+
 class StepOnceTest(unittest.TestCase):
     """单步推进：缓冲维度、误差统计与抓取边沿。"""
 
