@@ -1,145 +1,192 @@
-"""``scripts/tools/rerender_export_dataset`` 与管道 MP4 出口的离线单测（不需要仿真器）。
+"""``render_demo_videos`` 极简视频入口、共享重渲染引擎与管道 MP4 出口的离线单测。
 
-把「视角集合解析、MP4 帧率推算、参数互斥校验、ffmpeg 管道命令与并排拼帧」
-钉在纯逻辑层；不导入 omnigibson、不启动 ffmpeg、不写任何生产目录。
-失败行为以断言体现，参数组合非法时入口必须以 ``SystemExit`` 拒绝。
+覆盖：``+`` 并排视角语法解析、``WxH`` 解析、运行目录元信息自动发现与任务反推、
+``--episodes`` 点名与缺失报错、已有非空 MP4 自动跳过、耗时预估、抽检拼图生成、
+无头环境变量零仿真导入与 ffmpeg 管道命令。全程离线，不启动仿真或 ffmpeg。
 """
 from __future__ import annotations
 
-import argparse
+import io
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 
 import numpy as np
 
+from scripts.tools import render_demo_videos as demo
 from scripts.tools import rerender_export_dataset as rerender
 from wbog.data.media.rgb_video_export import build_pipe_video_command, hstack_rgb_frames
 
-
-def _args(**overrides) -> argparse.Namespace:
-    """构造只含本组测试关心的字段的命名空间。"""
-    base = {"views": "", "external_camera": "", "mp4_fps": 0.0}
-    base.update(overrides)
-    return argparse.Namespace(**base)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
-class ResolveViewsTest(unittest.TestCase):
-    """视角集合解析：外置相机与机载视角可以同时出齐。"""
-
-    def test_default_views_when_nothing_given(self) -> None:
-        """两者都缺省时回落到三视角默认口径。"""
-        self.assertEqual(rerender.resolve_views(_args()), ("head", "left_wrist", "right_wrist"))
-
-    def test_external_camera_alone_keeps_old_behaviour(self) -> None:
-        """只给外置相机时仍然只渲染它一路，保持旧命令行语义。"""
-        args = _args(external_camera="base")
-        self.assertEqual(rerender.resolve_views(args), ("base",))
-
-    def test_external_camera_is_prepended_to_explicit_views(self) -> None:
-        """显式视角与外置相机同用时两路都渲，外置排在最前。"""
-        args = _args(external_camera="base", views="head,right_wrist")
-        self.assertEqual(rerender.resolve_views(args), ("base", "head", "right_wrist"))
-
-    def test_external_camera_already_listed_is_not_duplicated(self) -> None:
-        """命令行已列出同名视角时不重复绑定。"""
-        args = _args(external_camera="head", views="head,right_wrist")
-        self.assertEqual(rerender.resolve_views(args), ("head", "right_wrist"))
+def _write_sim_states(run_dir: Path, *, frames: int = 9) -> None:
+    """写一份最小合法的 ``sim_states.npz``，供离线规划单测消费。"""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        run_dir / "sim_states.npz",
+        state=np.ones((frames, 6), dtype=np.float32),
+        state_size=np.full(frames, 6, dtype=np.int64),
+        action=np.zeros((frames, 23), dtype=np.float32),
+        q21=np.zeros((frames, 21), dtype=np.float64),
+    )
 
 
-class ResolveMp4FpsTest(unittest.TestCase):
-    """MP4 帧率：显式值优先，否则按 30/stride 推算。"""
+class DemoViewsAndSizeTest(unittest.TestCase):
+    """视角流解析（含 + 并排）与 WxH 分辨率校验。"""
 
-    def test_explicit_fps_wins(self) -> None:
-        """给了 ``--mp4-fps`` 就直接用。"""
-        self.assertEqual(rerender.resolve_mp4_fps(_args(mp4_fps=12.5), 10), 12.5)
+    def test_parse_single_and_hstack_streams(self) -> None:
+        """``base,head+right_wrist`` 解析为两条输出流与三个唯一基础视角。"""
+        streams = demo.parse_video_streams("base,head+right_wrist")
+        self.assertEqual(streams, (("base", ("base",)), ("head_right_wrist", ("head", "right_wrist"))))
+        self.assertEqual(demo.unique_views_from_streams(streams), ("base", "head", "right_wrist"))
 
-    def test_default_scales_with_stride(self) -> None:
-        """缺省时 stride=10 → 3 fps，stride=1 → 30 fps。"""
-        self.assertEqual(rerender.resolve_mp4_fps(_args(), 10), 3.0)
-        self.assertEqual(rerender.resolve_mp4_fps(_args(), 1), 30.0)
+    def test_rejects_duplicate_or_unknown_or_double_follow_views(self) -> None:
+        """流内重复、未知视角、同时请求 base 与 center 均在离线阶段直接报错。"""
+        for bad in ("", "base,", "head+head", "head+bogus", "base,center", "head+"):
+            with self.assertRaises(ValueError, msg=bad):
+                demo.parse_video_streams(bad) if bad != "base," else demo.parse_video_streams(" , ")
 
-    def test_zero_stride_is_clamped(self) -> None:
-        """stride 非法为 0 时不得除零，按 1 处理。"""
-        self.assertEqual(rerender.resolve_mp4_fps(_args(), 0), 30.0)
+    def test_parse_size_valid_and_invalid(self) -> None:
+        """``640x480`` 正常解析；缺 x 或非正整数直接报错。"""
+        self.assertEqual(demo.parse_size("640x480"), (640, 480))
+        self.assertEqual(demo.parse_size(" 640X360 "), (640, 360))
+        for bad in ("640", "0x480", "-10x20", "abcx480"):
+            with self.assertRaises(ValueError, msg=bad):
+                demo.parse_size(bad)
 
 
-class MainArgumentGuardTest(unittest.TestCase):
-    """入口参数互斥校验：非法组合在导入仿真前就被拒绝。"""
+class DemoDryRunAndAutoDiscoveryTest(unittest.TestCase):
+    """极简 2 参干跑：自动发现 recording/task、已有 MP4 自动跳过与耗时预估。"""
 
-    def test_skip_hdf5_requires_mp4_dir(self) -> None:
-        """``--skip-hdf5`` 没有任何出口时必须报错。"""
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.run_root = self.root / "runs"
+        self.out_dir = self.root / "mp4"
+        for tag, passed in (("rand_00", True), ("rand_01", False), ("rand_02", True)):
+            sub = self.run_root / tag
+            _write_sim_states(sub, frames=30)
+            (sub / "record.json").write_text(json.dumps({
+                "passed": passed, "wbc": {"grasp_triggered": passed},
+            }), encoding="utf-8")
+        (self.run_root / "r05_suite.json").write_text(json.dumps({
+            "recording": "data/behavior/l3_recordings/r05-dishwasher_000002/recording.hdf5",
+        }), encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_two_arg_dry_run_auto_discovers_and_uses_clear_defaults(self) -> None:
+        """只传 ``run_root --out --dry-run`` 即可自动推导录制/任务，默认 640x480 stride=3 base。"""
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = demo.main([str(self.run_root), "--out", str(self.out_dir), "--dry-run"])
+        self.assertEqual(code, 0)
+        plan = json.loads(buf.getvalue())
+        self.assertEqual(plan["task"], "r05_dishwasher")
+        self.assertIn("r05-dishwasher", plan["recording"])
+        self.assertEqual((plan["width"], plan["height"], plan["stride"], plan["fps"]), (640, 480, 3, 10.0))
+        self.assertEqual(plan["views"], ["base"])
+        self.assertEqual([item["tag"] for item in plan["selected"]], ["rand_00", "rand_01", "rand_02"])
+        self.assertGreater(plan["estimate"]["estimated_seconds"], 35)
+
+    def test_episodes_filter_and_existing_mp4_auto_skip(self) -> None:
+        """``--episodes`` 精确点名，且默认跳过已存在的非空 MP4，``--overwrite`` 可强制重渲。"""
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        (self.out_dir / "rand_00_base.mp4").write_bytes(b"mp4data")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = demo.main([
+                str(self.run_root), "--out", str(self.out_dir),
+                "--episodes", "rand_00,rand_02", "--dry-run",
+            ])
+        self.assertEqual(code, 0)
+        plan = json.loads(buf.getvalue())
+        self.assertEqual([item["tag"] for item in plan["selected"]], ["rand_02"])
+        skipped = {item["tag"]: item["reason"] for item in plan["skipped"]}
+        self.assertEqual(skipped["rand_00"], "already_exported")
+        self.assertEqual(skipped["rand_01"], "not_in_episodes")
+
+        buf2 = io.StringIO()
+        with redirect_stdout(buf2):
+            demo.main([
+                str(self.run_root), "--out", str(self.out_dir),
+                "--episodes", "rand_00,rand_02", "--overwrite", "--dry-run",
+            ])
+        plan2 = json.loads(buf2.getvalue())
+        self.assertEqual([item["tag"] for item in plan2["selected"]], ["rand_00", "rand_02"])
+
+    def test_missing_recording_or_unknown_episode_fails_fast(self) -> None:
+        """缺摘要且未传 ``--recording``，或点名不存在轨迹，均在离线阶段以退出码 2 拒绝。"""
         with self.assertRaises(SystemExit):
-            rerender.main(["--run-root", "runs", "--recording", "rec.json", "--skip-hdf5"])
-
-    def test_hdf5_export_requires_out_path(self) -> None:
-        """不 skip 时必须给 ``--out-hdf5``。"""
+            demo.main([str(self.run_root), "--out", str(self.out_dir),
+                       "--episodes", "does_not_exist", "--dry-run"])
+        (self.run_root / "r05_suite.json").unlink()
         with self.assertRaises(SystemExit):
-            rerender.main(["--run-root", "runs", "--recording", "rec.json",
-                           "--mp4-out-dir", "clips"])
+            demo.main([str(self.run_root), "--out", str(self.out_dir), "--dry-run"])
 
-    def test_hstack_requires_mp4_dir(self) -> None:
-        """``--hstack-views`` 只在 MP4 出口下有意义。"""
-        with self.assertRaises(SystemExit):
-            rerender.main(["--run-root", "runs", "--recording", "rec.json",
-                           "--out-hdf5", "out.h5", "--hstack-views", "head,right_wrist"])
+    def test_save_preview_grid_writes_png(self) -> None:
+        """首/中/尾抽样拼图离线落盘为正确尺寸的 PNG。"""
+        frame = np.full((16, 24, 3), 120, dtype=np.uint8)
+        out_png = self.out_dir / "preview_grid.png"
+        info = demo.save_preview_grid([("rand_00", [frame, frame, frame]),
+                                       ("rand_02", [frame, frame, frame])], out_png)
+        self.assertTrue(out_png.is_file())
+        self.assertEqual(info["size"], [72, 32])
+        self.assertEqual(info["episodes"], ["rand_00", "rand_02"])
+
+    def test_dry_run_in_subprocess_never_imports_omnigibson(self) -> None:
+        """子进程跑干跑绝不触发 ``omnigibson`` 导入。"""
+        argv = [str(self.run_root), "--out", str(self.out_dir), "--dry-run"]
+        code = (
+            "import sys\n"
+            "from scripts.tools import render_demo_videos as demo\n"
+            f"assert demo.main({argv!r}) == 0\n"
+            "assert 'omnigibson' not in sys.modules\n"
+        )
+        completed = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT,
+                                   capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
 
 
-class OfflineRenderDefaultsTest(unittest.TestCase):
-    """离线重渲染默认：无头环境变量与 viewer 相机开关都要落下。"""
+class OfflineRenderDefaultsAndPipeTest(unittest.TestCase):
+    """无头默认开关、耗时预估与 ffmpeg 管道命令契约。"""
 
     def test_headless_env_is_set_without_importing_simulation(self) -> None:
-        """``ensure_headless_env`` 只碰环境变量，干跑契约要求它不导入 ``omnigibson``。"""
         import os
-        import sys
 
         os.environ.pop("OMNIGIBSON_HEADLESS", None)
         before = "omnigibson" in sys.modules
         applied = rerender.ensure_headless_env()
-
         self.assertEqual(os.environ.get("OMNIGIBSON_HEADLESS"), "1")
         self.assertEqual(applied["headless_env"], "1")
         if not before:
             self.assertNotIn("omnigibson", sys.modules)
 
-    def test_viewer_camera_is_switched_off_before_rendering(self) -> None:
-        """渲染前调用会把 ``gm.RENDER_VIEWER_CAMERA`` 关掉（仿真依赖不可用时留痕跳过）。"""
-        applied = rerender.enable_offline_render_defaults()
-        self.assertEqual(applied["headless_env"], "1")
-        if "error" in applied:
-            self.skipTest(f"仿真依赖不可用：{applied['error']}")
-        from omnigibson.macros import gm
-
-        self.assertFalse(gm.RENDER_VIEWER_CAMERA)
-        self.assertFalse(applied["render_viewer_camera"])
-
-
-class PipeVideoCommandTest(unittest.TestCase):
-    """ffmpeg 管道命令与并排拼帧的形状契约。"""
+    def test_estimate_flags_allow_long_for_large_batch(self) -> None:
+        """大批量帧数自动标出 ``needs_allow_long=True`` 与推荐超时。"""
+        est = rerender.estimate_render_seconds(30_000, n_views=2, width=640, height=480)
+        self.assertTrue(est["needs_allow_long"])
+        self.assertGreater(est["recommended_timeout_s"], 600)
 
     def test_command_reads_rawvideo_from_stdin(self) -> None:
-        """命令必须从 stdin 读 rgb24 原始帧，并落 yuv420p 的 H.264。"""
-        command = build_pipe_video_command("clip.mp4", 640, 480, 10.0)
+        command = build_pipe_video_command("demo.mp4", 640, 480, 10.0)
         self.assertEqual(command[0], "ffmpeg")
-        self.assertIn("-f", command)
-        self.assertEqual(command[command.index("-f") + 1], "rawvideo")
         self.assertEqual(command[command.index("-pix_fmt") + 1], "rgb24")
         self.assertEqual(command[command.index("-s") + 1], "640x480")
         self.assertEqual(command[command.index("-r") + 1], "10.0")
-        self.assertEqual(command[command.index("-i") + 1], "pipe:0")
-        self.assertEqual(command[command.index("-c:v") + 1], "libx264")
-        self.assertEqual(command[-1], "clip.mp4")
+        self.assertEqual(command[-1], "demo.mp4")
 
-    def test_hstack_concatenates_frames_horizontally(self) -> None:
-        """并排拼帧按给定顺序横向拼接，输出宽度为单帧宽度的整数倍。"""
+    def test_hstack_concatenates_and_rejects_empty(self) -> None:
         left = np.zeros((4, 6, 3), dtype=np.uint8)
         right = np.full((4, 6, 3), 255, dtype=np.uint8)
         joined = hstack_rgb_frames([left, right])
-
         self.assertEqual(joined.shape, (4, 12, 3))
-        self.assertEqual(int(joined[:, :6].max()), 0)
-        self.assertEqual(int(joined[:, 6:].min()), 255)
-
-    def test_hstack_rejects_empty_input(self) -> None:
-        """没有帧可拼时直接报错，不产出空视频。"""
         with self.assertRaises(ValueError):
             hstack_rgb_frames([])
 

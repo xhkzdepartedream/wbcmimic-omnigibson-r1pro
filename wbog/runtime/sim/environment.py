@@ -377,13 +377,13 @@ class FlatStateFastInjector:
         输出: True 表示已写入位姿/关节并推过 Fabric；False 表示未写入。
         失败行为: 布局不符或写入异常时累加 ``fallbacks`` 并写 ``reason``，不抛异常。
         """
-        import torch
-
         array = flat
         layout = self.layout_for(int(len(array)), array)
         if layout is None:
             self.fallbacks += 1
             return False
+        import torch
+
         self.reason = ""
         self.reason_detail = ""
         device = self._og.sim.device

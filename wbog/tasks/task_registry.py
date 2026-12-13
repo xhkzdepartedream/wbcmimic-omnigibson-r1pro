@@ -159,6 +159,7 @@ class UnknownTaskCliError(RuntimeError):
 _TASK_RUN_ENTRIES: dict[str, TaskRunEntry] = {}
 _TASK_ASSESS_ENTRIES: dict[str, TaskAssessEntry] = {}
 _TASK_RERENDER_PREPARERS: dict[str, RerenderScenePreparer] = {}
+_TASK_RECORDING_HINTS: dict[str, str] = {}
 
 
 def strip_passthrough_separator(extra: Sequence[str]) -> list[str]:
@@ -184,6 +185,7 @@ def register_task_cli(
     run: TaskRunEntry | None = None,
     assess: TaskAssessEntry | None = None,
     prepare_rerender_scene: RerenderScenePreparer | None = None,
+    recording_hint: str = "",
 ) -> None:
     """登记一个任务的命令行执行与离线评估适配器。
 
@@ -193,6 +195,7 @@ def register_task_cli(
       · assess: 评估适配器，签名为 ``assess(run_dir, argv) -> AssessmentOutcome``。
       · prepare_rerender_scene: 可选重渲染场景准备钩子，签名为 ``prepare(session, run_root) -> None``；
         仅重渲染给出 ``--task`` 且该任务登记了钩子时调用，默认 None。
+      · recording_hint: 可选录制路径识别片段，用于离线重渲染从历史目录的 ``recording`` 反推 ``task_id``。
     失败行为:
       · task_id 为空、三个适配器都未给、适配器不可调用或重复登记同一任务时抛 ``ValueError``。
     """
@@ -217,6 +220,9 @@ def register_task_cli(
         _TASK_ASSESS_ENTRIES[task_id] = assess
     if prepare_rerender_scene is not None:
         _TASK_RERENDER_PREPARERS[task_id] = prepare_rerender_scene
+    hint = str(recording_hint or "").strip().lower()
+    if hint:
+        _TASK_RECORDING_HINTS[task_id] = hint
 
 
 def registered_run_tasks() -> tuple[str, ...]:
@@ -273,6 +279,20 @@ def task_rerender_preparer(task_id: str) -> RerenderScenePreparer | None:
     失败行为: 不做 I/O、不抛异常；未知任务同样返回 None，由调用方决定是否报错。
     """
     return _TASK_RERENDER_PREPARERS.get(task_id)
+
+
+def infer_task_from_recording(recording: str) -> str:
+    """按录制路径里的识别片段反推已登记的 ``task_id``，无法识别返回空串。
+
+    输入: recording: L3 录制 HDF5 路径。
+    输出: 命中的 ``task_id``；多任务同时命中或未命中时均返回空串（宁缺勿猜）。
+    失败行为: 不做 I/O、不抛异常。
+    """
+    lowered = str(recording or "").strip().lower()
+    if not lowered:
+        return ""
+    matches = [task_id for task_id, hint in _TASK_RECORDING_HINTS.items() if hint in lowered]
+    return matches[0] if len(matches) == 1 else ""
 
 
 def _pnp_lunchbox_run_entry(argv: Sequence[str]) -> int:
@@ -360,6 +380,7 @@ register_task_cli(
     run=_r05_dishwasher_run_entry,
     assess=_r05_dishwasher_assess_entry,
     prepare_rerender_scene=_r05_dishwasher_prepare_rerender_scene,
+    recording_hint="r05-dishwasher",
 )
 
 
@@ -389,6 +410,7 @@ register_task_cli(
     "r06_tray",
     run=_r06_tray_run_entry,
     assess=_r06_tray_assess_entry,
+    recording_hint="r06-tray",
 )
 
 
@@ -423,4 +445,5 @@ register_task_cli(
     "r02_shelf_restock",
     run=_r02_shelf_restock_run_entry,
     assess=_r02_shelf_restock_assess_entry,
+    recording_hint="r02-shelf-restock",
 )

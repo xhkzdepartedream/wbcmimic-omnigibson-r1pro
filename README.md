@@ -188,6 +188,8 @@ $P -m unittest discover -s tests
 | `scripts/tools/` | `scripts/tools/export_video.py` | **视频导出入口**：`source` 可为 run 目录（自动识别 `frames/<cam>/`，多相机需 `--camera`）或纯帧目录；帧率取 `--fps` → `camera.json::encode_fps` → `video_capture.json` → 30.0；已有输出默认拒绝覆盖（`--overwrite`），打印 `path/frame_count/fps/md5/bytes/camera`。 |
 | `scripts/tools/` | `scripts/tools/summarize_run.py` | **运行结果汇总**：输出 `report_summary.json` 与 Markdown 表，可串联视频导出与打包。加 `--diagnose` 复查包含成功轨迹的整批运动；`--review-video TAG=MP4` 从同起点原速视频抽帧（需要 OpenCV）。 |
 | `scripts/tools/` | `scripts/tools/probe_l3_recording.py` | **L3 录制单次实跑探针**：一段录制只跑一次仿真，回答内嵌场景能否建环境、状态能否跳帧恢复、核心运动段解码与时间轴、平面／空间障碍预览，落盘一个 JSON。 |
+| `scripts/tools/` | `scripts/tools/render_demo_videos.py` | **极简审阅视频导出**：从 `sim_states.npz` 管道直出清晰 MP4（默认 `base` 640×480 `stride=3`/10fps）与首/中/尾抽检拼图，自动发现 `recording`/`task`，已有 MP4 默认跳过；支持 `--episodes` 与 `+` 并排拼接（如 `base,head+right_wrist`）。 |
+| `scripts/tools/` | `scripts/tools/rerender_export_dataset.py` | **标准 VLA 数据集导出与共享重渲染内核**：从 `sim_states.npz` 离线重渲染写入 `wbog.vla_hdf5.v1`（默认 160×90 三视角、`--only` 筛选、`--resume` 分视角续跑），并向 `render_demo_videos` 提供共享快径引擎。 |
 
 ### 5. 常见开发与实验改码速查表
 

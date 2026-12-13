@@ -555,6 +555,7 @@ def run_suite(
     source = load_source_path_npz(source_npz)
     # 录制里的洗碗机类是采集端自定义类（mmb_sim.*），本机不存在：按缺失清单做替身替换。
     summary: dict[str, Any] = {
+        "task": "r05_dishwasher",
         "recording": recording, "source_npz": source_npz,
         "missing_object_classes": {}, "tracks": []}
     with open_l3_task_session(recording, camera_specs=()) as session:
