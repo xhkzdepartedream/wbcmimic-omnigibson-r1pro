@@ -304,19 +304,32 @@ def resolve_mp4_fps(args: argparse.Namespace, stride: int) -> float:
     return 30.0 / max(1, int(stride))
 
 
+def ensure_headless_env() -> dict[str, Any]:
+    """把无头开关落在任何 ``omnigibson`` 导入之前（只碰环境变量，不导入仿真）。
+
+    算法与依据:
+      · ``gm.HEADLESS`` 只由 ``OMNIGIBSON_HEADLESS`` 决定，且只在首次导入时求值一次；
+      · 干跑（``--dry-run``）契约要求全程不导入 ``omnigibson``，所以这里不能碰 macros。
+    输入: 无。
+    输出: 记录环境变量实际取值的字典，供 manifest 留痕。
+    失败行为: 本函数不做 I/O；``setdefault`` 保证用户显式设置优先。
+    """
+    os.environ.setdefault("OMNIGIBSON_HEADLESS", "1")
+    return {"headless_env": os.environ.get("OMNIGIBSON_HEADLESS")}
+
+
 def enable_offline_render_defaults() -> dict[str, Any]:
     """离线重渲染的渲染侧减负默认：无头 app + 关掉 viewer 相机，且不覆盖用户已有设置。
 
     算法与依据:
-      · 实测非 headless 起的是带窗口的 Kit app，`_viewer_camera` 会多渲一路 960×720；
-      · ``gm.HEADLESS`` 只由环境变量决定，必须在本进程首次 ``import omnigibson`` 之前设好；
-      · ``gm.RENDER_VIEWER_CAMERA`` 与 HEADLESS 是两个独立开关，headless 并不会删 viewer 相机。
+      · 实测非 headless 起的是带窗口的 Kit app，``_viewer_camera`` 会多渲一路 960×720；
+      · ``gm.RENDER_VIEWER_CAMERA`` 与 HEADLESS 是两个独立开关，headless 并不会删 viewer 相机；
+      · 本函数会在导入 ``omnigibson.macros`` 之后强制关掉 viewer 相机，故只能在渲染前调用。
     输入: 无（只改本进程环境变量与宏默认）。
     输出: 记录实际生效值的字典，供 manifest 留痕。
-    失败行为: 本函数不做 I/O；``setdefault`` 保证用户显式设置优先。
+    失败行为: 仿真依赖不可用时把错误写进返回值，不抛异常。
     """
-    os.environ.setdefault("OMNIGIBSON_HEADLESS", "1")
-    applied: dict[str, Any] = {"headless_env": os.environ.get("OMNIGIBSON_HEADLESS")}
+    applied: dict[str, Any] = ensure_headless_env()
     try:
         from omnigibson.macros import gm
 
@@ -509,7 +522,6 @@ def render_candidates(
     args: argparse.Namespace,
     selected: Sequence[dict[str, Any]],
     skipped: Sequence[dict[str, Any]],
-    offline_render: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """在仿真会话里逐轨回放状态流、重渲染并存盘，返回清单内容。
 
@@ -613,9 +625,7 @@ def render_candidates(
         substitute_missing_classes=substitute,
         robot_obs_modalities=["rgb"],
         robot_sensor_resolution=(int(args.width), int(args.height)))
-    manifest["offline_render"] = (
-        dict(offline_render) if offline_render is not None
-        else enable_offline_render_defaults())
+    manifest["offline_render"] = enable_offline_render_defaults()
     session = create_omnigibson_session(config)
     try:
         with safe_simulation_shutdown(session.og):
@@ -845,8 +855,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     输出: 进程退出码（0 成功；2 参数错误；1 有候选全部失败）。
     失败行为: 参数错误由 argparse 抛 ``SystemExit``；预算超限抛 ``RenderBudgetError``。
     """
-    # 无头与 viewer 开关必须在任何 omnigibson 导入之前落定，否则 Headless 永远读到旧值。
-    offline_render = enable_offline_render_defaults()
+    # 无头开关必须在任何 omnigibson 导入之前落定；viewer 相机开关留到渲染前再设。
+    ensure_headless_env()
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.stride < 1:
@@ -877,7 +887,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"dry_run": False, "selected": [], "skipped": skipped},
                          ensure_ascii=False, indent=2))
         return 0
-    manifest = render_candidates(args, selected, skipped, offline_render)
+    manifest = render_candidates(args, selected, skipped)
     print(json.dumps({
         "out_hdf5": manifest["out_hdf5"],
         "episodes": len(manifest["episodes"]),

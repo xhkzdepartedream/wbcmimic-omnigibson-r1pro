@@ -86,16 +86,28 @@ class MainArgumentGuardTest(unittest.TestCase):
 class OfflineRenderDefaultsTest(unittest.TestCase):
     """离线重渲染默认：无头环境变量与 viewer 相机开关都要落下。"""
 
-    def test_headless_env_and_viewer_camera_are_set(self) -> None:
-        """调用后 ``OMNIGIBSON_HEADLESS=1`` 且 ``gm.RENDER_VIEWER_CAMERA`` 为假。"""
+    def test_headless_env_is_set_without_importing_simulation(self) -> None:
+        """``ensure_headless_env`` 只碰环境变量，干跑契约要求它不导入 ``omnigibson``。"""
         import os
-
-        from omnigibson.macros import gm
+        import sys
 
         os.environ.pop("OMNIGIBSON_HEADLESS", None)
-        applied = rerender.enable_offline_render_defaults()
+        before = "omnigibson" in sys.modules
+        applied = rerender.ensure_headless_env()
 
         self.assertEqual(os.environ.get("OMNIGIBSON_HEADLESS"), "1")
+        self.assertEqual(applied["headless_env"], "1")
+        if not before:
+            self.assertNotIn("omnigibson", sys.modules)
+
+    def test_viewer_camera_is_switched_off_before_rendering(self) -> None:
+        """渲染前调用会把 ``gm.RENDER_VIEWER_CAMERA`` 关掉（仿真依赖不可用时留痕跳过）。"""
+        applied = rerender.enable_offline_render_defaults()
+        self.assertEqual(applied["headless_env"], "1")
+        if "error" in applied:
+            self.skipTest(f"仿真依赖不可用：{applied['error']}")
+        from omnigibson.macros import gm
+
         self.assertFalse(gm.RENDER_VIEWER_CAMERA)
         self.assertFalse(applied["render_viewer_camera"])
 
