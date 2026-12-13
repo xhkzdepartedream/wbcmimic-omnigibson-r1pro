@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-13T07:21:59Z",
+  "updated_at": "2026-12-13T07:37:32Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -179,9 +179,9 @@
     },
     "scripts/tools/rerender_export_dataset.py": {
       "role": "index",
-      "sha256": "20b73f4565ff6cad4d38a9a3a33a2beeb3676ad49d571699109a03d20ca48ff3",
-      "size": 45671,
-      "normalized_sha256": "20b73f4565ff6cad4d38a9a3a33a2beeb3676ad49d571699109a03d20ca48ff3"
+      "sha256": "1e833001843125e7af4753e0f45bf823a039f39a330586755a86dbe8833d5c93",
+      "size": 46438,
+      "normalized_sha256": "1e833001843125e7af4753e0f45bf823a039f39a330586755a86dbe8833d5c93"
     },
     "scripts/tools/summarize_run.py": {
       "role": "index",
@@ -893,9 +893,9 @@
     },
     "wbog/runtime/sim/environment.py": {
       "role": "index",
-      "sha256": "ad0d63b9a8e89ae436a0ea78ec3fe9e2ca085bfabfb3166cc8c8ca351a4e49b2",
-      "size": 60271,
-      "normalized_sha256": "ad0d63b9a8e89ae436a0ea78ec3fe9e2ca085bfabfb3166cc8c8ca351a4e49b2"
+      "sha256": "048fbb8df616e6690cdcaf85f4d816b773a53c9a520677ac3fdc25174515a507",
+      "size": 61626,
+      "normalized_sha256": "048fbb8df616e6690cdcaf85f4d816b773a53c9a520677ac3fdc25174515a507"
     },
     "wbog/runtime/sim/initial_state_updates.py": {
       "role": "index",
