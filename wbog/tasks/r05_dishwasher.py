@@ -219,10 +219,17 @@ def validate_perturbation_suite(suite: Sequence[Perturbation]) -> None:
             raise ValueError(f"分组 {group} 应为 4 条，实际 {count}")
 
 
-def candidate_targets(source: DecodedSourcePath, place_delta: Sequence[float]) -> np.ndarray:
+def candidate_targets(
+    source: DecodedSourcePath,
+    place_delta: Sequence[float],
+    *,
+    plate_arm: str | None = None,
+) -> np.ndarray:
     """按落点偏移叠加增量剖面，构造本轨的双臂世界目标。
 
-    输入: source: 已解码源路径；place_delta: 相对源落点的世界系平移。
+    输入: source: 已解码源路径；place_delta: 相对源落点的世界系平移；
+        plate_arm: 可选指定仅对该臂（如双臂异步模式下的 ``"right"``）施加盘子变换，
+        其余臂保持原位；``None`` 时双臂共享同一变换（旧单臂逐位兼容）。
     输出: 形状 (count, 2, 4, 4) 的目标位姿序列，未给偏移时与源目标逐位相同。
     失败行为: 源路径缺阶段步或偏移形状非法时抛 ``ValueError``。
     """
@@ -242,6 +249,11 @@ def candidate_targets(source: DecodedSourcePath, place_delta: Sequence[float]) -
     transforms, _ = build_delta_profile(
         source.object_pose[0], source.object_pose[0], int(source.grasp_step),
         source.release_step, len(source.actions), place_delta=delta)
+    if plate_arm is not None:
+        return build_candidate_targets(
+            np.asarray(source.targets, dtype=np.float64),
+            arm_transforms={plate_arm: transforms},
+        )
     return build_candidate_targets(np.asarray(source.targets, dtype=np.float64), transforms)
 
 
@@ -300,6 +312,41 @@ def install_rack(
         "plate_min_z": float(plate_min_z),
         "gap_m": RACK_GAP_M,
     }
+
+
+def filter_rack_robot_collision(og: Any, rack: Any, robot: Any) -> dict[str, Any]:
+    """用 USD FilteredPairsAPI 过滤薄搁架与机器人间的碰撞，同时保留搁架对盘子的物理支撑。
+
+    依据: 真实洗碗机内部为镂空铁丝搁架，盘子受铁丝托举而夹爪指尖可从空隙伸到盘底；
+    实心薄板替身 ``r05_rack_support`` 在 ``k=127`` 顶住 ``right_gripper_link`` 将整车顶翘 23°。
+    输入: og: 仿真句柄；rack: ``r05_rack_support`` 对象；robot: 机器人对象。
+    输出: 含过滤 link 数量与搁架 prim 路径的字典。
+    失败行为: 搁架缺少 root_link 或碰撞过滤 API 时抛 ``RuntimeError``。
+    """
+    rack_link = getattr(rack, "root_link", None)
+    if rack_link is None:
+        links = getattr(rack, "links", None) or {}
+        rack_link = next(iter(links.values()), None)
+    if rack_link is None:
+        raise RuntimeError(f"{RACK_NAME} 缺少物理刚体连杆，无法配置碰撞过滤")
+    robot_links = list((getattr(robot, "links", None) or {}).values())
+    if not robot_links:
+        raise RuntimeError("机器人缺少连杆集合，无法配置碰撞过滤")
+    rack_api = rack_link._collision_filter_api
+    rack_rel = rack_api.GetFilteredPairsRel()
+    filtered = 0
+    with og.sim.editing_usd():
+        for link in robot_links:
+            link_api = getattr(link, "_collision_filter_api", None)
+            prim_path = getattr(link, "prim_path", None)
+            if link_api is None or not prim_path:
+                continue
+            rack_rel.AddTarget(prim_path)
+            link_api.GetFilteredPairsRel().AddTarget(rack_link.prim_path)
+            filtered += 1
+    if filtered == 0:
+        raise RuntimeError("未能对任何机器人连杆登记搁架碰撞过滤")
+    return {"rack_prim": str(rack_link.prim_path), "filtered_robot_links": int(filtered)}
 
 
 def check_rack(og: Any, plate: Any, *, steps: int = RACK_CHECK_STEPS) -> dict[str, Any]:
@@ -676,9 +723,28 @@ def build_r05_random_sampling_specs(
     return {"pick": pick_spec, "place": place_spec}
 
 
-def _dry_run_random_proposals(*, seed: int = 0, count: int = DEFAULT_RANDOM_COUNT) -> list[Any]:
+def _cavity_surface_for_pick_max_y(pick_max_y: float | None = None) -> SurfaceRegion:
+    """按可选的盘心最大 ``y`` 边界构造洗碗机腔内采样顶面（``None`` 时铺满整腔）。"""
+    low_xy = DISHWASHER_CAVITY_XY[0]
+    high_x, high_y = DISHWASHER_CAVITY_XY[1]
+    if pick_max_y is not None:
+        cap = float(pick_max_y)
+        if not math.isfinite(cap):
+            raise ValueError(f"pick_max_y 必须有限，收到 {pick_max_y!r}")
+        high_y = min(high_y, cap + PLATE_HALF_XY_M[1])
+        min_valid_y = low_xy[1] + 2.0 * PLATE_HALF_XY_M[1] + 1e-4
+        if high_y <= min_valid_y:
+            raise ValueError(
+                f"pick_max_y={cap:.4f} 过小，腔体采样 y 区间退化（下限 {low_xy[1] + PLATE_HALF_XY_M[1]:.4f}）")
+    return SurfaceRegion(RACK_NAME, low_xy, (high_x, high_y), RACK_TOP_Z_M, margin_m=0.0)
+
+
+def _dry_run_random_proposals(
+    *, seed: int = 0, count: int = DEFAULT_RANDOM_COUNT, pick_max_y: float | None = None,
+) -> list[Any]:
     """纯离线生成随机样本（不建仿真），供 ``--mode random --dry-run`` 自检覆盖大范围。"""
-    specs = build_r05_random_sampling_specs()
+    specs = build_r05_random_sampling_specs(
+        cavity_surface=_cavity_surface_for_pick_max_y(pick_max_y))
     # base_spec=None：采样器产出 base_delta 恒为 (0,0,0)，底盘不随机。
     return sample_random_init_suite(
         np.random.default_rng(int(seed)), count=int(count),
@@ -691,11 +757,14 @@ def _dry_run_random_proposals(*, seed: int = 0, count: int = DEFAULT_RANDOM_COUN
 def _candidate_targets_with_pick(
     source: DecodedSourcePath, candidate_pick_pose: np.ndarray,
     place_delta: Sequence[float],
+    *,
+    plate_arm: str | None = None,
 ) -> np.ndarray:
-    """按“新起点位姿 + 落点偏移”构造双臂世界目标。
+    """按“新起点位姿 + 落点偏移”构造双臂世界目标，支持按臂独立增广。
 
     r05 源路径 object_pose 全零（C2 导出缺陷），不能用 ``source.object_pose[0]`` 作起点基准；
     改用 settle 后的真实盘子位姿 ``candidate_pick_pose`` 作为 build_delta_profile 起点。
+    双臂异步模式（``plate_arm="right"``）下，盘子偏移仅作用于右手，左手保持洗碗机原位关门。
     """
     from wbog.core.geometry.end_effector_targets import (
         build_candidate_targets, build_delta_profile,
@@ -710,6 +779,11 @@ def _candidate_targets_with_pick(
     transforms, _ = build_delta_profile(
         source_start_pose, candidate_pick_pose, int(source.grasp_step),
         source.release_step, len(source.actions), place_delta=delta_place)
+    if plate_arm is not None:
+        return build_candidate_targets(
+            np.asarray(source.targets, dtype=np.float64),
+            arm_transforms={plate_arm: transforms},
+        )
     return build_candidate_targets(np.asarray(source.targets, dtype=np.float64), transforms)
 
 
@@ -729,6 +803,8 @@ def run_suite(
     seed: int = 0,
     limit: int | None = None,
     door_max_deg: float | None = None,
+    rack_pass_robot: bool = False,
+    pick_max_y: float | None = None,
 ) -> dict[str, Any]:
     """在 L3 场景里逐条执行扰动方案并落盘每轨 ``record.json``。
 
@@ -751,10 +827,12 @@ def run_suite(
             raise ValueError(f"door_max_deg 必须在 [0, 180] 内，实际 {door_max_deg!r}")
     if dry_run:
         if str(mode) == "random":
-            proposals = _dry_run_random_proposals(seed=seed, count=count)
+            proposals = _dry_run_random_proposals(
+                seed=seed, count=count, pick_max_y=pick_max_y)
             random_block = {
                 "count": int(count), "seed": int(seed),
                 "limit": (None if limit is None else int(limit)),
+                "pick_max_y": (None if pick_max_y is None else float(pick_max_y)),
                 "samples": [item.summary() for item in proposals],
             }
             return {
@@ -799,6 +877,10 @@ def run_suite(
         summary["rack"] = {**rack, "check": rack_check}
         if not rack_check["passed"]:
             raise RuntimeError(f"搁架校验失败: dz={rack_check['dz_m']:.5f} m")
+        if rack_pass_robot:
+            rack_obj = scene_object_by_name(env, RACK_NAME)
+            summary["rack"]["robot_collision_filter"] = filter_rack_robot_collision(
+                session.og, rack_obj, session.robot)
         session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
         dishwasher = (scene_object_by_name(env, DISHWASHER_NAME)
                       if door_max_deg is not None else None)
@@ -828,12 +910,12 @@ def run_suite(
             record_sim_states=record_sim_states)
         summary["obstacles"] = obstacles
         summary_path = os.path.join(out_dir, "r05_suite.json")
+        # 双臂异步模式：盘子增广仅作用于右臂，左臂保持洗碗机原位关门；单臂沿用旧行为。
+        plate_arm = "right" if str(active_arm) == "both" else None
 
         if str(mode) == "random":
             # ---- 连续随机模式：起点洗碗机腔内 + 落点整张台面，底盘不随机 ----
-            cavity = SurfaceRegion(
-                RACK_NAME, DISHWASHER_CAVITY_XY[0], DISHWASHER_CAVITY_XY[1],
-                RACK_TOP_Z_M, margin_m=0.0)
+            cavity = _cavity_surface_for_pick_max_y(pick_max_y)
             counter = SurfaceRegion(
                 COUNTER_NAME, COUNTERTOP_XY[0], COUNTERTOP_XY[1],
                 COUNTERTOP_TOP_Z_M, margin_m=PLACE_EDGE_MARGIN_M)
@@ -848,6 +930,8 @@ def run_suite(
             summary["random"] = {
                 "count": int(count), "seed": int(seed),
                 "limit": (None if limit is None else int(limit)),
+                "pick_max_y": (None if pick_max_y is None else float(pick_max_y)),
+                "independent_arm_augmentation": bool(plate_arm is not None),
                 "samples": [item.summary() for item in proposals],
             }
             executed_this_batch = 0
@@ -918,7 +1002,9 @@ def run_suite(
                 record["place_delta_scale"] = float(scale)
                 record["reference_object_xy"] = [float(v) for v in reference_xy]
                 targets = _candidate_targets_with_pick(
-                    source, settle["pose"], applied_delta)
+                    source, settle["pose"], applied_delta, plate_arm=plate_arm)
+                record["independent_arm_augmentation"] = bool(plate_arm is not None)
+                record["plate_augmented_arm"] = plate_arm
                 goal_xy = np.asarray([reference_xy[0], reference_xy[1], goal_z]) + applied_delta
                 record["goal_object_pos"] = goal_xy.tolist()
                 record["place_target_margin_m"] = place_target_margin(env, goal_xy[:2])
@@ -980,7 +1066,9 @@ def run_suite(
                 record["place_delta_applied_m"] = applied_delta.tolist()
                 record["place_delta_scale"] = float(scale)
                 record["reference_object_xy"] = [float(v) for v in reference_xy]
-                targets = candidate_targets(source, applied_delta)
+                targets = candidate_targets(source, applied_delta, plate_arm=plate_arm)
+                record["independent_arm_augmentation"] = bool(plate_arm is not None)
+                record["plate_augmented_arm"] = plate_arm
                 goal_xy = np.asarray([reference_xy[0], reference_xy[1], goal_z]) + applied_delta
                 record["goal_object_pos"] = goal_xy.tolist()
                 record["place_target_margin_m"] = place_target_margin(env, goal_xy[:2])
@@ -1109,6 +1197,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--active-arm", default="right", choices=("left", "right", "both"))
     parser.add_argument("--door-max-deg", type=float, default=None,
                         help="可选：限制洗碗机门关节上限（度，如 80.0）并在运行前做 10 步空推自检")
+    parser.add_argument("--rack-pass-robot", action="store_true",
+                        help="可选：过滤薄搁架与机器人的物理碰撞（保留托盘支撑，避免夹爪顶翻底盘）")
+    parser.add_argument("--pick-max-y", type=float, default=None,
+                        help="可选：random 模式下限制盘子起点质心最大 y 坐标（米），避开腔内深处不可达区")
     parser.add_argument("--dry-run", action="store_true", help="只打印方案不建仿真")
     parser.add_argument("--resume", action="store_true",
                         help="跳过已有完整 record.json 的轨（断点续跑，默认关闭）")
@@ -1150,7 +1242,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         qp_config=args.qp_config, active_arm=args.active_arm,
         record_sim_states=bool(args.record_sim_states), resume=bool(args.resume),
         dry_run=args.dry_run, mode=args.mode, count=count, seed=args.seed, limit=limit,
-        door_max_deg=args.door_max_deg)
+        door_max_deg=args.door_max_deg, rack_pass_robot=bool(args.rack_pass_robot),
+        pick_max_y=args.pick_max_y)
     print(json.dumps({"out": args.out, "mode": args.mode,
                       "tracks": len(result["tracks"]),
                       "random_count": (

@@ -149,6 +149,35 @@ class CandidateTargetTests(unittest.TestCase):
         np.testing.assert_allclose(result[0, 0, :3, 3], np.array([5.0, 0.0, 0.0]))
         np.testing.assert_allclose(result[0, 1, :3, 3], np.array([6.0, 0.0, 0.0]))
 
+    def test_build_candidate_targets_supports_independent_per_arm_transforms(self):
+        """分臂独立增广：仅对右臂施加盘子变换时，左臂逐帧保持原位零漂移。"""
+        from wbog.core.geometry.end_effector_targets import build_candidate_targets
+
+        count = 5
+        targets = np.repeat(np.eye(4)[None, None], count, axis=0).repeat(2, axis=1)
+        targets[:, 0, :3, 3] = np.array([5.6, 11.5, 0.88])
+        targets[:, 1, :3, 3] = np.array([6.05, 12.2, 0.60])
+        plate_tf = np.repeat(np.eye(4)[None], count, axis=0)
+        plate_tf[:, :3, 3] = np.array([0.10, -0.05, 0.0])
+
+        result = build_candidate_targets(targets, arm_transforms={"right": plate_tf})
+        np.testing.assert_allclose(result[:, 0], targets[:, 0], atol=0.0)
+        np.testing.assert_allclose(result[:, 1, :3, 3], targets[:, 1, :3, 3] + np.array([0.10, -0.05, 0.0]))
+
+        # 两臂也可各自施加完全不同的变换。
+        door_tf = np.repeat(np.eye(4)[None], count, axis=0)
+        door_tf[:, :3, 3] = np.array([-0.03, 0.02, 0.0])
+        both = build_candidate_targets(targets, arm_transforms={"left": door_tf, "right": plate_tf})
+        np.testing.assert_allclose(both[:, 0, :3, 3], targets[:, 0, :3, 3] + np.array([-0.03, 0.02, 0.0]))
+        np.testing.assert_allclose(both[:, 1, :3, 3], targets[:, 1, :3, 3] + np.array([0.10, -0.05, 0.0]))
+
+        with self.assertRaises(ValueError):
+            build_candidate_targets(targets)
+        with self.assertRaises(ValueError):
+            build_candidate_targets(targets, arm_transforms={"middle": plate_tf})
+        with self.assertRaises(ValueError):
+            build_candidate_targets(targets, arm_transforms={"left": door_tf, 0: plate_tf})
+
 
 class PiecewiseOffsetProfileTest(unittest.TestCase):
     """``piecewise_offset_profile``：端点保持、余弦平滑、严格校验。"""

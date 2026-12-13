@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Mapping, Sequence
 
 import numpy as np
 
@@ -277,8 +277,62 @@ def build_delta_profile(
     return transforms, delta
 
 
-def build_candidate_targets(source_targets: np.ndarray, transforms: np.ndarray) -> np.ndarray:
-    """构造候选双臂目标：左右臂都左乘 D(k)，跟随变换后的轨迹。"""
-    arms = [transform_end_effector_targets_per_frame(source_targets[:, i], transforms)
-            for i in range(source_targets.shape[1])]
+ARM_INDEX_BY_NAME: dict[str, int] = {"left": 0, "right": 1}
+
+
+def _resolve_arm_index(key: int | str, num_arms: int) -> int:
+    """把臂名（``'left'``/``'right'``）或整型下标归一化为合法臂索引。"""
+    if isinstance(key, str):
+        name = key.strip().lower()
+        if name not in ARM_INDEX_BY_NAME:
+            raise ValueError(f"未知臂名 {key!r}；仅支持 'left' 或 'right'")
+        idx = ARM_INDEX_BY_NAME[name]
+    elif isinstance(key, (int, np.integer)) and not isinstance(key, bool):
+        idx = int(key)
+    else:
+        raise TypeError(f"臂键必须是 int 或 str，收到 {type(key).__name__}")
+    if not 0 <= idx < num_arms:
+        raise ValueError(f"臂下标越界: {idx}（总臂数 {num_arms}）")
+    return idx
+
+
+def build_candidate_targets(
+    source_targets: np.ndarray,
+    transforms: np.ndarray | None = None,
+    *,
+    arm_transforms: Mapping[int | str, np.ndarray] | None = None,
+) -> np.ndarray:
+    """构造候选双臂目标，支持双臂共享变换或按臂独立施加不同物体变换。
+
+    算法与依据:
+      · 协同搬运同一物体时只传 ``transforms``，左右臂均左乘同一 ``D(k)``；
+      · 双臂异步操作不同物体（如右手抓放挪动后的盘子、左手关原位洗碗机门）时传
+        ``arm_transforms={"right": D_plate}``，未指定的臂回落到 ``transforms``（为 ``None`` 时保持原位）。
+    输入:
+      · source_targets: 形状 ``(T, n_arms, 4, 4)`` 的源世界系末端位姿序列。
+      · transforms: 可选默认变换 ``(T, 4, 4)``，作用于未在 ``arm_transforms`` 显式指定的臂。
+      · arm_transforms: 可选按臂独立变换映射，键为 ``'left'/'right'`` 或臂索引 ``0/1``，值为 ``(T, 4, 4)``。
+    输出: 形状 ``(T, n_arms, 4, 4)`` 的候选世界系末端位姿序列。
+    失败行为: ``transforms`` 与 ``arm_transforms`` 全为 ``None``、臂键非法或重复映射同一臂时抛 ``ValueError``。
+    """
+    source = np.asarray(source_targets, dtype=np.float64)
+    if source.ndim != 4 or source.shape[2:] != (4, 4):
+        raise ValueError(f"source_targets 必须是 (T, n_arms, 4, 4)，收到 {source.shape}")
+    if transforms is None and not arm_transforms:
+        raise ValueError("transforms 与 arm_transforms 不能同时为空")
+    num_arms = int(source.shape[1])
+    per_arm: dict[int, np.ndarray] = {}
+    if arm_transforms:
+        for key, mat in arm_transforms.items():
+            idx = _resolve_arm_index(key, num_arms)
+            if idx in per_arm:
+                raise ValueError(f"arm_transforms 对第 {idx} 臂存在重复定义")
+            per_arm[idx] = mat
+    arms = []
+    for i in range(num_arms):
+        mat = per_arm.get(i, transforms)
+        if mat is None:
+            arms.append(source[:, i].copy())
+        else:
+            arms.append(transform_end_effector_targets_per_frame(source[:, i], mat))
     return np.stack(arms, axis=1)

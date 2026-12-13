@@ -780,6 +780,92 @@ class DoorMaxDegLimitTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             r05.apply_dishwasher_door_limit(og, dw, max_deg=80.0, check_steps=10)
 
+    def test_independent_arm_augmentation_keeps_left_arm_fixed(self) -> None:
+        """双臂异步模式下盘子起/落点偏移仅改右手，左手保持洗碗机原位逐位不变。"""
+        from wbog.runtime.sim.trajectory_source import DecodedSourcePath
+
+        n = 12
+        targets = np.repeat(np.eye(4)[None, None], n, axis=0).repeat(2, axis=1)
+        targets[:, 0, :3, 3] = np.array([5.63, 11.51, 0.88])
+        targets[:, 1, :3, 3] = np.array([6.05, 12.29, 0.61])
+        source = DecodedSourcePath(
+            actions=np.zeros((n, 23)),
+            targets=targets,
+            targets_before=targets.copy(),
+            targets_after=targets.copy(),
+            measured_eef=targets.copy(),
+            object_pose=np.repeat(np.eye(4)[None], n, axis=0),
+            box_pose=np.repeat(np.eye(4)[None], n, axis=0),
+            base_pose=np.repeat(np.eye(4)[None], n, axis=0),
+            gripper=np.zeros((n, 2)),
+            grasp_step=3,
+            release_step=9,
+        )
+        pick_pose = np.eye(4)
+        pick_pose[:3, 3] = np.asarray(r05.SOURCE_START_POS) + np.array([0.08, -0.04, 0.0])
+        out = r05._candidate_targets_with_pick(
+            source, pick_pose, np.array([0.12, -0.10, 0.0]), plate_arm="right")
+        # 左手（0）全程零漂移
+        np.testing.assert_allclose(out[:, 0], targets[:, 0], atol=0.0)
+        # 右手（1）在抓取段跟新起点、释放段跟新落点
+        np.testing.assert_allclose(out[0, 1, :3, 3], targets[0, 1, :3, 3] + np.array([0.08, -0.04, 0.0]))
+        np.testing.assert_allclose(out[-1, 1, :3, 3], targets[-1, 1, :3, 3] + np.array([0.12, -0.10, 0.0]))
+
+        # suite 路径的 candidate_targets 同样支持 plate_arm="right"
+        out_suite = r05.candidate_targets(source, np.array([0.10, -0.08, 0.0]), plate_arm="right")
+        np.testing.assert_allclose(out_suite[:, 0], targets[:, 0], atol=0.0)
+        np.testing.assert_allclose(out_suite[-1, 1, :3, 3], targets[-1, 1, :3, 3] + np.array([0.10, -0.08, 0.0]))
+
+    def test_pick_max_y_caps_random_pick_proposals_and_defaults_none(self) -> None:
+        """--pick-max-y 在 random dry-run 精确限制腔内盘心 y 上界，默认 None 零回归。"""
+        parser = r05.build_parser()
+        args = parser.parse_args([])
+        self.assertIsNone(args.pick_max_y)
+        self.assertFalse(args.rack_pass_robot)
+        res = r05.run_suite(
+            [], out_dir="/tmp/r05_test_dry", dry_run=True,
+            mode="random", count=15, seed=42, pick_max_y=12.30)
+        self.assertAlmostEqual(res["random"]["pick_max_y"], 12.30)
+        for item in res["samples"]:
+            self.assertLessEqual(item["pick_xy"][1], 12.30 + 1e-6)
+
+    def test_filter_rack_robot_collision_registers_bidirectional_pairs(self) -> None:
+        """filter_rack_robot_collision 在 editing_usd 内双向写入 FilteredPairsAPI。"""
+        import contextlib
+
+        class _Rel:
+            def __init__(self) -> None:
+                self.targets: list[str] = []
+
+            def AddTarget(self, path: str) -> None:
+                self.targets.append(path)
+
+        class _Link:
+            def __init__(self, path: str) -> None:
+                self.prim_path = path
+                self._rel = _Rel()
+                self._collision_filter_api = SimpleNamespace(GetFilteredPairsRel=lambda: self._rel)
+
+        rack_link = _Link("/World/r05_rack_support/base_link")
+        r1 = _Link("/World/r1pro/right_gripper_link")
+        r2 = _Link("/World/r1pro/right_gripper_finger_link1")
+        rack = SimpleNamespace(root_link=rack_link)
+        robot = SimpleNamespace(links={"a": r1, "b": r2})
+        edits = {"entered": 0}
+
+        @contextlib.contextmanager
+        def _edit():
+            edits["entered"] += 1
+            yield
+
+        og = SimpleNamespace(sim=SimpleNamespace(editing_usd=_edit))
+        info = r05.filter_rack_robot_collision(og, rack, robot)
+        self.assertEqual(edits["entered"], 1)
+        self.assertEqual(info["filtered_robot_links"], 2)
+        self.assertEqual(rack_link._rel.targets, [r1.prim_path, r2.prim_path])
+        self.assertEqual(r1._rel.targets, [rack_link.prim_path])
+        self.assertEqual(r2._rel.targets, [rack_link.prim_path])
+
 
 if __name__ == "__main__":
     unittest.main()

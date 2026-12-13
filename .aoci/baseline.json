@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-13T09:33:05Z",
+  "updated_at": "2026-12-13T10:43:52Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "587f9846fd010f088d395f128825d113b623913e1fce61fd5681553f426f7355",
-      "size": 29520,
-      "normalized_sha256": "587f9846fd010f088d395f128825d113b623913e1fce61fd5681553f426f7355"
+      "sha256": "0469980760fd9a52648bae01815cc19d326cefbe72ba2ead68bca4df4b3cac93",
+      "size": 29532,
+      "normalized_sha256": "0469980760fd9a52648bae01815cc19d326cefbe72ba2ead68bca4df4b3cac93"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -389,9 +389,9 @@
     },
     "wbog/core/geometry/end_effector_targets.py": {
       "role": "index",
-      "sha256": "e9631ce68f3ebcfe11a17fdddd52e248fcd89c82f09480fe4b616ace83d20986",
-      "size": 15599,
-      "normalized_sha256": "e9631ce68f3ebcfe11a17fdddd52e248fcd89c82f09480fe4b616ace83d20986"
+      "sha256": "cad8c4d2e760f7d14d7ba4dc197d19d8cb70a4f7b0c4101ed716abd9fb82c037",
+      "size": 18210,
+      "normalized_sha256": "cad8c4d2e760f7d14d7ba4dc197d19d8cb70a4f7b0c4101ed716abd9fb82c037"
     },
     "wbog/core/geometry/entity_group_transforms.py": {
       "role": "index",
@@ -1283,9 +1283,9 @@
     },
     "wbog/tasks/r05_dishwasher.py": {
       "role": "index",
-      "sha256": "1e7e906a50bd83a23d56694c2980e69d5e48ee3294cead984f520297f9e61f2a",
-      "size": 58053,
-      "normalized_sha256": "1e7e906a50bd83a23d56694c2980e69d5e48ee3294cead984f520297f9e61f2a"
+      "sha256": "401a31ffe04c97e837d1db3cef4fdc93b91f3e434821711442b1d0e3fcc0e28d",
+      "size": 63240,
+      "normalized_sha256": "401a31ffe04c97e837d1db3cef4fdc93b91f3e434821711442b1d0e3fcc0e28d"
     },
     "wbog/tasks/r06_tray.py": {
       "role": "index",
