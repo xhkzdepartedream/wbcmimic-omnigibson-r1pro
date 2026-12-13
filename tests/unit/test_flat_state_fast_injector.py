@@ -103,6 +103,19 @@ def _entity_block(pos, joints=()) -> list[float]:
     return block
 
 
+HASH_SLOT = 1.0
+"""注册表里每个条目前固定的一个 ``hash_key`` 槽位（序列化只写 1 项）。"""
+
+
+def _registry_block(*items) -> list[float]:
+    """拼一个注册表状态块：``条目数(1)`` + 每项 ``hash(1) + 该项状态``。"""
+    out = [float(len(items))]
+    for item in items:
+        out.append(HASH_SLOT)
+        out.extend(float(value) for value in item)
+    return out
+
+
 def _flat(*blocks) -> list[float]:
     """把若干状态块拼成一条扁平向量。"""
     out: list[float] = []
@@ -128,14 +141,14 @@ class FlatStateFastInjectorLayoutTest(unittest.TestCase):
         robot = _FakeEntity("robot", n_joints=3)
         scene = _FakeScene(_FakeRegistry([carton, robot]))
         flat = _flat([0] * SCENE_BLOCK,
-                     _entity_block((1, 2, 3), (0.5, 0.25)),
-                     _entity_block((4, 5, 6), (0.1, 0.2, 0.3)))
+                     _registry_block(_entity_block((1, 2, 3), (0.5, 0.25)),
+                                     _entity_block((4, 5, 6), (0.1, 0.2, 0.3))))
         injector = FlatStateFastInjector(_FakeOG(), scene)
         layout = injector.layout_for(len(flat), flat)
 
-        self.assertIsNotNone(layout)
+        self.assertIsNotNone(layout, injector.stats())
         plans = {plan.name: plan for plan in layout.plans}
-        carton_pos = SCENE_BLOCK
+        carton_pos = SCENE_BLOCK + 2  # 注册表条目数 + 首个 hash 槽
         robot_pos = carton_pos + carton.state_width
         self.assertEqual(plans["carton"].pos, carton_pos)
         self.assertEqual(plans["carton"].ori, carton_pos + 3)
@@ -152,9 +165,13 @@ class FlatStateFastInjectorLayoutTest(unittest.TestCase):
         rack = _FakeEntity("rack", fixed_base=True, n_joints=0)
         carton = _FakeEntity("carton", n_joints=1)
         scene = _FakeScene(_FakeRegistry([rack, carton]))
-        flat = _flat([0] * SCENE_BLOCK, [9, 9, 9, 0, 0, 0, 1],
-                     _entity_block((1, 2, 3), (0.4,)))
-        layout = FlatStateFastInjector(_FakeOG(), scene).layout_for(len(flat), flat)
+        flat = _flat([0] * SCENE_BLOCK,
+                     _registry_block([9, 9, 9, 0, 0, 0, 1],
+                                     _entity_block((1, 2, 3), (0.4,))))
+        injector = FlatStateFastInjector(_FakeOG(), scene)
+        layout = injector.layout_for(len(flat), flat)
+
+        self.assertIsNotNone(layout, injector.stats())
 
         self.assertEqual([plan.name for plan in layout.plans], ["carton"])
 
@@ -165,12 +182,13 @@ class FlatStateFastInjectorLayoutTest(unittest.TestCase):
         scene = _FakeScene(_FakeRegistry([left, _FakeRegistry([right])]))
         flat = _flat(
             [0] * SCENE_BLOCK,
-            [2.0], [1.0],              # 根注册表：2 个条目 + 左实体 hash 槽
-            _entity_block((1, 2, 3)),  # 左实体：位姿 7 项
-            [1.0], [1.0], [1.0],       # 子注册表 hash 槽 + 条目数 + 右实体 hash 槽
-            _entity_block((9, 9, 9), (0.7,)),
+            _registry_block(_entity_block((1, 2, 3)),
+                            _registry_block(_entity_block((9, 9, 9), (0.7,)))),
         )
-        layout = FlatStateFastInjector(_FakeOG(), scene).layout_for(len(flat), flat)
+        injector = FlatStateFastInjector(_FakeOG(), scene)
+        layout = injector.layout_for(len(flat), flat)
+
+        self.assertIsNotNone(layout, injector.stats())
 
         self.assertEqual([plan.name for plan in layout.plans], ["left", "right"])
 
@@ -179,7 +197,7 @@ class FlatStateFastInjectorLayoutTest(unittest.TestCase):
         carton = _FakeEntity("carton", n_joints=0)
         scene = _FakeScene(_FakeRegistry([carton]))
         injector = FlatStateFastInjector(_FakeOG(), scene)
-        flat = _flat([0] * SCENE_BLOCK, _entity_block((1, 2, 3)))
+        flat = _flat([0] * SCENE_BLOCK, _registry_block(_entity_block((1, 2, 3))))
 
         self.assertTrue(injector.inject(flat))
         self.assertTrue(injector.inject(flat))
@@ -189,13 +207,16 @@ class FlatStateFastInjectorLayoutTest(unittest.TestCase):
     def test_width_change_rebuilds_layout(self) -> None:
         """状态宽度变化（如吸附切换）时重建布局而不是沿用旧缓存。"""
         carton = _FakeEntity("carton", n_joints=0)
-        scene = _FakeScene(_FakeRegistry([carton]))
-        injector = FlatStateFastInjector(_FakeOG(), scene)
-        narrow = _flat([0] * SCENE_BLOCK, _entity_block((1, 2, 3)))
-        wide = _flat([0] * SCENE_BLOCK, [1.0], [7.0], _entity_block((1, 2, 3)))
-
+        registry = _FakeRegistry([carton])
+        injector = FlatStateFastInjector(_FakeOG(), _FakeScene(registry))
+        narrow = _flat([0] * SCENE_BLOCK, _registry_block(_entity_block((1, 2, 3))))
         self.assertTrue(injector.inject(narrow))
-        self.assertTrue(injector.inject(wide))
+        # 吸附/放置会让场景多一个活动对象，state_size 随之变化。
+        registry.objects.append(_FakeEntity("extra", n_joints=0))
+        wide = _flat([0] * SCENE_BLOCK,
+                     _registry_block(_entity_block((1, 2, 3)), _entity_block((4, 5, 6))))
+
+        self.assertTrue(injector.inject(wide), injector.stats())
         self.assertEqual(injector.stats()["layout_builds"], 2)
 
 
@@ -207,8 +228,9 @@ class FlatStateFastInjectorWriteTest(unittest.TestCase):
         fixed = _FakeEntity("rack", fixed_base=True, n_joints=0)
         og = _FakeOG()
         injector = FlatStateFastInjector(og, _FakeScene(_FakeRegistry([fixed, carton])))
-        flat = _flat([0] * SCENE_BLOCK, [9, 9, 9, 0, 0, 0, 1],
-                     _entity_block((1, 2, 3), (0.5, -0.25)))
+        flat = _flat([0] * SCENE_BLOCK,
+                     _registry_block([9, 9, 9, 0, 0, 0, 1],
+                                     _entity_block((1, 2, 3), (0.5, -0.25))))
         return injector, carton, og, flat
 
     def test_inject_writes_positions_joints_and_syncs(self) -> None:
@@ -230,7 +252,8 @@ class FlatStateFastInjectorWriteTest(unittest.TestCase):
         og = _FakeOG()
         injector = FlatStateFastInjector(og, _FakeScene(_FakeRegistry([carton])), sync=False)
 
-        self.assertTrue(injector.inject(_flat([0] * SCENE_BLOCK, _entity_block((1, 2, 3)))))
+        self.assertTrue(injector.inject(
+            _flat([0] * SCENE_BLOCK, _registry_block(_entity_block((1, 2, 3))))))
         self.assertEqual(og.sim.syncs, 0)
 
     def test_short_flat_vector_falls_back(self) -> None:
@@ -250,8 +273,9 @@ class FlatStateFastInjectorWriteTest(unittest.TestCase):
         self.assertTrue(injector.inject(flat))
         carton.n_joints = 1
 
-        self.assertFalse(injector.inject(_flat([0] * SCENE_BLOCK, [9, 9, 9, 0, 0, 0, 1],
-                                               _entity_block((1, 2, 3), (0.1,)))))
+        self.assertFalse(injector.inject(
+            _flat([0] * SCENE_BLOCK,
+                  _registry_block([9, 9, 9, 0, 0, 0, 1], _entity_block((1, 2, 3), (0.1,))))))
         self.assertEqual(injector.stats()["last_fallback_reason"], "layout_mismatch")
 
     def test_empty_layout_still_fails_closed(self) -> None:
@@ -259,7 +283,7 @@ class FlatStateFastInjectorWriteTest(unittest.TestCase):
         og = _FakeOG()
         injector = FlatStateFastInjector(og, _FakeScene(_FakeRegistry([])))
 
-        self.assertFalse(injector.inject(_flat([0] * SCENE_BLOCK, [0.0])))
+        self.assertFalse(injector.inject(_flat([0] * SCENE_BLOCK, _registry_block())))
         self.assertEqual(injector.stats()["last_fallback_reason"], "empty_layout")
 
 
