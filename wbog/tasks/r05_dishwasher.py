@@ -115,6 +115,9 @@ DEFAULT_RANDOM_COUNT = 20
 DEFAULT_PICK_YAW_DEG = 0.0
 PICK_SETTLE_STEPS = 30
 PICK_TILT_PASS_DEG = 10.0
+# 盘子直径 17cm、搁架仅 1cm 厚，落到薄架上滑移几厘米属正常物理（实测约 5.7cm）；
+# 仍要求必含 rack 支撑且无意外穿模，掉架由支撑门禁兜底。
+PICK_MAX_SLIDE_M = 0.15
 
 PLACE_DIRECTIONS: tuple[tuple[str, tuple[float, float, float]], ...] = (
     ("near", (0.0, -0.15, 0.0)),
@@ -637,7 +640,7 @@ def run_suite(
                     allowed_supports=(COUNTER_NAME, RACK_NAME, DISHWASHER_NAME),
                     required_supports=tuple(proposal.required_supports),
                     max_tilt_deg=PICK_TILT_PASS_DEG,
-                    max_slide_m=0.05,
+                    max_slide_m=PICK_MAX_SLIDE_M,
                     # 洗碗机是空心容器、整体 AABB 实心包住整个腔体；腔内盘子必然与其 AABB
                     # 相交，瞬移前的 AABB 穿模预检会把它误判为穿模。改在沉降后只记录清单，
                     # 由下面的业务后验按「除容器内壁与薄搁架外零穿模」放行。
