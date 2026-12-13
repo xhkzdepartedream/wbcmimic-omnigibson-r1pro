@@ -840,23 +840,33 @@ class DoorMaxDegLimitTest(unittest.TestCase):
             def AddTarget(self, path: str) -> None:
                 self.targets.append(path)
 
+        edits = {"entered": 0, "active": False}
+
         class _Link:
             def __init__(self, path: str) -> None:
                 self.prim_path = path
                 self._rel = _Rel()
-                self._collision_filter_api = SimpleNamespace(GetFilteredPairsRel=lambda: self._rel)
+
+            @property
+            def _collision_filter_api(self):
+                if edits["active"]:
+                    raise AssertionError("Cannot nest editing_usd() contexts")
+                return SimpleNamespace(GetFilteredPairsRel=lambda: self._rel)
 
         rack_link = _Link("/World/r05_rack_support/base_link")
         r1 = _Link("/World/r1pro/right_gripper_link")
         r2 = _Link("/World/r1pro/right_gripper_finger_link1")
         rack = SimpleNamespace(root_link=rack_link)
         robot = SimpleNamespace(links={"a": r1, "b": r2})
-        edits = {"entered": 0}
 
         @contextlib.contextmanager
         def _edit():
             edits["entered"] += 1
-            yield
+            edits["active"] = True
+            try:
+                yield
+            finally:
+                edits["active"] = False
 
         og = SimpleNamespace(sim=SimpleNamespace(editing_usd=_edit))
         info = r05.filter_rack_robot_collision(og, rack, robot)

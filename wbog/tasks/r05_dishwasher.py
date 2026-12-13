@@ -332,21 +332,24 @@ def filter_rack_robot_collision(og: Any, rack: Any, robot: Any) -> dict[str, Any
     robot_links = list((getattr(robot, "links", None) or {}).values())
     if not robot_links:
         raise RuntimeError("机器人缺少连杆集合，无法配置碰撞过滤")
+    # ``_collision_filter_api`` 属性内部调用 ensure_usd_api（会自行开 editing_usd()），
+    # 必须在进入外层 editing_usd() 之前全部预收集，避免嵌套断言。
     rack_api = rack_link._collision_filter_api
     rack_rel = rack_api.GetFilteredPairsRel()
-    filtered = 0
-    with og.sim.editing_usd():
-        for link in robot_links:
-            link_api = getattr(link, "_collision_filter_api", None)
-            prim_path = getattr(link, "prim_path", None)
-            if link_api is None or not prim_path:
-                continue
-            rack_rel.AddTarget(prim_path)
-            link_api.GetFilteredPairsRel().AddTarget(rack_link.prim_path)
-            filtered += 1
-    if filtered == 0:
+    targets: list[tuple[Any, str]] = []
+    for link in robot_links:
+        link_api = getattr(link, "_collision_filter_api", None)
+        prim_path = getattr(link, "prim_path", None)
+        if link_api is None or not prim_path:
+            continue
+        targets.append((link_api.GetFilteredPairsRel(), str(prim_path)))
+    if not targets:
         raise RuntimeError("未能对任何机器人连杆登记搁架碰撞过滤")
-    return {"rack_prim": str(rack_link.prim_path), "filtered_robot_links": int(filtered)}
+    with og.sim.editing_usd():
+        for link_rel, prim_path in targets:
+            rack_rel.AddTarget(prim_path)
+            link_rel.AddTarget(rack_link.prim_path)
+    return {"rack_prim": str(rack_link.prim_path), "filtered_robot_links": len(targets)}
 
 
 def check_rack(og: Any, plate: Any, *, steps: int = RACK_CHECK_STEPS) -> dict[str, Any]:
