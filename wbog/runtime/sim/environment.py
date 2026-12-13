@@ -201,7 +201,7 @@ def flush_render_pipeline(og: Any, *, passes: int = 2) -> int:
 class FastStatePlan:
     """单个活动对象在扁平状态向量里的精确切片下标。
 
-    输入: name 为场景内对象名；pos/ori/joint_pos 为扁平向量内的下标元组。
+    输入: name 为场景内对象名；pos/ori/joint_pos/joint_vel 为扁平向量内的下标元组。
     输出: 不可变计划，供 ``FlatStateFastInjector`` 逐帧按位取值。
     失败行为: 本类只做数据承载，不做校验。
     """
@@ -210,6 +210,7 @@ class FastStatePlan:
     pos: tuple[int, ...]
     ori: tuple[int, ...]
     joint_pos: tuple[int, ...] = ()
+    joint_vel: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -317,6 +318,7 @@ class FlatStateFastInjector:
                 pos = root.get("pos") if isinstance(root, dict) else None
                 ori = root.get("ori") if isinstance(root, dict) else None
                 joint = probe.get("joint_pos") if isinstance(probe, dict) else None
+                joint_vel = probe.get("joint_vel") if isinstance(probe, dict) else None
                 if pos is None or ori is None:
                     raise ValueError(f"对象 {getattr(child, 'name', '?')!r} 缺少 root_link.pos/ori")
                 def _idx(values: Any) -> tuple[int, ...]:
@@ -326,6 +328,7 @@ class FlatStateFastInjector:
                     pos=_idx(pos),
                     ori=_idx(ori),
                     joint_pos=() if joint is None else _idx(joint),
+                    joint_vel=() if joint_vel is None else _idx(joint_vel),
                 ))
                 self._objects[str(getattr(child, "name", ""))] = child
             off += used
@@ -406,7 +409,11 @@ class FlatStateFastInjector:
                     positions = torch.tensor([float(array[i]) for i in plan.joint_pos],
                                              dtype=torch.float32, device=device)
                     obj.set_joint_positions(positions)
-                    obj.set_joint_velocities(torch.zeros_like(positions))
+                    velocities = (
+                        torch.tensor([float(array[i]) for i in plan.joint_vel],
+                                     dtype=torch.float32, device=device)
+                        if plan.joint_vel else torch.zeros_like(positions))
+                    obj.set_joint_velocities(velocities)
                 obj.wake()
         except Exception as exc:  # noqa: BLE001 - 单帧写入失败即整体回落
             if not self.reason:

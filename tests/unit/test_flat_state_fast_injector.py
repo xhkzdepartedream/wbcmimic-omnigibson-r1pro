@@ -76,10 +76,11 @@ class _FakeEntity:
         """本实体的状态块长度：位姿 7 项 + 关节角 + 关节速度。"""
         return 7 + 2 * self.n_joints
 
-    def block(self) -> list[float]:
-        """按本实体字段拼出它的序列化状态块。"""
+    def block(self, velocities=None) -> list[float]:
+        """按本实体字段拼出它的序列化状态块（关节速度默认全零）。"""
         digits = list(self.pos) + [0.0, 0.0, 0.0, 1.0]
-        joints = list(self.joints) + [0.0] * self.n_joints
+        joints = list(self.joints) + (list(velocities) if velocities is not None
+                                      else [0.0] * self.n_joints)
         return digits + joints
 
     def deserialize(self, state) -> tuple[dict, int]:
@@ -89,7 +90,9 @@ class _FakeEntity:
             raise ValueError(f"状态块不足：{values.numel()} < {self.state_width}")
         return ({"is_asleep": 0.0,
                  "root_link": {"pos": values[0:3], "ori": values[3:7]},
-                 "joint_pos": values[7:7 + self.n_joints]}, self.state_width)
+                 "joint_pos": values[7:7 + self.n_joints],
+                 "joint_vel": values[7 + self.n_joints:self.state_width]},
+                self.state_width)
 
     def set_joint_positions(self, values) -> None:
         self.joint_positions = torch.as_tensor(values).tolist()
@@ -271,6 +274,17 @@ class FlatStateFastInjectorWriteTest(unittest.TestCase):
         self.assertEqual(carton.wakes, 1)
         self.assertEqual(og.sim.syncs, 1)
         self.assertEqual(injector.stats()["fallbacks"], 0)
+
+    def test_joint_velocities_follow_the_state_vector(self) -> None:
+        """关节速度按状态向量写入，不再无条件清零（与 ``load_state`` 语义对齐）。"""
+        carton = _FakeEntity("carton", n_joints=2, joints=(0.5, -0.25))
+        registry = _FakeRegistry([carton])
+        injector = FlatStateFastInjector(_FakeOG(), _FakeScene(registry))
+        flat = _flat([0] * SCENE_BLOCK, _registry_block(registry))
+        flat[-2:] = [1.5, -3.0]
+
+        self.assertTrue(injector.inject(flat))
+        self.assertEqual(carton.joint_velocities, [1.5, -3.0])
 
     def test_sync_can_be_disabled(self) -> None:
         """``sync=False`` 时不调用 ``sync_physx_to_fabric``（供上层批量控制）。"""
