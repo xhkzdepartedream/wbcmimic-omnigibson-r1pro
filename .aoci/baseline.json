@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-13T08:49:57Z",
+  "updated_at": "2026-12-13T09:15:12Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "edb64517b57b5a5abd9df4f9d19f11c961ea24a76b8062f41ec9f66aa6c18200",
-      "size": 29494,
-      "normalized_sha256": "edb64517b57b5a5abd9df4f9d19f11c961ea24a76b8062f41ec9f66aa6c18200"
+      "sha256": "4222b0b707d5b2fd36b33e4f9fe603de1c7da8bf7b35aaa9ff3caa086e531a23",
+      "size": 29512,
+      "normalized_sha256": "4222b0b707d5b2fd36b33e4f9fe603de1c7da8bf7b35aaa9ff3caa086e531a23"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1283,9 +1283,9 @@
     },
     "wbog/tasks/r05_dishwasher.py": {
       "role": "index",
-      "sha256": "1744b47cf84ad7f00367edf19f0308bcdeeba1c8fc1b9f3c8c834e3babc5f545",
-      "size": 46281,
-      "normalized_sha256": "1744b47cf84ad7f00367edf19f0308bcdeeba1c8fc1b9f3c8c834e3babc5f545"
+      "sha256": "6bd108228af2e7a350eb5c936993644732c186f2ea6b9c2cb6cc38f7d056adcd",
+      "size": 52797,
+      "normalized_sha256": "6bd108228af2e7a350eb5c936993644732c186f2ea6b9c2cb6cc38f7d056adcd"
     },
     "wbog/tasks/r06_tray.py": {
       "role": "index",

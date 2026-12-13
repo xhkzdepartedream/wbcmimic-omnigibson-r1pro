@@ -649,5 +649,75 @@ class CliArgvBindingTest(unittest.TestCase):
         self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
 
 
+class BimanualBaselineAndDoorSummaryTest(unittest.TestCase):
+    """原位双臂基线、精准避障豁免与门关节曲线汇总契约。"""
+
+    def test_parser_accepts_both_while_default_stays_right(self) -> None:
+        parser = r05.build_parser()
+        arm_action = next(a for a in parser._actions if a.dest == "active_arm")
+        self.assertEqual(arm_action.default, "right")
+        self.assertEqual(sorted(arm_action.choices), ["both", "left", "right"])
+
+    def test_baseline_tag_dry_run_produces_zero_delta_track(self) -> None:
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = r05.main(["--dry-run", "--tags", "baseline", "--active-arm", "both"])
+        self.assertEqual(code, 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload["tracks"], 1)
+        result = r05.run_suite(
+            [r05.Perturbation("baseline", "baseline", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))],
+            out_dir="/tmp/r05_test_dry", dry_run=True)
+        self.assertEqual(result["tracks"][0]["place_delta_m"], [0.0, 0.0, 0.0])
+        self.assertEqual(result["tracks"][0]["base_delta_xy_yaw"], [0.0, 0.0, 0.0])
+
+    def test_summarize_door_joint_curve(self) -> None:
+        rad = np.radians([80.0, 45.0, 2.0, 5.0])
+        src = [0, 1050, 1350]
+        summary = r05.summarize_door_joint_curve(rad, src, grasp_step=1, release_step=3)
+        self.assertEqual(summary["samples"], 4)
+        self.assertAlmostEqual(summary["start_deg"], 80.0)
+        self.assertAlmostEqual(summary["min_deg"], 2.0)
+        self.assertEqual(summary["min_step"], 2)
+        self.assertAlmostEqual(summary["end_deg"], 5.0)
+        self.assertAlmostEqual(summary["at_grasp_step_deg"], 45.0)
+        self.assertAlmostEqual(summary["at_release_step_deg"], 5.0)
+        self.assertAlmostEqual(summary["source_milestones"]["1350"]["deg"], 2.0)
+
+    def test_build_execution_config_both_exempts_dishwasher_only_for_both_arms(self) -> None:
+        from dataclasses import dataclass
+
+        @dataclass(frozen=True)
+        class _FakeConfig:
+            arm_guard_spheres: tuple[dict[str, str], ...]
+            arm_obstacle_exempt: dict[str, tuple[str, ...]] | None
+            decouple_idle_arm: bool = False
+
+        fake_spheres = (
+            {"name": "left_wrist"}, {"name": "left_elbow"},
+            {"name": "right_wrist"}, {"name": "right_elbow"},
+        )
+        fake_cfg = _FakeConfig(
+            arm_guard_spheres=fake_spheres,
+            arm_obstacle_exempt={
+                r05.DISHWASHER_NAME: ("left_wrist", "left_elbow", "right_wrist", "right_elbow"),
+                r05.COUNTER_NAME: ("left_wrist", "left_elbow", "right_wrist", "right_elbow"),
+                r05.RACK_NAME: ("left_wrist", "left_elbow", "right_wrist", "right_elbow"),
+            },
+        )
+        fake_summary = {"exempt": {}}
+        with mock.patch("wbog.runtime.sim.trajectory_stepper.build_safe_stack_execution_config",
+                        return_value=(fake_cfg, fake_summary)), \
+                mock.patch("wbog.data.config.qp_config_loader.build_qp_bundle", return_value=object()):
+            cfg, summary = r05.build_execution_config(
+                None, None, None, active_arm="both")
+        self.assertEqual(
+            cfg.arm_obstacle_exempt[r05.DISHWASHER_NAME],
+            ("left_wrist", "left_elbow", "right_wrist", "right_elbow"))
+        self.assertEqual(cfg.arm_obstacle_exempt[r05.COUNTER_NAME], ("right_wrist", "right_elbow"))
+        self.assertEqual(cfg.arm_obstacle_exempt[r05.RACK_NAME], ("right_wrist", "right_elbow"))
+        self.assertEqual(summary["exempt"][r05.COUNTER_NAME], ["right_wrist", "right_elbow"])
+
+
 if __name__ == "__main__":
     unittest.main()

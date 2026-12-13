@@ -21,7 +21,7 @@ import copy
 import json
 import os
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Sequence
 
 import numpy as np
@@ -89,7 +89,7 @@ MAX_BASE_YAW_DEG = 8.0
 MAX_PLACE_SHIFT_M = 0.45
 BASE_INIT_TOL_M = 0.05
 BASE_INIT_TOL_DEG = 2.0
-FULL_WINDOW = ((0, 10**6),)
+BASELINE_TAG = "baseline"
 
 # ---- random 模式几何常量：来自 2026-12-13 单次只读 GPU 探针实测（/tmp/r05_probe.json）----
 # 盘子 f=3800 真实 AABB 半宽 (0.0853, 0.0852, 0.00975) m，直径 0.17 m。
@@ -335,7 +335,8 @@ def build_execution_config(
     """按 E-2B 实证口径装配执行配置与避障几何。
 
     输入: env/runtime/source 为已就绪的会话与被解码的源路径；qp_config 为 QP YAML；
-        active_arm: 活动臂（默认右臂）；record_sim_states: 是否逐帧落序列化仿真状态。
+        active_arm: 活动臂（默认右臂；both 时双手跟踪、双手豁免洗碗机、仅右手豁免台面与搁架）；
+        record_sim_states: 是否逐帧落序列化仿真状态。
     输出: ``(ExecutionConfig, 障碍摘要)``；安全栈 13 个参数与豁免窗由通用层固定，
         本函数只传实体名与已装配的 QP 配置包。
     失败行为: 障碍提取失败或球体规格缺字段时异常原样抛出。
@@ -343,7 +344,7 @@ def build_execution_config(
     from wbog.runtime.sim.trajectory_stepper import build_safe_stack_execution_config
     from wbog.data.config.qp_config_loader import build_qp_bundle
 
-    return build_safe_stack_execution_config(
+    config, summary = build_safe_stack_execution_config(
         env, runtime, source,
         qp_bundle=build_qp_bundle(1.0 / 30.0, qp_config_path=qp_config),
         active_arm=str(active_arm),
@@ -353,6 +354,140 @@ def build_execution_config(
         record_sim_states=bool(record_sim_states),
         qp_config_label=qp_config,
     )
+    if str(active_arm).strip().lower() == "both":
+        all_spheres = tuple(str(spec["name"]) for spec in (config.arm_guard_spheres or ()))
+        right_spheres = tuple(name for name in all_spheres if name.startswith("right_"))
+        exempt: dict[str, tuple[str, ...]] = {}
+        if all_spheres:
+            exempt[DISHWASHER_NAME] = all_spheres
+        if right_spheres:
+            exempt[COUNTER_NAME] = right_spheres
+            exempt[RACK_NAME] = right_spheres
+        config = replace(config, arm_obstacle_exempt=exempt or None)
+        summary["exempt"] = {name: list(spheres) for name, spheres in exempt.items()}
+    return config, summary
+
+
+def summarize_door_joint_curve(
+    samples_rad: Sequence[float],
+    source_indices: Sequence[int] | None = None,
+    *,
+    joint_name: str = "j_link_1",
+    grasp_step: int | None = None,
+    release_step: int | None = None,
+    milestone_source_indices: Sequence[int] = (218, 690, 1050, 1350, 1650, 1950, 2171, 2594),
+) -> dict[str, Any]:
+    """汇总洗碗机门关节曲线的起止、极值及关键源帧里程碑。
+
+    输入: samples_rad 为按执行步采集的门关节角（最后可多 1 帧末态）；
+        source_indices 为每步对应的源帧号；grasp_step/release_step 为执行步号。
+    输出: 适合直接写入 ``record.json["door_joint_summary"]`` 的字典。
+    失败行为: ``samples_rad`` 为空时返回 ``{"samples": 0}``。
+    """
+    arr = np.asarray(samples_rad, dtype=np.float64).reshape(-1)
+    if arr.size == 0:
+        return {"joint_name": joint_name, "samples": 0}
+    deg = np.degrees(arr)
+    min_idx = int(np.argmin(arr))
+    max_idx = int(np.argmax(arr))
+    out: dict[str, Any] = {
+        "joint_name": joint_name,
+        "samples": int(arr.size),
+        "start_rad": float(arr[0]),
+        "start_deg": float(deg[0]),
+        "min_rad": float(arr[min_idx]),
+        "min_deg": float(deg[min_idx]),
+        "min_step": min_idx,
+        "max_rad": float(arr[max_idx]),
+        "max_deg": float(deg[max_idx]),
+        "max_step": max_idx,
+        "end_rad": float(arr[-1]),
+        "end_deg": float(deg[-1]),
+    }
+    if grasp_step is not None and 0 <= int(grasp_step) < arr.size:
+        out["at_grasp_step_deg"] = float(deg[int(grasp_step)])
+    if release_step is not None and 0 <= int(release_step) < arr.size:
+        out["at_release_step_deg"] = float(deg[int(release_step)])
+    if source_indices is not None and len(source_indices) > 0:
+        src = np.asarray(source_indices, dtype=np.int64).reshape(-1)
+        milestones: dict[str, dict[str, Any]] = {}
+        for target_src in milestone_source_indices:
+            hits = np.where(src >= int(target_src))[0]
+            if hits.size:
+                step = int(hits[0])
+                if step < arr.size:
+                    milestones[str(int(target_src))] = {
+                        "step": step,
+                        "source_index": int(src[step]),
+                        "deg": float(deg[step]),
+                    }
+        out["source_milestones"] = milestones
+    return out
+
+
+def _run_r05_trajectory(
+    env: Any,
+    runtime: Any,
+    source: DecodedSourcePath,
+    targets: np.ndarray,
+    track_dir: str,
+    execution: ExecutionConfig,
+    *,
+    active_arm: str,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """执行单条 R05 轨迹；双臂模式下通过 ``step_observer`` 零侵入采集门关节曲线。"""
+    from wbog.runtime.sim.trajectory_stepper import run_controller_trajectory
+
+    if str(active_arm).strip().lower() != "both":
+        wbc = run_controller_trajectory(
+            env, runtime, source, targets, track_dir, PLATE_NAME, COUNTER_NAME,
+            None, execution_config=execution)
+        return wbc, None
+
+    from wbog.data.config.qp_config_loader import build_qp_bundle
+    from wbog.data.media.rgb_video_export import save_camera_frames_async
+    from wbog.runtime.robots.r1pro_action_mapping import map_body_velocity_to_environment_action
+    from wbog.core.control.whole_body_velocity_qp import solve_whole_body_velocity
+    from wbog.runtime.sim.trajectory_stepper import TrajectoryStepper
+
+    by_name = {obj.name: obj for obj in getattr(getattr(env, "scene", None), "objects", ())}
+    dishwasher = by_name.get(DISHWASHER_NAME)
+    joint_names = list((getattr(dishwasher, "joints", None) or {}).keys())
+    joint_name = str(joint_names[0]) if joint_names else "j_link_1"
+    samples_rad: list[float] = []
+
+    def _sample_door() -> None:
+        if dishwasher is None or not hasattr(dishwasher, "get_joint_positions"):
+            return
+        q = np.asarray(to_numpy(dishwasher.get_joint_positions()), dtype=np.float64).reshape(-1)
+        if q.size:
+            samples_rad.append(float(q[0]))
+
+    bundle = execution.qp_bundle or build_qp_bundle(execution.control_dt)
+    stepper = TrajectoryStepper(
+        env=env, runtime=runtime, source=source, command_targets=targets,
+        run_dir=track_dir, object_name=PLATE_NAME, box_name=COUNTER_NAME,
+        qp_bundle=bundle, config=execution, cameras=None,
+        solve_fn=solve_whole_body_velocity,
+        action_fn=map_body_velocity_to_environment_action,
+        frame_fn=save_camera_frames_async,
+        step_observer=lambda _step, _reading: _sample_door(),
+    )
+    wbc = stepper.run_sequence()
+    _sample_door()
+    src_indices = list(stepper.buffers.get("source_index") or ())
+    door_summary = summarize_door_joint_curve(
+        samples_rad, src_indices, joint_name=joint_name,
+        grasp_step=wbc.get("grasp_step"), release_step=wbc.get("release_step"))
+    if samples_rad:
+        arr_rad = np.asarray(samples_rad, dtype=np.float64)
+        np.savez_compressed(
+            os.path.join(track_dir, "door_joint_curve.npz"),
+            rad=arr_rad,
+            deg=np.degrees(arr_rad),
+            source_index=np.asarray(src_indices, dtype=np.int64),
+        )
+    return wbc, door_summary
 
 
 def apply_base_perturbation(
@@ -544,13 +679,12 @@ def run_suite(
                 "tracks": [],
             }
         return {"dry_run": True, "tracks": [item.summary() for item in suite]}
-    if str(active_arm) not in ("left", "right"):
-        raise ValueError("active_arm 只能是 left 或 right")
+    if str(active_arm) not in ("left", "right", "both"):
+        raise ValueError("active_arm 只能是 left、right 或 both")
     for path in (recording, source_npz):
         if not os.path.exists(path):
             raise FileNotFoundError(path)
     os.makedirs(out_dir, exist_ok=True)
-    from wbog.runtime.sim.trajectory_stepper import run_controller_trajectory
 
     source = load_source_path_npz(source_npz)
     # 录制里的洗碗机类是采集端自定义类（mmb_sim.*），本机不存在：按缺失清单做替身替换。
@@ -690,9 +824,13 @@ def run_suite(
                 goal_xy = np.asarray([reference_xy[0], reference_xy[1], goal_z]) + applied_delta
                 record["goal_object_pos"] = goal_xy.tolist()
                 record["place_target_margin_m"] = place_target_margin(env, goal_xy[:2])
-                record["wbc"] = run_controller_trajectory(
-                    env, runtime, source, targets, track_dir, PLATE_NAME, COUNTER_NAME,
-                    None, execution_config=execution)
+                wbc, door_summary = _run_r05_trajectory(
+                    env, runtime, source, targets, track_dir, execution,
+                    active_arm=active_arm)
+                record["wbc"] = wbc
+                if door_summary is not None:
+                    record["door_joint_summary"] = door_summary
+                    record["execution_active_arm"] = str(active_arm)
                 wbc = record["wbc"]
                 if wbc.get("final_object_pos") is not None:
                     final_pos = np.asarray(wbc["final_object_pos"], dtype=np.float64)
@@ -751,9 +889,13 @@ def run_suite(
                     summary["tracks"].append(record)
                     write_json(summary_path, summary)
                     continue
-                record["wbc"] = run_controller_trajectory(
-                    env, runtime, source, targets, track_dir, PLATE_NAME, COUNTER_NAME,
-                    None, execution_config=execution)
+                wbc, door_summary = _run_r05_trajectory(
+                    env, runtime, source, targets, track_dir, execution,
+                    active_arm=active_arm)
+                record["wbc"] = wbc
+                if door_summary is not None:
+                    record["door_joint_summary"] = door_summary
+                    record["execution_active_arm"] = str(active_arm)
                 wbc = record["wbc"]
                 if wbc.get("final_object_pos") is not None:
                     final_pos = np.asarray(wbc["final_object_pos"], dtype=np.float64)
@@ -861,7 +1003,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--recording", default=DEFAULT_RECORDING, help="L3 录制文件")
     parser.add_argument("--source-npz", default=DEFAULT_SOURCE_NPZ, help="源路径 npz")
     parser.add_argument("--qp-config", default=DEFAULT_QP_CONFIG, help="QP 配置文件")
-    parser.add_argument("--active-arm", default="right", choices=("left", "right"))
+    parser.add_argument("--active-arm", default="right", choices=("left", "right", "both"))
     parser.add_argument("--dry-run", action="store_true", help="只打印方案不建仿真")
     parser.add_argument("--resume", action="store_true",
                         help="跳过已有完整 record.json 的轨（断点续跑，默认关闭）")
@@ -890,7 +1032,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     suite = build_r05_perturbation_suite(args.seed)
     if args.tags:
         wanted = [tag.strip() for tag in str(args.tags).split(",") if tag.strip()]
-        suite = [item for item in suite if item.tag in wanted]
+        by_tag = {item.tag: item for item in suite}
+        by_tag[BASELINE_TAG] = Perturbation(
+            BASELINE_TAG, BASELINE_TAG, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+        suite = [by_tag[tag] for tag in wanted if tag in by_tag]
         if not suite:
             raise SystemExit(f"没有匹配的扰动标签: {args.tags}")
     elif not args.all:
