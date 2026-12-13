@@ -83,6 +83,23 @@ class MainArgumentGuardTest(unittest.TestCase):
                            "--out-hdf5", "out.h5", "--hstack-views", "head,right_wrist"])
 
 
+class OfflineRenderDefaultsTest(unittest.TestCase):
+    """离线重渲染默认：无头环境变量与 viewer 相机开关都要落下。"""
+
+    def test_headless_env_and_viewer_camera_are_set(self) -> None:
+        """调用后 ``OMNIGIBSON_HEADLESS=1`` 且 ``gm.RENDER_VIEWER_CAMERA`` 为假。"""
+        import os
+
+        from omnigibson.macros import gm
+
+        os.environ.pop("OMNIGIBSON_HEADLESS", None)
+        applied = rerender.enable_offline_render_defaults()
+
+        self.assertEqual(os.environ.get("OMNIGIBSON_HEADLESS"), "1")
+        self.assertFalse(gm.RENDER_VIEWER_CAMERA)
+        self.assertFalse(applied["render_viewer_camera"])
+
+
 class PipeVideoCommandTest(unittest.TestCase):
     """ffmpeg 管道命令与并排拼帧的形状契约。"""
 
