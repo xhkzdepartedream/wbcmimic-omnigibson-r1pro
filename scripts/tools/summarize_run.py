@@ -141,6 +141,7 @@ def summarize_single_run(
     *,
     error_threshold_m: float = 0.05,
     tilt_threshold_deg: float = 15.0,
+    diagnose: bool = False,
 ) -> dict[str, Any]:
     """汇总单个运行子目录的关键控制、精度与姿态字段为扁平字典。"""
     record = _read_json(run_dir / "record.json") or (dict(comparison_item) if comparison_item else {})
@@ -186,6 +187,11 @@ def summarize_single_run(
     }
     row["verdict"] = _classify_row(
         row, error_threshold_m=error_threshold_m, tilt_threshold_deg=tilt_threshold_deg)
+    if diagnose:
+        from wbog.evaluation.trajectory_diagnostics import diagnose_run
+
+        row["diagnostics"] = diagnose_run(run_dir, wbc, tilt_limit=tilt_threshold_deg)
+        row["diagnostics"]["task_passed"] = record.get("passed")
     return row
 
 
@@ -270,6 +276,40 @@ def _copy_keyframes(run_dir: Path, tag: str, frame_indices: Sequence[int], out_d
     return copied
 
 
+def _review_video(path: Path, diagnostic: dict, out_dir: Path) -> list[str]:
+    """按执行时间从同起点、原速视频顺序解码抽帧。仅显式传入视频时需要 OpenCV。"""
+    import cv2
+
+    video = cv2.VideoCapture(str(path))
+    try:
+        fps = video.get(cv2.CAP_PROP_FPS)
+        count = video.get(cv2.CAP_PROP_FRAME_COUNT)
+        dt = diagnostic['control_dt']
+        if not video.isOpened() or not math.isfinite(fps) or fps <= 0 or not math.isfinite(count) or count < 1:
+            raise ValueError(f"视频不可读: {path}")
+        count = int(count)
+        if abs(count - diagnostic['steps'] * dt * fps) > 1:
+            raise ValueError(f"视频时长与执行时间不符，请使用同起点原速视频: {path}")
+        indices = {min(count - 1, round(k * dt * fps))
+                   for event in diagnostic['events'] for k in event['review_steps']}
+        paths = {i: out_dir / f"frame_{i:06d}.png" for i in sorted(indices)}
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for i in range(max(indices, default=-1) + 1):
+            if not video.grab():
+                raise ValueError(f"视频在第 {i} 帧中断: {path}")
+            if i in paths:
+                ok, image = video.retrieve()
+                if not ok or not cv2.imwrite(str(paths[i]), image):
+                    raise ValueError(f"无法保存第 {i} 帧: {path}")
+        diagnostic['video'] = {'path': str(path), 'fps': fps, 'frames': {
+            i: str(p.resolve()) for i, p in paths.items()}}
+        return [str(p) for p in paths.values()]
+    except cv2.error as exc:
+        raise ValueError(f"视频解码或抽帧失败: {path}: {exc}") from exc
+    finally:
+        video.release()
+
+
 def summarize_run(
     run_root: str | Path,
     *,
@@ -282,6 +322,8 @@ def summarize_run(
     error_threshold_m: float = 0.05,
     tilt_threshold_deg: float = 15.0,
     video_exporter=export_video,
+    diagnose: bool = False,
+    review_videos: Mapping[str, Path] | None = None,
 ) -> dict[str, Any]:
     """汇总运行目录、按需提取关键帧/导出视频并可选打成单个 `.tar.gz` 传输包。"""
     root = Path(run_root)
@@ -291,10 +333,11 @@ def summarize_run(
     if not entries:
         raise ValueError(f"运行目录内未发现标准产物（comparison.json / record.json / posture.json）: {root}")
 
+    diagnose = diagnose or bool(review_videos)
     rows = [
         summarize_single_run(
             tag, subdir, comp_item,
-            error_threshold_m=error_threshold_m, tilt_threshold_deg=tilt_threshold_deg,
+            error_threshold_m=error_threshold_m, tilt_threshold_deg=tilt_threshold_deg, diagnose=diagnose,
         )
         for tag, subdir, comp_item in entries
     ]
@@ -328,6 +371,33 @@ def summarize_run(
         "keyframes": keyframe_files,
         "videos": video_records,
     }
+    if diagnose:
+        from wbog.evaluation.trajectory_diagnostics import compare_runs
+
+        payload["diagnostic_comparison"] = compare_runs(rows)
+        # 历史清单可能仅列出部分候选。其余轨迹独立取证，不混进原批次分母或分布。
+        extra = []
+        if (root / 'comparison.json').is_file():
+            for path in sorted(root.glob('*/trajectory.npz')):
+                tag = path.parent.name
+                if tag not in dir_by_tag:
+                    extra.append(summarize_single_run(
+                        tag, path.parent, error_threshold_m=error_threshold_m,
+                        tilt_threshold_deg=tilt_threshold_deg, diagnose=True))
+                    dir_by_tag[tag] = path.parent
+        payload['unlisted_diagnostics'] = extra
+        by_tag = {r['tag']: r['diagnostics'] for r in rows + extra}
+        for tag, video in (review_videos or {}).items():
+            if tag not in by_tag:
+                raise ValueError(f"未找到待抽帧轨迹: {tag}")
+            diag = by_tag[tag]
+            if diag['status'] != 'ok':
+                continue
+            try:
+                directory = summary_path.parent / 'summary_artifacts' / 'review' / dir_by_tag[tag].name
+                keyframe_files.extend(_review_video(video, diag, directory))
+            except (ValueError, ImportError, OSError) as exc:
+                diag['notes'].append(str(exc))
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -339,7 +409,8 @@ def summarize_run(
             for kf in keyframe_files:
                 kf_path = Path(kf)
                 if kf_path.is_file():
-                    tar.add(kf_path, arcname=f"keyframes/{kf_path.name}")
+                    prefix = f"review/{kf_path.parent.name}" if kf_path.parent.parent.name == 'review' else 'keyframes'
+                    tar.add(kf_path, arcname=f"{prefix}/{kf_path.name}")
             for rec in video_records:
                 vp = rec.get("path")
                 if vp and Path(str(vp)).is_file():
@@ -358,6 +429,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="任务无关的运行汇总、关键帧提取、按需导视频与单包打包")
     parser.add_argument("run_dir", type=Path, help="单个运行目录或含多候选子目录的父运行目录")
     parser.add_argument("--out-json", type=Path, default=None, help="report_summary.json 输出路径；缺省写 run_dir")
+    parser.add_argument("--diagnose", action="store_true", help="从逐步记录定位复查区间，包括通过轨迹；不改变判定")
+    parser.add_argument("--review-video", action="append", default=[], metavar="TAG=MP4",
+                        help="附加诊断并从同起点原速视频抽帧，每条轨迹可指定一个视频")
     parser.add_argument("--keyframes", default="", help="逗号分隔的抽帧序号（如 328,662,784）；空串跳过")
     parser.add_argument("--export-videos", choices=("none", "failed", "representative", "all"), default="none",
                         help="视频导出策略：none / failed / representative（失败全导+成功抽样）/ all")
@@ -376,6 +450,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     kf_list = [int(item.strip()) for item in args.keyframes.split(",") if item.strip()]
     try:
+        review = {}
+        for spec in args.review_video:
+            tag, sep, path = spec.partition('=')
+            if not tag or not sep or not path or tag in review:
+                raise ValueError("--review-video 要求 TAG=MP4，TAG 不重复")
+            review[tag] = Path(path)
         payload = summarize_run(
             args.run_dir,
             out_json=args.out_json,
@@ -386,11 +466,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             bundle_path=args.bundle,
             error_threshold_m=args.error_threshold,
             tilt_threshold_deg=args.tilt_threshold,
+            diagnose=args.diagnose,
+            review_videos=review,
         )
     except (FileNotFoundError, ValueError) as exc:
         print(f"summarize_run: {exc}", file=sys.stderr)
         return 2
     print(format_markdown_table(payload["rows"]))
+    if args.diagnose or review:
+        for row in payload["rows"] + payload['unlisted_diagnostics']:
+            diag = row["diagnostics"]
+            windows = [f"{e['seconds'][0]:g}–{e['seconds'][1]:g}s {','.join(e['signals'])}"
+                       for e in diag["events"]]
+            print(f"{row['tag']} [{diag['status']}]", "; ".join(windows + diag.get("notes", [])))
+        if payload['unlisted_diagnostics']:
+            print('清单外（未计入汇总）:', ', '.join(r['tag'] for r in payload['unlisted_diagnostics']))
     print(json.dumps({
         "counts": payload["counts"],
         "keyframes": len(payload["keyframes"]),

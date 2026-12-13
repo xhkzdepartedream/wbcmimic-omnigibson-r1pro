@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-13T07:42:17Z",
+  "updated_at": "2026-12-13T08:06:16Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "d2749b9266e992cb186a06123629f1e0d12730f5dba523590f01849ef0d3912a",
-      "size": 28719,
-      "normalized_sha256": "d2749b9266e992cb186a06123629f1e0d12730f5dba523590f01849ef0d3912a"
+      "sha256": "94e56643a5e018e3ef306c91869298bea192642d4a4f8507680e1786889aaad4",
+      "size": 29050,
+      "normalized_sha256": "94e56643a5e018e3ef306c91869298bea192642d4a4f8507680e1786889aaad4"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -185,9 +185,9 @@
     },
     "scripts/tools/summarize_run.py": {
       "role": "index",
-      "sha256": "891fe57027c0ee8c3ea2bcafbfa8f3329926b28c7d8dd7c8eb75a93ed9f328df",
-      "size": 18770,
-      "normalized_sha256": "891fe57027c0ee8c3ea2bcafbfa8f3329926b28c7d8dd7c8eb75a93ed9f328df"
+      "sha256": "a7fa39f92d15799409c66577cb2ad3330e3007efdb60138b9beef121e0cdcd36",
+      "size": 23694,
+      "normalized_sha256": "a7fa39f92d15799409c66577cb2ad3330e3007efdb60138b9beef121e0cdcd36"
     },
     "tests/unit/test_probe_parsing_offline.py": {
       "role": "index",
@@ -608,6 +608,12 @@
       "sha256": "07620bd86548026df8287d07cb7bcb8c95fbed59c1d3fef3e54c5893a50834b7",
       "size": 33364,
       "normalized_sha256": "07620bd86548026df8287d07cb7bcb8c95fbed59c1d3fef3e54c5893a50834b7"
+    },
+    "wbog/evaluation/trajectory_diagnostics.py": {
+      "role": "index",
+      "sha256": "fad6166271ad64876bd2a46eb66828439b0a6991d436e61e2535c1a6116e3a26",
+      "size": 9983,
+      "normalized_sha256": "fad6166271ad64876bd2a46eb66828439b0a6991d436e61e2535c1a6116e3a26"
     },
     "wbog/evaluation/trajectory_integrity.py": {
       "role": "index",

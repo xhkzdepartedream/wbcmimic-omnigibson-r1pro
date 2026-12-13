@@ -104,7 +104,7 @@ $P -m unittest discover -s tests
 
 ## 已通过成果
 
-[演示索引](outputs/retained/README.md)列出房间级米级换位和厘米级平移的代表轨迹及独立回放。
+在保留实验产物的环境中，演示索引 `outputs/retained/README.md` 列出房间级米级换位和厘米级平移的代表轨迹及独立回放。
 源回放仍按种子存放，检查证据在 `outputs/retained/checks/`。具体实验与判定口径见本地 waypoint。
 
 ## 数据
@@ -180,12 +180,13 @@ $P -m unittest discover -s tests
 | 所属子文件夹 | 脚本路径 | 职责与用途 |
 |---|---|---|
 | `wbog/evaluation/` | `wbog/evaluation/contact_semantics.py` | **离线两阶段接触裁判**：区分「活动夹爪合法贴合」与「非活动部位撞物」，只消费执行记录里的逐帧接触标志与接触对明细。 |
+| `wbog/evaluation/` | `wbog/evaluation/trajectory_diagnostics.py` | **离线运动复查**：从逐步轨迹中提取复查区间、手物相对运动、接触和同批离群证据，不改变验收结果。 |
 | 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/evaluation/` | 第一代两道离线门（`trajectory_integrity.py` 结构与映射安检、`run_acceptance.py` 生成+回放综合验收）已于 2026-12-03 随关抽屉纵切归档；当前主干的离线判定走 `wbog/evaluation/contact_semantics.py` 与 `wbog/evaluation/collision_assessment.py`。 |
 | 归档 | `deprecated/legacy_close_drawer_pipeline_20261127/wbog/flows/batch/`<br/>`deprecated/legacy_close_drawer_pipeline_20261127/scripts/` | 第一代位置扫描状态机与全部旧 CLI（启动器、四条主管道薄壳、离线三道门、扫描入口）。2026-11-27 移出主干；`scripts/` 主干只留 `pipeline/`、`eval/`、`tools/` 三个包与阶段 2 重建的三个薄入口。 |
 | `scripts/pipeline/` | `scripts/pipeline/run_task.py` | **通用执行入口**：按 `--task` 经 `wbog/tasks/task_registry.py` 分派到任务 runner，顶层只暴露跨任务通用参数（QP 预设、后端、权重、底盘封顶、避障、录帧）；QP 选项除 `--base-radius` 外缺省都是 `None` 且不转发，由 `--qp-preset` 或 `WholeBodyQpConfig` 默认值决定，避免 CLI 缺省静默覆盖预设。任务专属参数写在 `--` 之后。 |
 | `scripts/eval/` | `scripts/eval/assess_run.py` | **通用离线评估入口**：按 `--task` 经同一注册表分派到任务评估适配器，退出码 0／1 表通过与不通过，`--` 之后透传任务参数（如 `--geom`、`--out`）。 |
 | `scripts/tools/` | `scripts/tools/export_video.py` | **视频导出入口**：`source` 可为 run 目录（自动识别 `frames/<cam>/`，多相机需 `--camera`）或纯帧目录；帧率取 `--fps` → `camera.json::encode_fps` → `video_capture.json` → 30.0；已有输出默认拒绝覆盖（`--overwrite`），打印 `path/frame_count/fps/md5/bytes/camera`。 |
-| `scripts/tools/` | `scripts/tools/summarize_run.py` | **运行结果汇总**：只读标准 run 目录的 `comparison.json`／`record.json`／`posture.json`／`frames/<camera>/`，输出扁平 `report_summary.json` 与 Markdown 汇总表，可串联视频导出与 `.tar.gz` 打包。 |
+| `scripts/tools/` | `scripts/tools/summarize_run.py` | **运行结果汇总**：输出 `report_summary.json` 与 Markdown 表，可串联视频导出与打包。加 `--diagnose` 复查包含成功轨迹的整批运动；`--review-video TAG=MP4` 从同起点原速视频抽帧（需要 OpenCV）。 |
 | `scripts/tools/` | `scripts/tools/probe_l3_recording.py` | **L3 录制单次实跑探针**：一段录制只跑一次仿真，回答内嵌场景能否建环境、状态能否跳帧恢复、核心运动段解码与时间轴、平面／空间障碍预览，落盘一个 JSON。 |
 
 ### 5. 常见开发与实验改码速查表
