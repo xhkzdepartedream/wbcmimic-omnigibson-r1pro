@@ -510,23 +510,29 @@ def run_suite(
     mode: str = "suite",
     count: int = DEFAULT_RANDOM_COUNT,
     seed: int = 0,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """在 L3 场景里逐条执行扰动方案并落盘每轨 ``record.json``。
 
     输入: suite: 扰动套件；out_dir: 本批输出目录；recording/source_npz/qp_config 为资产路径；
         active_arm: 活动臂；resume: 为真时跳过已有完整 ``record.json`` 的轨（断点续跑）；
         dry_run 为真时只回放方案不建仿真；mode 取 suite（默认，逐位兼容）或 random；
-        count/seed 仅 random 模式生效（20 轨大范围随机起点/落点，底盘不随机）。
+        count/seed 仅 random 模式生效（20 轨大范围随机起点/落点，底盘不随机）；
+        limit 仅 random 模式生效：本次最多执行 N 条未完成轨（None 不限），便于分批；
+        resume 跳过的轨不计入 limit。
     输出: 含搁架检查、障碍摘要与逐轨结果的汇总字典。
     失败行为: 资产缺失或臂名非法时抛 ``FileNotFoundError`` / ``ValueError``。
     """
     if str(mode) not in ("suite", "random"):
         raise ValueError("mode 只能是 suite 或 random")
+    if limit is not None and int(limit) < 1:
+        raise ValueError("limit 必须 >= 1 或 None")
     if dry_run:
         if str(mode) == "random":
             proposals = _dry_run_random_proposals(seed=seed, count=count)
             random_block = {
                 "count": int(count), "seed": int(seed),
+                "limit": (None if limit is None else int(limit)),
                 "samples": [item.summary() for item in proposals],
             }
             return {
@@ -613,9 +619,14 @@ def run_suite(
             )
             summary["random"] = {
                 "count": int(count), "seed": int(seed),
+                "limit": (None if limit is None else int(limit)),
                 "samples": [item.summary() for item in proposals],
             }
+            executed_this_batch = 0
             for proposal in proposals:
+                # limit：本次最多执行 N 条未完成轨；resume 跳过的轨不计入。
+                if limit is not None and executed_this_batch >= int(limit):
+                    break
                 tag = proposal.tag
                 track_dir = os.path.join(out_dir, tag)
                 rec_path = os.path.join(track_dir, "record.json")
@@ -626,6 +637,7 @@ def run_suite(
                     summary["tracks"].append(cached)
                     write_json(summary_path, summary)
                     continue
+                executed_this_batch += 1
                 os.makedirs(track_dir, exist_ok=True)
                 session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
                 plate_orn = to_numpy(plate.get_orientation())
@@ -800,7 +812,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mode", choices=("suite", "random"), default="suite",
                         help="suite=原 12 条组合扰动（默认，逐位兼容）；random=连续随机初态")
     parser.add_argument("--count", type=int, default=DEFAULT_RANDOM_COUNT,
-                        help="random 模式的轨数（默认 20）")
+                        help="random 模式的采样总轨数（默认 20）")
+    parser.add_argument("--limit", type=int, default=None,
+                        help="random 模式本次最多执行 N 条未完成轨（默认不限；分批跑用）")
     parser.add_argument("--seed", type=int, default=0, help="扰动套件/随机采样种子")
     parser.add_argument("--recording", default=DEFAULT_RECORDING, help="L3 录制文件")
     parser.add_argument("--source-npz", default=DEFAULT_SOURCE_NPZ, help="源路径 npz")
@@ -828,6 +842,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     count = int(args.count)
     if str(args.mode) == "random" and count < 1:
         raise SystemExit("--count 必须 >= 1")
+    limit = getattr(args, "limit", None)
+    if limit is not None and int(limit) < 1:
+        raise SystemExit("--limit 必须 >= 1 或省略")
     suite = build_r05_perturbation_suite(args.seed)
     if args.tags:
         wanted = [tag.strip() for tag in str(args.tags).split(",") if tag.strip()]
@@ -840,7 +857,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         suite, out_dir=args.out, recording=args.recording, source_npz=args.source_npz,
         qp_config=args.qp_config, active_arm=args.active_arm,
         record_sim_states=bool(args.record_sim_states), resume=bool(args.resume),
-        dry_run=args.dry_run, mode=args.mode, count=count, seed=args.seed)
+        dry_run=args.dry_run, mode=args.mode, count=count, seed=args.seed, limit=limit)
     print(json.dumps({"out": args.out, "mode": args.mode,
                       "tracks": len(result["tracks"]),
                       "random_count": (

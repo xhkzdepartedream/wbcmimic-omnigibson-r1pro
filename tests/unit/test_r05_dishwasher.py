@@ -253,8 +253,10 @@ class CliAndRegistryTest(unittest.TestCase):
         parser = r05.build_parser()
         options = {action.dest for action in parser._actions}
         for dest in ("out", "tags", "all", "qp_config", "source_npz", "dry_run",
-                     "mode", "count", "seed"):
+                     "mode", "count", "seed", "limit"):
             self.assertIn(dest, options)
+        limit_action = next(a for a in parser._actions if a.dest == "limit")
+        self.assertIsNone(limit_action.default)
         mode_action = next(a for a in parser._actions if a.dest == "mode")
         self.assertEqual(sorted(mode_action.choices), ["random", "suite"])
         self.assertEqual(mode_action.default, "suite")
@@ -331,6 +333,29 @@ class CliAndRegistryTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             r05.main(["--mode", "random", "--count", "0",
                       "--dry-run", "--out", "/tmp/r05_test_dry"])
+
+    def test_limit_recorded_in_summary_and_validated(self) -> None:
+        """--limit 在 random 汇总里如实记录，负值被拒绝，默认 None 不限。"""
+        r_limited = r05.run_suite(
+            [], out_dir="/tmp/r05_test_dry", dry_run=True,
+            mode="random", count=20, seed=42, limit=2)
+        self.assertEqual(r_limited["random"]["limit"], 2)
+        r_default = r05.run_suite(
+            [], out_dir="/tmp/r05_test_dry", dry_run=True,
+            mode="random", count=20, seed=42)
+        self.assertIsNone(r_default["random"]["limit"])
+        with self.assertRaises(ValueError):
+            r05.run_suite([], out_dir="/tmp/r05_test_dry", dry_run=True,
+                          mode="random", limit=0)
+        with self.assertRaises(SystemExit):
+            r05.main(["--mode", "random", "--limit", "0",
+                      "--dry-run", "--out", "/tmp/r05_test_dry"])
+
+    def test_run_suite_accepts_limit_parameter(self) -> None:
+        """run_suite 显式接收 limit（分批上限），默认 None 不改旧行为。"""
+        params = inspect.signature(r05.run_suite).parameters
+        self.assertIn("limit", params)
+        self.assertIsNone(params["limit"].default)
 
     def test_tracks_record_initial_state_legal(self) -> None:
         """每轨 ``record.json`` 都写明初态合法性：正常执行 True，基座不稳 False。
