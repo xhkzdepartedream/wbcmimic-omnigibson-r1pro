@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 import numpy as np
@@ -24,10 +25,12 @@ from wbog.core.geometry.rigid_transforms import (
     quaternion_wxyz_to_xyzw,
 )
 from wbog.tasks import r05_dishwasher as r05
+from wbog.data.storage.json_files import write_json
 from wbog.tasks.task_registry import (
     registered_assess_tasks,
     registered_run_tasks,
     task_assess_entry,
+    task_rerender_preparer,
     task_run_entry,
 )
 
@@ -334,6 +337,66 @@ class CliAndRegistryTest(unittest.TestCase):
             r05.main(["--mode", "random", "--count", "0",
                       "--dry-run", "--out", "/tmp/r05_test_dry"])
 
+    def test_prepare_rerender_scene_installs_matching_rack(self) -> None:
+        """重渲染钩子按 r05_suite.json 的 rack 几何装同款搁架，registry 与生产对齐。"""
+        import numpy as np
+
+        calls: dict[str, Any] = {}
+
+        class _Plate:
+            def get_orientation(self):
+                return np.array([0.0, 0.0, 0.0, 1.0])
+
+        class _Env:
+            pass
+
+        class _Sim:
+            def step(self):
+                pass
+
+        class _Session:
+            env = _Env()
+            og = type("OG", (), {"sim": _Sim()})()
+            torch = None
+
+        session = _Session()
+        rack_info = {
+            "scale_m": [0.5, 0.36, 0.01],
+            "center_xy": [6.0545, 12.363],
+        }
+        suite = {"rack": rack_info, "recording": "rec.hdf5"}
+        Path("/tmp/r05_test_rerender").mkdir(parents=True, exist_ok=True)
+        write_json("/tmp/r05_test_rerender/r05_suite.json", suite)
+        seen: dict[str, Any] = {}
+
+        def fake_load(session_arg, recording, index):
+            seen["load"] = (recording, index)
+            return {"frame": index}
+
+        def fake_install(og, env, plate, *, scale_xy=None, center_xy=None):
+            seen["scale_xy"] = tuple(scale_xy)
+            seen["center_xy"] = tuple(center_xy)
+            return {"name": r05.RACK_NAME}
+
+        def fake_check(og, plate):
+            return {"passed": True, "dz_m": 0.0}
+
+        with mock.patch.object(r05, "load_recording_frame", fake_load), \
+             mock.patch.object(r05, "install_rack", fake_install), \
+             mock.patch.object(r05, "check_rack", fake_check), \
+             mock.patch.object(r05, "scene_object_by_name", lambda *a: _Plate()):
+            r05.prepare_rerender_scene(session, "/tmp/r05_test_rerender")
+        self.assertEqual(seen["scale_xy"], (0.5, 0.36))
+        self.assertEqual(seen["center_xy"], (6.0545, 12.363))
+        self.assertEqual(seen["load"], ("rec.hdf5", r05.CLEAN_STATE_INDEX))
+
+    def test_prepare_rerender_scene_rejects_missing_rack(self) -> None:
+        """汇总缺 rack 几何时钩子抛 ValueError，不静默跳过。"""
+        Path("/tmp/r05_test_rerender_bad").mkdir(parents=True, exist_ok=True)
+        write_json("/tmp/r05_test_rerender_bad/r05_suite.json", {"tracks": []})
+        with self.assertRaises(ValueError):
+            r05.prepare_rerender_scene(None, "/tmp/r05_test_rerender_bad")
+
     def test_limit_recorded_in_summary_and_validated(self) -> None:
         """--limit 在 random 汇总里如实记录，负值被拒绝，默认 None 不限。"""
         r_limited = r05.run_suite(
@@ -484,6 +547,10 @@ class CliAndRegistryTest(unittest.TestCase):
     def test_registered_in_assess_registry(self) -> None:
         self.assertIn("r05_dishwasher", registered_assess_tasks())
         self.assertTrue(callable(task_assess_entry("r05_dishwasher")))
+
+    def test_registered_rerender_preparer(self) -> None:
+        self.assertTrue(callable(task_rerender_preparer("r05_dishwasher")))
+        self.assertIsNone(task_rerender_preparer("no_such_task"))
 
     def test_assess_entry_injects_plate_and_counter_roles(self) -> None:
         """R05 assess 入口默认绑定右臂与盘子/台面角色，并据此取几何键名。"""

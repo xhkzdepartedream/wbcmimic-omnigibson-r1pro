@@ -802,6 +802,47 @@ def load_recording_frame(session: Any, recording: str, index: int) -> dict[str, 
             "scene_len": target, "alignment": how}
 
 
+def prepare_rerender_scene(session: Any, run_root: str) -> None:
+    """重渲染场景准备钩子：按 run_root/r05_suite.json 的 rack 几何装同款静态薄搁架。
+
+    生产 run_suite 每轨会往场景加一个 r05_rack_support（对象 registry +1），所以生产
+    sim_states.npz 的 state 比不含 rack 的重渲染场景长、对象 index 也多一位；直接在无 rack
+    场景回放会因 registry index 越界失败。本钩子在会话建好后、回放前把同尺寸同位置的 rack
+    装回并重推 10 步初始化，使 registry 与生产 state 逐位一致。尺寸从 r05_suite.json 的
+    ``rack.scale_m[:2]``/``rack.center_xy`` 读取，suite/random 两种模式自动精确匹配、零硬编码。
+
+    输入: session: 已建的 L3 回放会话；run_root: 运行根目录（含 r05_suite.json）。
+    输出: 无返回值；就地装好并初始化 rack。
+    失败行为: 汇总缺 rack 字段、几何非法或搁架校验不过时抛 ValueError/RuntimeError。
+    """
+    from pathlib import Path
+
+    suite_path = Path(run_root) / "r05_suite.json"
+    data = read_json(str(suite_path))
+    if not isinstance(data, dict) or not isinstance(data.get("rack"), dict):
+        raise ValueError(f"{suite_path} 缺少 rack 几何，无法补齐重渲染场景")
+    rack_info = data["rack"]
+    scale = rack_info.get("scale_m")
+    center = rack_info.get("center_xy")
+    if not isinstance(scale, (list, tuple)) or len(scale) < 2:
+        raise ValueError("r05_suite.json 的 rack.scale_m 缺少 xy 尺寸")
+    if not isinstance(center, (list, tuple)) or len(center) < 2:
+        raise ValueError("r05_suite.json 的 rack.center_xy 缺少 xy 坐标")
+    # 生产 install_rack 之前已把录制帧 f=CLEAN_STATE_INDEX 载入，盘子 aabb/位置处于初始态；
+    # 重渲染会话刚建好尚未 load_state，先灌同一帧再装 rack，保证 top_z 计算口径一致。
+    load_recording_frame(session, str(data.get("recording") or DEFAULT_RECORDING),
+                         CLEAN_STATE_INDEX)
+    plate = scene_object_by_name(session.env, PLATE_NAME)
+    rack = install_rack(
+        session.og, session.env, plate,
+        scale_xy=(float(scale[0]), float(scale[1])),
+        center_xy=(float(center[0]), float(center[1])))
+    check = check_rack(session.og, plate)
+    if not check.get("passed"):
+        raise RuntimeError(f"重渲染搁架校验失败: dz={check.get('dz_m')} m")
+    return
+
+
 def build_parser() -> argparse.ArgumentParser:
     """构造 R05 增广入口的参数解析器。"""
     parser = argparse.ArgumentParser(

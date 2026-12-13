@@ -140,6 +140,9 @@ def shared_execution_arguments(args: Any) -> list[str]:
 
 TaskRunEntry = Callable[[Sequence[str]], int]
 TaskAssessEntry = Callable[[str, Sequence[str]], AssessmentOutcome]
+# 可选重渲染场景准备钩子：仿真会话建好后、回放状态前补齐动态物体（如支撑体），
+# 使重渲染场景的对象 registry 与生产 sim_states 一致。默认 None 表示无需补齐。
+RerenderScenePreparer = Callable[[Any, str], None]
 
 
 class UnknownTaskCliError(RuntimeError):
@@ -152,6 +155,7 @@ class UnknownTaskCliError(RuntimeError):
 
 _TASK_RUN_ENTRIES: dict[str, TaskRunEntry] = {}
 _TASK_ASSESS_ENTRIES: dict[str, TaskAssessEntry] = {}
+_TASK_RERENDER_PREPARERS: dict[str, RerenderScenePreparer] = {}
 
 
 def strip_passthrough_separator(extra: Sequence[str]) -> list[str]:
@@ -176,6 +180,7 @@ def register_task_cli(
     *,
     run: TaskRunEntry | None = None,
     assess: TaskAssessEntry | None = None,
+    prepare_rerender_scene: RerenderScenePreparer | None = None,
 ) -> None:
     """登记一个任务的命令行执行与离线评估适配器。
 
@@ -183,24 +188,32 @@ def register_task_cli(
       · task_id: 任务标识，与 ``--task`` 取值一致。
       · run: 执行适配器，签名为 ``run(argv) -> 退出码``；argv 为通用参数与 ``--`` 透传参数拼接。
       · assess: 评估适配器，签名为 ``assess(run_dir, argv) -> AssessmentOutcome``。
+      · prepare_rerender_scene: 可选重渲染场景准备钩子，签名为 ``prepare(session, run_root) -> None``；
+        仅重渲染给出 ``--task`` 且该任务登记了钩子时调用，默认 None。
     失败行为:
-      · task_id 为空、两个适配器都未给、适配器不可调用或重复登记同一任务时抛 ``ValueError``。
+      · task_id 为空、三个适配器都未给、适配器不可调用或重复登记同一任务时抛 ``ValueError``。
     """
     if not isinstance(task_id, str) or not task_id:
         raise ValueError("task_id 必须是非空字符串")
-    if run is None and assess is None:
-        raise ValueError("run 与 assess 至少要给一个")
-    for label, entry in (("run", run), ("assess", assess)):
+    if run is None and assess is None and prepare_rerender_scene is None:
+        raise ValueError("run 与 assess 与 prepare_rerender_scene 至少要给一个")
+    for label, entry in (("run", run), ("assess", assess),
+                         ("prepare_rerender_scene", prepare_rerender_scene)):
         if entry is not None and not callable(entry):
             raise ValueError(f"{label} 适配器必须可调用")
     if run is not None and task_id in _TASK_RUN_ENTRIES:
         raise ValueError(f"任务执行入口已登记: {task_id}")
     if assess is not None and task_id in _TASK_ASSESS_ENTRIES:
         raise ValueError(f"任务评估入口已登记: {task_id}")
+    if (prepare_rerender_scene is not None
+            and task_id in _TASK_RERENDER_PREPARERS):
+        raise ValueError(f"任务重渲染准备钩子已登记: {task_id}")
     if run is not None:
         _TASK_RUN_ENTRIES[task_id] = run
     if assess is not None:
         _TASK_ASSESS_ENTRIES[task_id] = assess
+    if prepare_rerender_scene is not None:
+        _TASK_RERENDER_PREPARERS[task_id] = prepare_rerender_scene
 
 
 def registered_run_tasks() -> tuple[str, ...]:
@@ -247,6 +260,16 @@ def task_assess_entry(task_id: str) -> TaskAssessEntry:
         raise UnknownTaskCliError(
             f"未登记评估入口的任务: {task_id}；已登记: {registered_assess_tasks()}")
     return entry
+
+
+def task_rerender_preparer(task_id: str) -> RerenderScenePreparer | None:
+    """按任务标识取出可选重渲染场景准备钩子，未登记返回 None。
+
+    输入: task_id: 任务标识。
+    输出: 该任务的 ``prepare_rerender_scene`` 钩子，或 None（任务无需补齐场景对象）。
+    失败行为: 不做 I/O、不抛异常；未知任务同样返回 None，由调用方决定是否报错。
+    """
+    return _TASK_RERENDER_PREPARERS.get(task_id)
 
 
 def _pnp_lunchbox_run_entry(argv: Sequence[str]) -> int:
@@ -317,10 +340,23 @@ def _r05_dishwasher_assess_entry(run_dir: str, argv: Sequence[str]) -> Assessmen
     return assess_with_overrides(run_dir, forwarded)
 
 
+def _r05_dishwasher_prepare_rerender_scene(session: Any, run_root: str) -> None:
+    """延迟导入 R05 重渲染场景补齐钩子：按 r05_suite.json 装同款静态薄搁架。
+
+    输入: session: 已建会话；run_root: 运行根目录（其 r05_suite.json 记录 rack 几何）。
+    输出: 无返回值；就地给 session 场景添加 r05_rack_support 并初始化。
+    失败行为: 由 ``prepare_rerender_scene`` 原样上抛。
+    """
+    from wbog.tasks.r05_dishwasher import prepare_rerender_scene
+
+    prepare_rerender_scene(session, run_root)
+
+
 register_task_cli(
     "r05_dishwasher",
     run=_r05_dishwasher_run_entry,
     assess=_r05_dishwasher_assess_entry,
+    prepare_rerender_scene=_r05_dishwasher_prepare_rerender_scene,
 )
 
 

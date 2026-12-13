@@ -53,6 +53,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="扫描根目录；其下含 sim_states.npz 的子目录视为一条候选")
     parser.add_argument("--recording", required=True,
                         help="L3 录制 HDF5 路径，用于建立重渲染所需的场景配置")
+    parser.add_argument("--task", default="",
+                        help="可选任务标识；给定时若该任务登记了 prepare_rerender_scene 钩子，"
+                             "在会话建好后补齐动态物体，使 registry 与生产 sim_states 一致（默认空零回归）")
     parser.add_argument("--out-hdf5", required=True,
                         help="导出的标准数据集路径（不存在则新建，已存在则追加）")
     parser.add_argument("--views", default=",".join(DEFAULT_VIEWS),
@@ -494,21 +497,18 @@ def render_candidates(
                                  or getattr(session.robot, "_sensors", None)
                                  or getattr(session.env, "sensors", None) or {})
                 bindings = resolve_triview_sensor_bindings(robot_sensors, views)
-            # 场景序列化维度：回放状态可能比本会话多出尾部物体（录制时装了会话里没有的
-            # 支撑体，state_size 因此更长）。尾部多出的值属于新增物体，截到场景长度即恢复
-            # 本体状态；会话不提供 dump_state 或长度不可测时按 0 处理（表示不截断）。
-            scene_state_len = 0
-            dump_state = getattr(session.og.sim, "dump_state", None)
-            if callable(dump_state):
-                try:
-                    probe_state = dump_state(serialized=True)
-                    if hasattr(probe_state, "detach"):
-                        probe_state = probe_state.detach().cpu().numpy()
-                    scene_state_len = int(
-                        np.asarray(probe_state, dtype=np.float32).reshape(-1).size)
-                except Exception:  # noqa: BLE001 - 长度探测失败不阻断渲染
-                    scene_state_len = 0
-            manifest["scene_state_len"] = scene_state_len
+            # 可选任务场景补齐钩子：生产 run 若往场景动态加过物体（如支撑体），registry
+            # 与无该物体的重渲染场景不一致，回放状态会对象 index 越界。给定 --task 且任务
+            # 登记了 prepare_rerender_scene 时在此补齐；默认无钩子即零回归。
+            task_id = str(getattr(args, "task", "") or "").strip()
+            manifest["task"] = task_id
+            if task_id:
+                from wbog.tasks.task_registry import task_rerender_preparer
+
+                preparer = task_rerender_preparer(task_id)
+                if preparer is not None:
+                    preparer(session, str(args.run_root))
+                    manifest["scene_prepared_by_task"] = task_id
             flush_render_pipeline(session.og, passes=2)
             # 分视角多遍：先查出每条标签已写出的视角，只补渲染缺失的那几路。
             exported_views = discover_episode_views(out_path) if args.resume else {}
@@ -539,8 +539,6 @@ def render_candidates(
                     residual_black_frames = 0
                     for position, index in enumerate(indices):
                         flat = states[index][:int(sizes[index])]
-                        if scene_state_len > 0 and flat.size > scene_state_len:
-                            flat = flat[:scene_state_len]
                         session.og.sim.load_state(
                             session.torch.tensor(flat.tolist(), dtype=session.torch.float32),
                             serialized=True)
