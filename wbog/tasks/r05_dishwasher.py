@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import os
 import random
 from dataclasses import dataclass, replace
@@ -90,6 +91,8 @@ MAX_PLACE_SHIFT_M = 0.45
 BASE_INIT_TOL_M = 0.05
 BASE_INIT_TOL_DEG = 2.0
 BASELINE_TAG = "baseline"
+DOOR_LIMIT_CHECK_STEPS = 10
+DOOR_LIMIT_TOL_DEG = 1.5
 
 # ---- random 模式几何常量：来自 2026-12-13 单次只读 GPU 探针实测（/tmp/r05_probe.json）----
 # 盘子 f=3800 真实 AABB 半宽 (0.0853, 0.0852, 0.00975) m，直径 0.17 m。
@@ -375,7 +378,7 @@ def summarize_door_joint_curve(
     joint_name: str = "j_link_1",
     grasp_step: int | None = None,
     release_step: int | None = None,
-    milestone_source_indices: Sequence[int] = (218, 690, 1050, 1350, 1650, 1950, 2171, 2594),
+    milestone_source_indices: Sequence[int] = (218, 568, 690, 1050, 1350, 1400, 1650, 1950, 2171, 2594),
 ) -> dict[str, Any]:
     """汇总洗碗机门关节曲线的起止、极值及关键源帧里程碑。
 
@@ -422,6 +425,85 @@ def summarize_door_joint_curve(
                         "deg": float(deg[step]),
                     }
         out["source_milestones"] = milestones
+    return out
+
+
+def apply_dishwasher_door_limit(
+    og: Any,
+    dishwasher: Any,
+    *,
+    max_deg: float,
+    check_steps: int = 0,
+    tol_deg: float = DOOR_LIMIT_TOL_DEG,
+) -> dict[str, Any]:
+    """把洗碗机门关节上限写进 PhysX 并可选空推校验是否会跌超上限。
+
+    输入: og: 仿真句柄；dishwasher: 洗碗机实体；max_deg: 允许的最大张角（度）；
+        check_steps: >0 时空推该步数复核实际门角不超过 ``max_deg + tol_deg``。
+    输出: 含关节名、写入/回读限位与可选空推角度的字典。
+    失败行为: 角度非法、实体无关节、回读未生效或空推跌超上限时抛 ``ValueError`` / ``RuntimeError``。
+    """
+    deg = float(max_deg)
+    if not math.isfinite(deg) or deg < 0.0 or deg > 180.0:
+        raise ValueError(f"door_max_deg 必须在 [0, 180] 内，实际 {max_deg!r}")
+    steps = int(check_steps)
+    if steps < 0:
+        raise ValueError(f"check_steps 不能为负，实际 {check_steps!r}")
+    joints = getattr(dishwasher, "joints", None) or {}
+    if not joints:
+        raise RuntimeError(f"{DISHWASHER_NAME} 缺少关节，无法设置门上限")
+    joint_name, joint = next(iter(joints.items()))
+    lower = getattr(joint, "lower_limit", None)
+    lo = 0.0 if lower is None else float(lower)
+    target_upper = max(lo, math.radians(deg))
+    joint.upper_limit = target_upper
+    readback = float(joint.upper_limit)
+    if abs(readback - target_upper) > 1e-3:
+        view = getattr(dishwasher, "_articulation_view", None)
+        if view is not None and hasattr(view, "get_dof_limits") and hasattr(view, "set_dof_limits"):
+            limits = view.get_dof_limits().clone()
+            limits[..., 0, 1] = target_upper
+            view.set_dof_limits(limits)
+            readback = float(joint.upper_limit)
+    if abs(readback - target_upper) > 1e-3:
+        raise RuntimeError(
+            f"洗碗机门上限写入未生效: expected={target_upper:.5f} rad, actual={readback:.5f} rad")
+    if hasattr(dishwasher, "get_joint_positions") and hasattr(dishwasher, "set_joint_positions"):
+        q = np.asarray(to_numpy(dishwasher.get_joint_positions()), dtype=np.float64).reshape(-1)
+        if q.size and q[0] > target_upper:
+            clamped = q.copy()
+            clamped[0] = target_upper
+            try:
+                import torch
+                t_q = torch.tensor(clamped, dtype=torch.float32)
+                dishwasher.set_joint_positions(t_q)
+                if hasattr(dishwasher, "set_joint_velocities"):
+                    dishwasher.set_joint_velocities(torch.zeros_like(t_q))
+            except ImportError:
+                dishwasher.set_joint_positions(clamped)
+                if hasattr(dishwasher, "set_joint_velocities"):
+                    dishwasher.set_joint_velocities(np.zeros_like(clamped))
+    out: dict[str, Any] = {
+        "joint_name": str(joint_name),
+        "max_deg": deg,
+        "target_upper_rad": float(target_upper),
+        "readback_upper_rad": readback,
+        "readback_upper_deg": float(np.degrees(readback)),
+        "check_steps": steps,
+    }
+    if steps > 0:
+        for _ in range(steps):
+            og.sim.step()
+        q_after = np.asarray(to_numpy(dishwasher.get_joint_positions()), dtype=np.float64).reshape(-1)
+        after_deg = float(np.degrees(q_after[0]))
+        limit_deg = deg + float(tol_deg)
+        passed = bool(after_deg <= limit_deg)
+        out["after_steps_deg"] = after_deg
+        out["limit_tol_deg"] = limit_deg
+        out["passed"] = passed
+        if not passed:
+            raise RuntimeError(
+                f"洗碗机门上限未生效: {steps} 步空推后 {after_deg:.2f}° > {limit_deg:.2f}°")
     return out
 
 
@@ -646,6 +728,7 @@ def run_suite(
     count: int = DEFAULT_RANDOM_COUNT,
     seed: int = 0,
     limit: int | None = None,
+    door_max_deg: float | None = None,
 ) -> dict[str, Any]:
     """在 L3 场景里逐条执行扰动方案并落盘每轨 ``record.json``。
 
@@ -662,6 +745,10 @@ def run_suite(
         raise ValueError("mode 只能是 suite 或 random")
     if limit is not None and int(limit) < 1:
         raise ValueError("limit 必须 >= 1 或 None")
+    if door_max_deg is not None:
+        deg_val = float(door_max_deg)
+        if not math.isfinite(deg_val) or deg_val < 0.0 or deg_val > 180.0:
+            raise ValueError(f"door_max_deg 必须在 [0, 180] 内，实际 {door_max_deg!r}")
     if dry_run:
         if str(mode) == "random":
             proposals = _dry_run_random_proposals(seed=seed, count=count)
@@ -713,6 +800,12 @@ def run_suite(
         if not rack_check["passed"]:
             raise RuntimeError(f"搁架校验失败: dz={rack_check['dz_m']:.5f} m")
         session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
+        dishwasher = (scene_object_by_name(env, DISHWASHER_NAME)
+                      if door_max_deg is not None else None)
+        if door_max_deg is not None:
+            summary["door_limit_check"] = apply_dishwasher_door_limit(
+                session.og, dishwasher, max_deg=float(door_max_deg),
+                check_steps=DOOR_LIMIT_CHECK_STEPS)
         counter_box = aabb_min_max(scene_object_by_name(env, COUNTER_NAME).aabb)
         if counter_box is None:
             raise ValueError(f"{COUNTER_NAME} 包围盒不可读")
@@ -775,6 +868,9 @@ def run_suite(
                 executed_this_batch += 1
                 os.makedirs(track_dir, exist_ok=True)
                 session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
+                if door_max_deg is not None:
+                    apply_dishwasher_door_limit(
+                        session.og, dishwasher, max_deg=float(door_max_deg), check_steps=0)
                 plate_orn = to_numpy(plate.get_orientation())
                 target_orn = rotated_yaw_quaternion_xyzw(
                     float(proposal.pick_yaw_deg), plate_orn)
@@ -806,6 +902,8 @@ def run_suite(
                     "base_delta_xy_yaw": list(proposal.base_delta_xy_yaw),
                     "initial_state_legal": legal,
                 }
+                if door_max_deg is not None:
+                    record["door_max_deg"] = float(door_max_deg)
                 if not record["initial_state_legal"]:
                     record.update(status="INITIAL_STATE_ILLEGAL", wbc=None)
                     write_json(rec_path, record)
@@ -861,8 +959,13 @@ def run_suite(
                     continue
                 os.makedirs(track_dir, exist_ok=True)
                 session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
+                if door_max_deg is not None:
+                    apply_dishwasher_door_limit(
+                        session.og, dishwasher, max_deg=float(door_max_deg), check_steps=0)
                 base_init = apply_base_perturbation(runtime, source, item.base_delta_xy_yaw)
                 record: dict[str, Any] = {"track": item.summary(), "base_init": base_init}
+                if door_max_deg is not None:
+                    record["door_max_deg"] = float(door_max_deg)
                 if not base_init["passed"]:
                     # 基座扰动后机器人自身不稳：本轨没有执行，初态明确不合法（汇总端据此判 failed）。
                     record.update(status="BASE_INIT_UNSTABLE", wbc=None, initial_state_legal=False)
@@ -1004,6 +1107,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-npz", default=DEFAULT_SOURCE_NPZ, help="源路径 npz")
     parser.add_argument("--qp-config", default=DEFAULT_QP_CONFIG, help="QP 配置文件")
     parser.add_argument("--active-arm", default="right", choices=("left", "right", "both"))
+    parser.add_argument("--door-max-deg", type=float, default=None,
+                        help="可选：限制洗碗机门关节上限（度，如 80.0）并在运行前做 10 步空推自检")
     parser.add_argument("--dry-run", action="store_true", help="只打印方案不建仿真")
     parser.add_argument("--resume", action="store_true",
                         help="跳过已有完整 record.json 的轨（断点续跑，默认关闭）")
@@ -1044,7 +1149,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         suite, out_dir=args.out, recording=args.recording, source_npz=args.source_npz,
         qp_config=args.qp_config, active_arm=args.active_arm,
         record_sim_states=bool(args.record_sim_states), resume=bool(args.resume),
-        dry_run=args.dry_run, mode=args.mode, count=count, seed=args.seed, limit=limit)
+        dry_run=args.dry_run, mode=args.mode, count=count, seed=args.seed, limit=limit,
+        door_max_deg=args.door_max_deg)
     print(json.dumps({"out": args.out, "mode": args.mode,
                       "tracks": len(result["tracks"]),
                       "random_count": (

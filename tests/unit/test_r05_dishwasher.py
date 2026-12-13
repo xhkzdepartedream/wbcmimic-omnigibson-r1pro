@@ -719,5 +719,67 @@ class BimanualBaselineAndDoorSummaryTest(unittest.TestCase):
         self.assertEqual(summary["exempt"][r05.COUNTER_NAME], ["right_wrist", "right_elbow"])
 
 
+class DoorMaxDegLimitTest(unittest.TestCase):
+    """``--door-max-deg`` 可选门上限写入、10 步空推自检与零回归默认行为。"""
+
+    def test_parser_defaults_door_max_deg_to_none(self) -> None:
+        parser = r05.build_parser()
+        args = parser.parse_args([])
+        self.assertIsNone(args.door_max_deg)
+        args80 = parser.parse_args(["--door-max-deg", "80.0"])
+        self.assertAlmostEqual(args80.door_max_deg, 80.0)
+
+    def test_apply_dishwasher_door_limit_writes_and_passes_self_check(self) -> None:
+        class _Joint:
+            def __init__(self) -> None:
+                self.lower_limit = 0.0
+                self.upper_limit = float(np.radians(90.0))
+
+        class _Dishwasher:
+            def __init__(self) -> None:
+                self.joints = {"j_link_1": _Joint()}
+                self.q = np.array([float(np.radians(85.0))])
+                self.vel = None
+
+            def get_joint_positions(self):
+                return self.q
+
+            def set_joint_positions(self, q) -> None:
+                self.q = np.asarray(q, dtype=np.float64)
+
+            def set_joint_velocities(self, v) -> None:
+                self.vel = np.asarray(v, dtype=np.float64)
+
+        dw = _Dishwasher()
+        og = SimpleNamespace(sim=SimpleNamespace(step=lambda: None))
+        res = r05.apply_dishwasher_door_limit(og, dw, max_deg=80.0, check_steps=10)
+        self.assertTrue(res["passed"])
+        self.assertAlmostEqual(res["readback_upper_deg"], 80.0, places=4)
+        self.assertAlmostEqual(res["after_steps_deg"], 80.0, places=4)
+
+    def test_apply_dishwasher_door_limit_raises_when_free_roll_exceeds(self) -> None:
+        class _Joint:
+            lower_limit = 0.0
+            upper_limit = float(np.radians(90.0))
+
+        class _FallingDishwasher:
+            def __init__(self) -> None:
+                self.joints = {"j_link_1": _Joint()}
+                self.q = np.array([float(np.radians(80.0))])
+
+            def get_joint_positions(self):
+                return self.q
+
+            def set_joint_positions(self, q) -> None:
+                self.q = np.asarray(q, dtype=np.float64)
+
+        dw = _FallingDishwasher()
+        def _fall_step() -> None:
+            dw.q = np.array([float(np.radians(90.0))])
+        og = SimpleNamespace(sim=SimpleNamespace(step=_fall_step))
+        with self.assertRaises(RuntimeError):
+            r05.apply_dishwasher_door_limit(og, dw, max_deg=80.0, check_steps=10)
+
+
 if __name__ == "__main__":
     unittest.main()
