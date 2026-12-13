@@ -625,10 +625,13 @@ def run_rerender_session(
                         fast_fallbacks = 0
                         for position, index in enumerate(indices):
                             flat = states[index][:int(sizes[index])]
-                            if injector.inject(flat):
+                            # 跨轨首帧（position==0）走一次全量 load_state，清除上轨 180° 瞬移与关节残影；
+                            # 其余帧走直写快径（单轨仅多 0.08 s）。
+                            if position > 0 and injector.inject(flat):
                                 fast_frames += 1
                             else:
-                                fast_fallbacks += 1
+                                if position > 0:
+                                    fast_fallbacks += 1
                                 session.og.sim.load_state(
                                     session.torch.tensor(flat.tolist(),
                                                          dtype=session.torch.float32),
