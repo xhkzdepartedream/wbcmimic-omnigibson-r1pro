@@ -648,9 +648,9 @@ def render_candidates(
                 distances = assert_cameras_mounted_near_robot(session.env, session.robot)
                 manifest["mount_distance_m"] = distances
                 bindings[ext_key] = (cam_name, ext_cameras[cam_name])
-            onboard_views = [view for view in views if view != ext_key]
-            if onboard_views:
-                bindings.update(resolve_triview_sensor_bindings(robot_sensors, onboard_views))
+            robot_views = [view for view in views if view != ext_key]
+            if robot_views:
+                bindings.update(resolve_triview_sensor_bindings(robot_sensors, robot_views))
             unbindable = [view for view in views if view not in bindings]
             if unbindable:
                 raise KeyError(f"视角 {unbindable!r} 未绑定到任何相机；可选 "
