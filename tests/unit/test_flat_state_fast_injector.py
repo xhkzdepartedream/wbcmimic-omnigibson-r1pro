@@ -149,7 +149,7 @@ class FlatStateFastInjectorLayoutTest(unittest.TestCase):
         self.assertIsNotNone(layout, injector.stats())
         plans = {plan.name: plan for plan in layout.plans}
         carton_pos = SCENE_BLOCK + 2  # 注册表条目数 + 首个 hash 槽
-        robot_pos = carton_pos + carton.state_width
+        robot_pos = carton_pos + carton.state_width + 1  # 第二个条目的 hash 槽
         self.assertEqual(tuple(plans["carton"].pos),
                          (carton_pos, carton_pos + 1, carton_pos + 2))
         self.assertEqual(tuple(plans["carton"].ori),
