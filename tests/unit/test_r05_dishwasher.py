@@ -252,8 +252,12 @@ class CliAndRegistryTest(unittest.TestCase):
     def test_parser_declares_required_flags(self) -> None:
         parser = r05.build_parser()
         options = {action.dest for action in parser._actions}
-        for dest in ("out", "tags", "all", "qp_config", "source_npz", "dry_run"):
+        for dest in ("out", "tags", "all", "qp_config", "source_npz", "dry_run",
+                     "mode", "count", "seed"):
             self.assertIn(dest, options)
+        mode_action = next(a for a in parser._actions if a.dest == "mode")
+        self.assertEqual(sorted(mode_action.choices), ["random", "suite"])
+        self.assertEqual(mode_action.default, "suite")
         # 死参 ``--camera`` 已删除：r05 的录制回放固定零渲染，传 --camera 只会被静默丢弃。
         self.assertNotIn("camera", options)
         # 通用入口透传的共享开关也必须被任务解析器声明，否则会被 argparse 拒绝。
@@ -278,6 +282,55 @@ class CliAndRegistryTest(unittest.TestCase):
     def test_unknown_tag_exits(self) -> None:
         with self.assertRaises(SystemExit):
             r05.main(["--tags", "no_such_tag", "--dry-run", "--out", "/tmp/r05_test_dry"])
+
+    def test_random_mode_dry_run_covers_wide_area(self) -> None:
+        """random 模式 dry-run：20 轨起点在洗碗机腔内、落点铺满台面、底盘恒零不随机。"""
+        result = r05.run_suite(
+            [], out_dir="/tmp/r05_test_dry", dry_run=True,
+            mode="random", count=20, seed=42)
+        self.assertTrue(result["dry_run"])
+        block = result["random"]
+        self.assertEqual(block["count"], 20)
+        self.assertEqual(block["seed"], 42)
+        samples = block["samples"]
+        self.assertEqual(len(samples), 20)
+        picks = [s["pick_xy"] for s in samples]
+        places = [s["metadata"]["place_xy"] for s in samples]
+        # 起点确实落在探针实测的洗碗机可用腔体内（不含边距）。
+        cx0, cy0 = r05.DISHWASHER_CAVITY_XY[0]
+        cx1, cy1 = r05.DISHWASHER_CAVITY_XY[1]
+        for x, y in picks:
+            self.assertTrue(cx0 <= x <= cx1 and cy0 <= y <= cy1)
+        # 落点确实落在探针实测的台面范围内。
+        tx0, ty0 = r05.COUNTERTOP_XY[0]
+        tx1, ty1 = r05.COUNTERTOP_XY[1]
+        for x, y in places:
+            self.assertTrue(tx0 <= x <= tx1 and ty0 <= y <= ty1)
+        # 大范围而非挤角落：两个方向的跨度都显著大于盘子直径。
+        self.assertGreater(max(p[0] for p in picks) - min(p[0] for p in picks), 0.10)
+        self.assertGreater(max(p[1] for p in places) - min(p[1] for p in places), 0.30)
+        # 底盘三轴恒零。
+        for s in samples:
+            self.assertEqual(tuple(s["base_delta_xy_yaw"]), (0.0, 0.0, 0.0))
+        # 每轨起点支撑面都要求薄搁架。
+        for s in samples:
+            self.assertIn(r05.RACK_NAME, s["required_supports"])
+
+    def test_random_dry_run_is_seed_deterministic(self) -> None:
+        """同一 seed 两次 dry-run 逐位一致，不同 seed 产生不同样本。"""
+        a = r05.run_suite([], out_dir="/tmp/r05_test_dry", dry_run=True,
+                          mode="random", count=20, seed=7)["random"]["samples"]
+        b = r05.run_suite([], out_dir="/tmp/r05_test_dry", dry_run=True,
+                          mode="random", count=20, seed=7)["random"]["samples"]
+        self.assertEqual(a, b)
+        c = r05.run_suite([], out_dir="/tmp/r05_test_dry", dry_run=True,
+                          mode="random", count=20, seed=8)["random"]["samples"]
+        self.assertNotEqual(a, c)
+
+    def test_random_cli_rejects_nonpositive_count(self) -> None:
+        with self.assertRaises(SystemExit):
+            r05.main(["--mode", "random", "--count", "0",
+                      "--dry-run", "--out", "/tmp/r05_test_dry"])
 
     def test_tracks_record_initial_state_legal(self) -> None:
         """每轨 ``record.json`` 都写明初态合法性：正常执行 True，基座不稳 False。

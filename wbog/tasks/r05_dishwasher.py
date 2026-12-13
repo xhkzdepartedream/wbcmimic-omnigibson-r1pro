@@ -30,10 +30,21 @@ from wbog.tasks.task_registry import (
     add_shared_execution_arguments,
     warn_unknown_arguments,
 )
+from wbog.core.geometry.end_effector_targets import (
+    build_candidate_targets,
+    build_delta_profile,
+)
+from wbog.core.geometry.random_init import (
+    ObjectSamplingSpec,
+    SurfaceRegion,
+    rotated_yaw_quaternion_xyzw,
+    sample_random_init_suite,
+)
 from wbog.core.geometry.rigid_transforms import (
     aabb_xy_margin,
     fit_delta_in_box,
     perturbed_base_pose,
+    pose_to_matrix_xyzw,
     rotation_z,
 )
 from wbog.data.storage.json_files import is_completed_track_dir, read_json, write_json
@@ -42,7 +53,9 @@ from wbog.runtime.sim.scene_probe import (
     aabb_min_max,
     apply_base_perturbation as _apply_base_perturbation_common,
     scene_object_by_name,
+    settle_object_pose,
 )
+from wbog.runtime.sim.trajectory_source import to_numpy
 from wbog.runtime.sim.trajectory_source import (
     DecodedSourcePath,
     gate_steps_for,
@@ -77,6 +90,31 @@ MAX_PLACE_SHIFT_M = 0.45
 BASE_INIT_TOL_M = 0.05
 BASE_INIT_TOL_DEG = 2.0
 FULL_WINDOW = ((0, 10**6),)
+
+# ---- random 模式几何常量：来自 2026-12-13 单次只读 GPU 探针实测（/tmp/r05_probe.json）----
+# 盘子 f=3800 真实 AABB 半宽 (0.0853, 0.0852, 0.00975) m，直径 0.17 m。
+PLATE_HALF_XY_M = (0.0853, 0.0852)
+PLATE_HALF_Z_M = 0.0098
+# 洗碗机 base_link（腔体主体）实测 AABB：xy ∈ [5.792,6.317] x [12.172,12.554]。
+# 门板 link_1 在前方 y[11.64,12.176]，不占腔内。
+DISHWASHER_CAVITY_XY = ((5.792, 12.172), (6.317, 12.554))
+# 薄搁架随机模式尺寸：铺满腔体（不穿左右侧壁），中心取腔体中心。
+RACK_RANDOM_SCALE_XY_M = (0.50, 0.36)
+RACK_RANDOM_CENTER_XY_M = (6.0545, 12.363)
+# 搁架顶面 z = 盘子原底 z 0.5986 - gap 0.0005；盘子质心 z = 顶面 + 半厚。
+RACK_TOP_Z_M = 0.5981
+# 源示范里盘子起点质心（f=3800 探针实测，洗碗机内原位）；源 npz 的 object_pose 全零，
+# random 模式构造增量剖面必须以这个真实起点为基准，不能用全零数组。
+SOURCE_START_POS = (6.0528, 12.2900, 0.6070)
+# 落点台面 countertop_tpuwys_5 实测 AABB：xy ∈ [5.061,5.639] x [10.142,11.057]，top_z=0.9196。
+COUNTERTOP_XY = ((5.061, 10.142), (5.639, 11.057))
+COUNTERTOP_TOP_Z_M = 0.9196
+# 整张台面可用区：扣 5 cm 边距 + 盘半宽后约 0.31 x 0.65 m，不设死圈。
+PLACE_EDGE_MARGIN_M = 0.05
+DEFAULT_RANDOM_COUNT = 20
+DEFAULT_PICK_YAW_DEG = 0.0
+PICK_SETTLE_STEPS = 30
+PICK_TILT_PASS_DEG = 10.0
 
 PLACE_DIRECTIONS: tuple[tuple[str, tuple[float, float, float]], ...] = (
     ("near", (0.0, -0.15, 0.0)),
@@ -206,10 +244,18 @@ def _object_z(obj: Any) -> float:
     return float(np.asarray(obj.get_position(), dtype=np.float64).reshape(-1)[2])
 
 
-def install_rack(og: Any, env: Any, plate: Any) -> dict[str, Any]:
+def install_rack(
+    og: Any, env: Any, plate: Any,
+    *, scale_xy: Sequence[float] | None = None,
+    center_xy: Sequence[float] | None = None,
+) -> dict[str, Any]:
     """在盘底下方贴 1 cm 静态薄搁架，恢复 R05 内部支撑面。
 
-    输入: og: 仿真句柄；env: 环境；plate: 被托举的盘子对象。
+    输入:
+      · og: 仿真句柄；env: 环境；plate: 被托举的盘子对象。
+      · scale_xy: 可选搁架 xy 尺寸；None 用 suite 的 0.22x0.22（逐位兼容）。
+        random 模式传铺满腔体的实测尺寸，保证腔内任意起点都有支撑。
+      · center_xy: 可选搁架中心 xy；None 用盘子当前中心。
     输出: 搁架几何描述字典（世界位姿、尺寸、盘底高度）。
     失败行为: 盘子包围盒不可读时异常原样抛出。
     """
@@ -220,13 +266,17 @@ def install_rack(og: Any, env: Any, plate: Any) -> dict[str, Any]:
         raise ValueError("盘子包围盒不可读，无法定位搁架")
     low, _high = box
     plate_min_z = float(low[2])
-    center = np.asarray(plate.get_position(), dtype=np.float64).reshape(-1)[:2]
+    plate_center = np.asarray(plate.get_position(), dtype=np.float64).reshape(-1)[:2]
+    center = (np.asarray(center_xy, dtype=np.float64).reshape(-1)[:2]
+              if center_xy is not None else plate_center)
+    scale_xy_pair = (tuple(float(v) for v in scale_xy)
+                     if scale_xy is not None else RACK_XY_M)
     top_z = plate_min_z - RACK_GAP_M
     half = RACK_THICKNESS_M / 2.0
     rack = PrimitiveObject(
         name=RACK_NAME,
         primitive_type="Cube",
-        scale=[RACK_XY_M[0], RACK_XY_M[1], RACK_THICKNESS_M],
+        scale=[scale_xy_pair[0], scale_xy_pair[1], RACK_THICKNESS_M],
         fixed_base=True,
         visual_only=False,
     )
@@ -238,7 +288,7 @@ def install_rack(og: Any, env: Any, plate: Any) -> dict[str, Any]:
     )
     return {
         "name": RACK_NAME,
-        "scale_m": [RACK_XY_M[0], RACK_XY_M[1], RACK_THICKNESS_M],
+        "scale_m": [scale_xy_pair[0], scale_xy_pair[1], RACK_THICKNESS_M],
         "center_xy": [float(center[0]), float(center[1])],
         "top_z": float(top_z),
         "plate_min_z": float(plate_min_z),
@@ -355,6 +405,94 @@ def fit_place_delta(
         delta, reference_xy, low_xy, high_xy, keep_margin_m=keep_margin_m)
 
 
+# ------------------------------------------------------------------ random 模式纯几何辅助
+
+# 离线自检用的近似几何（与探针实测同形，避免 --dry-run 依赖仿真场景）。
+DRY_RUN_CAVITY_SURFACE = SurfaceRegion(
+    RACK_NAME, DISHWASHER_CAVITY_XY[0], DISHWASHER_CAVITY_XY[1], RACK_TOP_Z_M,
+    margin_m=0.0)
+DRY_RUN_COUNTER_SURFACE = SurfaceRegion(
+    COUNTER_NAME, COUNTERTOP_XY[0], COUNTERTOP_XY[1], COUNTERTOP_TOP_Z_M,
+    margin_m=PLACE_EDGE_MARGIN_M)
+DRY_RUN_SOURCE_START_XY = (6.0528, 12.2900)
+
+
+def build_r05_random_sampling_specs(
+    *,
+    cavity_surface: SurfaceRegion | None = None,
+    counter_surface: SurfaceRegion | None = None,
+    keep_out_boxes: Sequence[Any] = (),
+) -> dict[str, Any]:
+    """装配 R05 连续随机初始化的两项规格（起点洗碗机腔内 + 落点整张台面）。
+
+    底盘不随机：调用方对每条样本强制 ``base_delta=(0,0,0)``，不构造 base 规格。
+    起点在洗碗机 base_link 腔体内扣盘半宽均匀采样，required_supports 必含薄搁架；
+    落点在 countertop_tpuwys_5 整张台面扣盘半宽+边距采样，不设 max_shift_m 死圈。
+    输入: cavity_surface/counter_surface 为实测顶面区域；None 用探针常量构造。
+        keep_out_boxes 为台面上需避开的物体二维 AABB。
+    输出: ``{"pick": ObjectSamplingSpec, "place": ObjectSamplingSpec}``。
+    失败行为: 区间退化时由采样层抛 ``RuntimeError``。
+    """
+    cavity = cavity_surface or DRY_RUN_CAVITY_SURFACE
+    counter = counter_surface or DRY_RUN_COUNTER_SURFACE
+    # 三维半宽：第三维半高使 proposal.pick_z = 顶面 z + 半厚，盘子质心落在搁架上不嵌入。
+    half = (PLATE_HALF_XY_M[0], PLATE_HALF_XY_M[1], PLATE_HALF_Z_M)
+    pick_spec = ObjectSamplingSpec(
+        name=PLATE_NAME,
+        surfaces=(cavity,),
+        half_xy=half,
+        yaw_range_deg=(0.0, 0.0),
+        reference_xy=DRY_RUN_SOURCE_START_XY,
+        required_supports=(RACK_NAME,),
+    )
+    place_spec = ObjectSamplingSpec(
+        name=f"{COUNTER_NAME}_place",
+        surfaces=(counter,),
+        half_xy=half,
+        yaw_range_deg=(0.0, 0.0),
+        keep_out_boxes=tuple(keep_out_boxes),
+        required_supports=(COUNTER_NAME,),
+    )
+    return {"pick": pick_spec, "place": place_spec}
+
+
+def _dry_run_random_proposals(*, seed: int = 0, count: int = DEFAULT_RANDOM_COUNT) -> list[Any]:
+    """纯离线生成随机样本（不建仿真），供 ``--mode random --dry-run`` 自检覆盖大范围。"""
+    specs = build_r05_random_sampling_specs()
+    # base_spec=None：采样器产出 base_delta 恒为 (0,0,0)，底盘不随机。
+    return sample_random_init_suite(
+        np.random.default_rng(int(seed)), count=int(count),
+        pick_spec=specs["pick"], place_spec=specs["place"],
+        place_reference_xy=SOURCE_LANDING_XY, base_spec=None,
+        tag_prefix="rand",
+    )
+
+
+def _candidate_targets_with_pick(
+    source: DecodedSourcePath, candidate_pick_pose: np.ndarray,
+    place_delta: Sequence[float],
+) -> np.ndarray:
+    """按“新起点位姿 + 落点偏移”构造双臂世界目标。
+
+    r05 源路径 object_pose 全零（C2 导出缺陷），不能用 ``source.object_pose[0]`` 作起点基准；
+    改用 settle 后的真实盘子位姿 ``candidate_pick_pose`` 作为 build_delta_profile 起点。
+    """
+    from wbog.core.geometry.end_effector_targets import (
+        build_candidate_targets, build_delta_profile,
+    )
+
+    if source.grasp_step is None:
+        raise ValueError("源路径缺少抓取步，无法构造增量剖面")
+    delta_place = np.asarray(place_delta, dtype=np.float64).reshape(-1)[:3]
+    # 源 object_pose 全零：用探针实测的真实起点质心作基准，抓取段平移量 = 新起点 - 源起点。
+    source_start_pose = np.eye(4, dtype=np.float64)
+    source_start_pose[:3, 3] = np.asarray(SOURCE_START_POS, dtype=np.float64)
+    transforms, _ = build_delta_profile(
+        source_start_pose, candidate_pick_pose, int(source.grasp_step),
+        source.release_step, len(source.actions), place_delta=delta_place)
+    return build_candidate_targets(np.asarray(source.targets, dtype=np.float64), transforms)
+
+
 def run_suite(
     suite: Sequence[Perturbation],
     *,
@@ -366,16 +504,36 @@ def run_suite(
     record_sim_states: bool = False,
     resume: bool = False,
     dry_run: bool = False,
+    mode: str = "suite",
+    count: int = DEFAULT_RANDOM_COUNT,
+    seed: int = 0,
 ) -> dict[str, Any]:
     """在 L3 场景里逐条执行扰动方案并落盘每轨 ``record.json``。
 
     输入: suite: 扰动套件；out_dir: 本批输出目录；recording/source_npz/qp_config 为资产路径；
         active_arm: 活动臂；resume: 为真时跳过已有完整 ``record.json`` 的轨（断点续跑）；
-        dry_run 为真时只回放方案不建仿真。
+        dry_run 为真时只回放方案不建仿真；mode 取 suite（默认，逐位兼容）或 random；
+        count/seed 仅 random 模式生效（20 轨大范围随机起点/落点，底盘不随机）。
     输出: 含搁架检查、障碍摘要与逐轨结果的汇总字典。
     失败行为: 资产缺失或臂名非法时抛 ``FileNotFoundError`` / ``ValueError``。
     """
+    if str(mode) not in ("suite", "random"):
+        raise ValueError("mode 只能是 suite 或 random")
     if dry_run:
+        if str(mode) == "random":
+            proposals = _dry_run_random_proposals(seed=seed, count=count)
+            random_block = {
+                "count": int(count), "seed": int(seed),
+                "samples": [item.summary() for item in proposals],
+            }
+            return {
+                "mode": "random", "dry_run": True,
+                "random": random_block,
+                # 顶层镜像字段保留，便于与 r06 dry-run 口径一致地读 samples。
+                "count": int(count), "seed": int(seed),
+                "samples": random_block["samples"],
+                "tracks": [],
+            }
         return {"dry_run": True, "tracks": [item.summary() for item in suite]}
     if str(active_arm) not in ("left", "right"):
         raise ValueError("active_arm 只能是 left 或 right")
@@ -398,7 +556,14 @@ def run_suite(
         summary["state_load"] = load_info
         clean_state = session.og.sim.dump_state(serialized=False)
         plate = scene_object_by_name(env, PLATE_NAME)
-        rack = install_rack(session.og, env, plate)
+        if str(mode) == "random":
+            # 随机起点铺满洗碗机腔体：搁架口径放大到实测腔体尺寸并居中，
+            # 保证腔内任意起点都有支撑面（suite 模式仍用 0.22x0.22 原位）。
+            rack = install_rack(
+                session.og, env, plate,
+                scale_xy=RACK_RANDOM_SCALE_XY_M, center_xy=RACK_RANDOM_CENTER_XY_M)
+        else:
+            rack = install_rack(session.og, env, plate)
         rack_check = check_rack(session.og, plate)
         summary["rack"] = {**rack, "check": rack_check}
         if not rack_check["passed"]:
@@ -426,67 +591,153 @@ def run_suite(
             record_sim_states=record_sim_states)
         summary["obstacles"] = obstacles
         summary_path = os.path.join(out_dir, "r05_suite.json")
-        for item in suite:
-            track_dir = os.path.join(out_dir, item.tag)
-            if resume and is_completed_track_dir(
-                    track_dir, require_sim_states=record_sim_states):
-                # 断点续跑：已有完整记录就不再花物理仿真时间，直接回填并标记来源。
-                existing = read_json(os.path.join(track_dir, "record.json"))
-                record = dict(existing) if isinstance(existing, dict) else {}
-                record["resumed"] = True
-                # 早期落盘的 record 没有 ``initial_state_legal``，汇总端会把它当「未知」；
-                # 基座扰动的 ``passed`` 就是同一事实，就地回填以免历史轨被静默当合法。
-                if "initial_state_legal" not in record:
-                    base = record.get("base_init")
-                    if isinstance(base, dict) and isinstance(base.get("passed"), bool):
-                        record["initial_state_legal"] = bool(base["passed"])
+
+        if str(mode) == "random":
+            # ---- 连续随机模式：起点洗碗机腔内 + 落点整张台面，底盘不随机 ----
+            cavity = SurfaceRegion(
+                RACK_NAME, DISHWASHER_CAVITY_XY[0], DISHWASHER_CAVITY_XY[1],
+                RACK_TOP_Z_M, margin_m=0.0)
+            counter = SurfaceRegion(
+                COUNTER_NAME, COUNTERTOP_XY[0], COUNTERTOP_XY[1],
+                COUNTERTOP_TOP_Z_M, margin_m=PLACE_EDGE_MARGIN_M)
+            specs = build_r05_random_sampling_specs(
+                cavity_surface=cavity, counter_surface=counter)
+            proposals = sample_random_init_suite(
+                np.random.default_rng(int(seed)), count=int(count),
+                pick_spec=specs["pick"], place_spec=specs["place"],
+                place_reference_xy=reference_xy, base_spec=None,
+                tag_prefix="rand",
+            )
+            summary["random"] = {
+                "count": int(count), "seed": int(seed),
+                "samples": [item.summary() for item in proposals],
+            }
+            for proposal in proposals:
+                tag = proposal.tag
+                track_dir = os.path.join(out_dir, tag)
+                rec_path = os.path.join(track_dir, "record.json")
+                if resume and is_completed_track_dir(
+                        track_dir, require_sim_states=record_sim_states):
+                    cached = read_json(rec_path)
+                    cached["resumed"] = True
+                    summary["tracks"].append(cached)
+                    write_json(summary_path, summary)
+                    continue
+                os.makedirs(track_dir, exist_ok=True)
+                session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
+                plate_orn = to_numpy(plate.get_orientation())
+                target_orn = rotated_yaw_quaternion_xyzw(
+                    float(proposal.pick_yaw_deg), plate_orn)
+                settle = settle_object_pose(
+                    session.og, env, plate,
+                    np.array([float(proposal.pick_xy[0]), float(proposal.pick_xy[1]),
+                              float(proposal.pick_z)], dtype=np.float64),
+                    target_orn,
+                    settle_steps=PICK_SETTLE_STEPS,
+                    allowed_supports=(COUNTER_NAME, RACK_NAME, DISHWASHER_NAME),
+                    required_supports=tuple(proposal.required_supports),
+                    max_tilt_deg=PICK_TILT_PASS_DEG,
+                    max_slide_m=0.05,
+                )
+                record: dict[str, Any] = {
+                    "tag": tag, "track": proposal.summary(),
+                    "pick_init": {k: v for k, v in settle.items() if k != "pose"},
+                    "base_delta_xy_yaw": list(proposal.base_delta_xy_yaw),
+                    "initial_state_legal": bool(settle.get("passed", False)),
+                }
+                if not record["initial_state_legal"]:
+                    record.update(status="INITIAL_STATE_ILLEGAL", wbc=None)
+                    write_json(rec_path, record)
+                    summary["tracks"].append(record)
+                    write_json(summary_path, summary)
+                    continue
+                applied_delta, scale = fit_place_delta(
+                    proposal.place_delta_m, reference_xy,
+                    counter_low, counter_high)
+                record["place_delta_requested_m"] = [float(v) for v in proposal.place_delta_m]
+                record["place_delta_applied_m"] = applied_delta.tolist()
+                record["place_delta_scale"] = float(scale)
+                record["reference_object_xy"] = [float(v) for v in reference_xy]
+                targets = _candidate_targets_with_pick(
+                    source, settle["pose"], applied_delta)
+                goal_xy = np.asarray([reference_xy[0], reference_xy[1], goal_z]) + applied_delta
+                record["goal_object_pos"] = goal_xy.tolist()
+                record["place_target_margin_m"] = place_target_margin(env, goal_xy[:2])
+                record["wbc"] = run_controller_trajectory(
+                    env, runtime, source, targets, track_dir, PLATE_NAME, COUNTER_NAME,
+                    None, execution_config=execution)
+                wbc = record["wbc"]
+                if wbc.get("final_object_pos") is not None:
+                    final_pos = np.asarray(wbc["final_object_pos"], dtype=np.float64)
+                    record["final_error_vs_goal_m"] = float(np.linalg.norm(final_pos - goal_xy))
+                    record["final_xy_error_vs_goal_m"] = float(
+                        np.linalg.norm(final_pos[:2] - goal_xy[:2]))
+                record["status"] = "EXECUTED"
+                write_json(rec_path, record)
                 summary["tracks"].append(record)
                 write_json(summary_path, summary)
-                continue
-            os.makedirs(track_dir, exist_ok=True)
-            session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
-            base_init = apply_base_perturbation(runtime, source, item.base_delta_xy_yaw)
-            record: dict[str, Any] = {"track": item.summary(), "base_init": base_init}
-            if not base_init["passed"]:
-                # 基座扰动后机器人自身不稳：本轨没有执行，初态明确不合法（汇总端据此判 failed）。
-                record.update(status="BASE_INIT_UNSTABLE", wbc=None, initial_state_legal=False)
+        else:
+            for item in suite:
+                track_dir = os.path.join(out_dir, item.tag)
+                if resume and is_completed_track_dir(
+                        track_dir, require_sim_states=record_sim_states):
+                    # 断点续跑：已有完整记录就不再花物理仿真时间，直接回填并标记来源。
+                    existing = read_json(os.path.join(track_dir, "record.json"))
+                    record = dict(existing) if isinstance(existing, dict) else {}
+                    record["resumed"] = True
+                    # 早期落盘的 record 没有 ``initial_state_legal``，汇总端会把它当「未知」；
+                    # 基座扰动的 ``passed`` 就是同一事实，就地回填以免历史轨被静默当合法。
+                    if "initial_state_legal" not in record:
+                        base = record.get("base_init")
+                        if isinstance(base, dict) and isinstance(base.get("passed"), bool):
+                            record["initial_state_legal"] = bool(base["passed"])
+                    summary["tracks"].append(record)
+                    write_json(summary_path, summary)
+                    continue
+                os.makedirs(track_dir, exist_ok=True)
+                session.og.sim.load_state(copy.deepcopy(clean_state), serialized=False)
+                base_init = apply_base_perturbation(runtime, source, item.base_delta_xy_yaw)
+                record: dict[str, Any] = {"track": item.summary(), "base_init": base_init}
+                if not base_init["passed"]:
+                    # 基座扰动后机器人自身不稳：本轨没有执行，初态明确不合法（汇总端据此判 failed）。
+                    record.update(status="BASE_INIT_UNSTABLE", wbc=None, initial_state_legal=False)
+                    write_json(os.path.join(track_dir, "record.json"), record)
+                    summary["tracks"].append(record)
+                    write_json(summary_path, summary)
+                    continue
+                record["initial_state_legal"] = True
+                applied_delta, scale = fit_place_delta(
+                    item.place_delta_m, reference_xy, counter_low, counter_high)
+                record["place_delta_requested_m"] = [float(v) for v in item.place_delta_m]
+                record["place_delta_applied_m"] = applied_delta.tolist()
+                record["place_delta_scale"] = float(scale)
+                record["reference_object_xy"] = [float(v) for v in reference_xy]
+                targets = candidate_targets(source, applied_delta)
+                goal_xy = np.asarray([reference_xy[0], reference_xy[1], goal_z]) + applied_delta
+                record["goal_object_pos"] = goal_xy.tolist()
+                record["place_target_margin_m"] = place_target_margin(env, goal_xy[:2])
+                # base_only 组的意图就是“不挪落点”，零增量合法；只有请求了偏移却收成零才算无空间。
+                requested = float(np.linalg.norm(np.asarray(item.place_delta_m, dtype=np.float64)[:2]))
+                if requested > 1e-6 and float(np.linalg.norm(applied_delta[:2])) <= 1e-6:
+                    record.update(status="NO_ROOM_FOR_PLACE_DELTA", wbc=None)
+                    write_json(os.path.join(track_dir, "record.json"), record)
+                    summary["tracks"].append(record)
+                    write_json(summary_path, summary)
+                    continue
+                record["wbc"] = run_controller_trajectory(
+                    env, runtime, source, targets, track_dir, PLATE_NAME, COUNTER_NAME,
+                    None, execution_config=execution)
+                wbc = record["wbc"]
+                if wbc.get("final_object_pos") is not None:
+                    final_pos = np.asarray(wbc["final_object_pos"], dtype=np.float64)
+                    record["final_error_vs_goal_m"] = float(np.linalg.norm(final_pos - goal_xy))
+                    record["final_xy_error_vs_goal_m"] = float(
+                        np.linalg.norm(final_pos[:2] - goal_xy[:2]))
+                record["status"] = "EXECUTED"
                 write_json(os.path.join(track_dir, "record.json"), record)
                 summary["tracks"].append(record)
+                # 每完成一轨就刷新汇总：进程被杀时已跑的轨不会丢。
                 write_json(summary_path, summary)
-                continue
-            record["initial_state_legal"] = True
-            applied_delta, scale = fit_place_delta(
-                item.place_delta_m, reference_xy, counter_low, counter_high)
-            record["place_delta_requested_m"] = [float(v) for v in item.place_delta_m]
-            record["place_delta_applied_m"] = applied_delta.tolist()
-            record["place_delta_scale"] = float(scale)
-            record["reference_object_xy"] = [float(v) for v in reference_xy]
-            targets = candidate_targets(source, applied_delta)
-            goal_xy = np.asarray([reference_xy[0], reference_xy[1], goal_z]) + applied_delta
-            record["goal_object_pos"] = goal_xy.tolist()
-            record["place_target_margin_m"] = place_target_margin(env, goal_xy[:2])
-            # base_only 组的意图就是“不挪落点”，零增量合法；只有请求了偏移却收成零才算无空间。
-            requested = float(np.linalg.norm(np.asarray(item.place_delta_m, dtype=np.float64)[:2]))
-            if requested > 1e-6 and float(np.linalg.norm(applied_delta[:2])) <= 1e-6:
-                record.update(status="NO_ROOM_FOR_PLACE_DELTA", wbc=None)
-                write_json(os.path.join(track_dir, "record.json"), record)
-                summary["tracks"].append(record)
-                write_json(summary_path, summary)
-                continue
-            record["wbc"] = run_controller_trajectory(
-                env, runtime, source, targets, track_dir, PLATE_NAME, COUNTER_NAME,
-                None, execution_config=execution)
-            wbc = record["wbc"]
-            if wbc.get("final_object_pos") is not None:
-                final_pos = np.asarray(wbc["final_object_pos"], dtype=np.float64)
-                record["final_error_vs_goal_m"] = float(np.linalg.norm(final_pos - goal_xy))
-                record["final_xy_error_vs_goal_m"] = float(
-                    np.linalg.norm(final_pos[:2] - goal_xy[:2]))
-            record["status"] = "EXECUTED"
-            write_json(os.path.join(track_dir, "record.json"), record)
-            summary["tracks"].append(record)
-            # 每完成一轨就刷新汇总：进程被杀时已跑的轨不会丢。
-            write_json(summary_path, summary)
     write_json(os.path.join(out_dir, "r05_suite.json"), summary)
     return summary
 
@@ -532,7 +783,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", default="outputs/runs/r05_suite", help="输出目录")
     parser.add_argument("--tags", default=None, help="逗号分隔的扰动标签")
     parser.add_argument("--all", action="store_true", help="执行整套 12 条")
-    parser.add_argument("--seed", type=int, default=0, help="扰动套件随机种子")
+    parser.add_argument("--mode", choices=("suite", "random"), default="suite",
+                        help="suite=原 12 条组合扰动（默认，逐位兼容）；random=连续随机初态")
+    parser.add_argument("--count", type=int, default=DEFAULT_RANDOM_COUNT,
+                        help="random 模式的轨数（默认 20）")
+    parser.add_argument("--seed", type=int, default=0, help="扰动套件/随机采样种子")
     parser.add_argument("--recording", default=DEFAULT_RECORDING, help="L3 录制文件")
     parser.add_argument("--source-npz", default=DEFAULT_SOURCE_NPZ, help="源路径 npz")
     parser.add_argument("--qp-config", default=DEFAULT_QP_CONFIG, help="QP 配置文件")
@@ -556,6 +811,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     # argv 为 None 时必须让 argparse 自己读 sys.argv[1:]，否则 python -m 调用会静默丢参。
     args, unknown = build_parser().parse_known_args(None if argv is None else list(argv))
     warn_unknown_arguments(unknown, task_id="r05_dishwasher")
+    count = int(args.count)
+    if str(args.mode) == "random" and count < 1:
+        raise SystemExit("--count 必须 >= 1")
     suite = build_r05_perturbation_suite(args.seed)
     if args.tags:
         wanted = [tag.strip() for tag in str(args.tags).split(",") if tag.strip()]
@@ -568,8 +826,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         suite, out_dir=args.out, recording=args.recording, source_npz=args.source_npz,
         qp_config=args.qp_config, active_arm=args.active_arm,
         record_sim_states=bool(args.record_sim_states), resume=bool(args.resume),
-        dry_run=args.dry_run)
-    print(json.dumps({"out": args.out, "tracks": len(result["tracks"]),
+        dry_run=args.dry_run, mode=args.mode, count=count, seed=args.seed)
+    print(json.dumps({"out": args.out, "mode": args.mode,
+                      "tracks": len(result["tracks"]),
+                      "random_count": (
+                          None if "random" not in result else result["random"]["count"]),
                       "dry_run": bool(result.get("dry_run"))}, ensure_ascii=False))
     return 0
 

@@ -494,6 +494,21 @@ def render_candidates(
                                  or getattr(session.robot, "_sensors", None)
                                  or getattr(session.env, "sensors", None) or {})
                 bindings = resolve_triview_sensor_bindings(robot_sensors, views)
+            # 场景序列化维度：回放状态可能比本会话多出尾部物体（录制时装了会话里没有的
+            # 支撑体，state_size 因此更长）。尾部多出的值属于新增物体，截到场景长度即恢复
+            # 本体状态；会话不提供 dump_state 或长度不可测时按 0 处理（表示不截断）。
+            scene_state_len = 0
+            dump_state = getattr(session.og.sim, "dump_state", None)
+            if callable(dump_state):
+                try:
+                    probe_state = dump_state(serialized=True)
+                    if hasattr(probe_state, "detach"):
+                        probe_state = probe_state.detach().cpu().numpy()
+                    scene_state_len = int(
+                        np.asarray(probe_state, dtype=np.float32).reshape(-1).size)
+                except Exception:  # noqa: BLE001 - 长度探测失败不阻断渲染
+                    scene_state_len = 0
+            manifest["scene_state_len"] = scene_state_len
             flush_render_pipeline(session.og, passes=2)
             # 分视角多遍：先查出每条标签已写出的视角，只补渲染缺失的那几路。
             exported_views = discover_episode_views(out_path) if args.resume else {}
@@ -524,6 +539,8 @@ def render_candidates(
                     residual_black_frames = 0
                     for position, index in enumerate(indices):
                         flat = states[index][:int(sizes[index])]
+                        if scene_state_len > 0 and flat.size > scene_state_len:
+                            flat = flat[:scene_state_len]
                         session.og.sim.load_state(
                             session.torch.tensor(flat.tolist(), dtype=session.torch.float32),
                             serialized=True)
