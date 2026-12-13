@@ -225,30 +225,14 @@ class FastStateLayout:
     plans: tuple[FastStatePlan, ...]
 
 
-def _registry_children(node: Any) -> list[Any]:
-    """返回注册表的直接子项；兼容 ``objects`` / ``registry`` 两种属性名。
-
-    输入: node: 注册表对象。
-    输出: 子项列表（无子项时为空列表）。
-    失败行为: 属性访问抛错时原样抛出。
-    """
-    for attr in ("objects", "registry"):
-        value = getattr(node, attr, None)
-        if value is not None:
-            return list(value)
-    return []
-
-
 def _is_sub_registry(node: Any) -> bool:
-    """判断子项是否是嵌套注册表（而不是实体）：实体有 ``deserialize``，注册表没有。
+    """判断注册表子项是嵌套注册表而不是实体：只有 ``Registry`` 暴露 ``objects`` 与 ``hash_key``。
 
     输入: node: 注册表内的一个子项。
-    输出: True 表示应递归展开。
-    失败行为: 属性访问抛错时原样抛出。
+    输出: True 表示应递归展开成更多叶子。
+    失败行为: 本函数只读属性，不抛异常。
     """
-    if hasattr(node, "deserialize"):
-        return False
-    return hasattr(node, "objects") or hasattr(node, "registry")
+    return hasattr(node, "objects") and hasattr(node, "hash_key")
 
 
 class FlatStateFastInjector:
@@ -297,17 +281,29 @@ class FlatStateFastInjector:
 
     # ---------------------------------------------------------------- 布局
     def _walk(self, node: Any, flat: Any, off: int, plans: list[FastStatePlan]) -> int:
-        """递归走一遍注册表树，收集活动对象的切片下标并返回消耗的长度。"""
+        """递归走一遍注册表树，收集活动对象的切片下标并返回消耗的长度。
+
+        算法与依据:
+          · ``Registry.serialize`` 写的是 ``条目数(1)`` + 每个被 dump 到的条目
+            ``hash_key(1) + 状态``，条目集合由 ``_dump_filter`` 决定，可能少于
+            ``registry.objects``，所以只能按 ``hash_key`` 回查对象，不能按位置对齐；
+          · 场景注册表本身的 ``system_registry`` / ``object_registry`` 也是注册表，
+            用 ``objects`` + ``hash_key`` 两个属性把实体与子注册表分开。
+        输入: node: 当前注册表；flat: 扁平状态；off: 当前位置；plans: 收集器。
+        输出: 走完子项后的新偏移。
+        失败行为: hash 回查不到对象或状态长度不足时抛 ``ValueError``。
+        """
         import torch
 
         n_entries = int(flat[off])
         off += 1
-        children = _registry_children(node)
-        if n_entries != len(children):
-            raise ValueError(f"注册表条目数不一致：{n_entries} vs {len(children)}")
-        for child in children:
-            off += 1  # hash_key 槽
-            if _is_sub_registry(child):  # 复合注册表（system_registry / object_registry）
+        for _ in range(n_entries):
+            hash_value = int(round(float(flat[off])))
+            off += 1
+            child = node(node.hash_key, hash_value)
+            if child is None:
+                raise ValueError(f"注册表 {getattr(node, 'name', '?')!r} 找不到 hash={hash_value}")
+            if _is_sub_registry(child):
                 off = self._walk(child, flat, off, plans)
                 continue
             _state, used = child.deserialize(torch.as_tensor(flat[off:], dtype=torch.float32))
@@ -385,12 +381,22 @@ class FlatStateFastInjector:
         if layout is None:
             self.fallbacks += 1
             return False
+        self.reason = ""
+        self.reason_detail = ""
         device = self._og.sim.device
         try:
             for plan in layout.plans:
                 obj = self._objects.get(plan.name)
                 if obj is None:
-                    raise ValueError(f"对象 {plan.name!r} 不在场景内")
+                    self.reason = "layout_mismatch"
+                    self.reason_detail = f"对象 {plan.name!r} 不在场景内"
+                    raise ValueError(self.reason_detail)
+                if int(getattr(obj, "n_joints", 0) or 0) != len(plan.joint_pos):
+                    self.reason = "layout_mismatch"
+                    self.reason_detail = (f"{plan.name!r} 关节数 "
+                                          f"{int(getattr(obj, 'n_joints', 0) or 0)} "
+                                          f"与布局 {len(plan.joint_pos)} 不符")
+                    raise ValueError(self.reason_detail)
                 obj.root_link.set_position_orientation(
                     position=torch.tensor([float(array[i]) for i in plan.pos],
                                           dtype=torch.float32, device=device),
@@ -403,8 +409,9 @@ class FlatStateFastInjector:
                     obj.set_joint_velocities(torch.zeros_like(positions))
                 obj.wake()
         except Exception as exc:  # noqa: BLE001 - 单帧写入失败即整体回落
-            self.reason = "write_error"
-            self.reason_detail = f"{type(exc).__name__}: {exc}"
+            if not self.reason:
+                self.reason = "write_error"
+                self.reason_detail = f"{type(exc).__name__}: {exc}"
             self.fallbacks += 1
             return False
         if self._sync:

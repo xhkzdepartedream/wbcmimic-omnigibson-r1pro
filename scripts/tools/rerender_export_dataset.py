@@ -509,6 +509,7 @@ def render_candidates(
     args: argparse.Namespace,
     selected: Sequence[dict[str, Any]],
     skipped: Sequence[dict[str, Any]],
+    offline_render: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """在仿真会话里逐轨回放状态流、重渲染并存盘，返回清单内容。
 
@@ -612,7 +613,9 @@ def render_candidates(
         substitute_missing_classes=substitute,
         robot_obs_modalities=["rgb"],
         robot_sensor_resolution=(int(args.width), int(args.height)))
-    manifest["offline_render"] = enable_offline_render_defaults()
+    manifest["offline_render"] = (
+        dict(offline_render) if offline_render is not None
+        else enable_offline_render_defaults())
     session = create_omnigibson_session(config)
     try:
         with safe_simulation_shutdown(session.og):
@@ -842,6 +845,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     输出: 进程退出码（0 成功；2 参数错误；1 有候选全部失败）。
     失败行为: 参数错误由 argparse 抛 ``SystemExit``；预算超限抛 ``RenderBudgetError``。
     """
+    # 无头与 viewer 开关必须在任何 omnigibson 导入之前落定，否则 Headless 永远读到旧值。
+    offline_render = enable_offline_render_defaults()
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.stride < 1:
@@ -872,7 +877,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"dry_run": False, "selected": [], "skipped": skipped},
                          ensure_ascii=False, indent=2))
         return 0
-    manifest = render_candidates(args, selected, skipped)
+    manifest = render_candidates(args, selected, skipped, offline_render)
     print(json.dumps({
         "out_hdf5": manifest["out_hdf5"],
         "episodes": len(manifest["episodes"]),
