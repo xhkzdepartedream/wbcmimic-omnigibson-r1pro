@@ -150,11 +150,15 @@ class FlatStateFastInjectorLayoutTest(unittest.TestCase):
         plans = {plan.name: plan for plan in layout.plans}
         carton_pos = SCENE_BLOCK + 2  # 注册表条目数 + 首个 hash 槽
         robot_pos = carton_pos + carton.state_width
-        self.assertEqual(plans["carton"].pos, carton_pos)
-        self.assertEqual(plans["carton"].ori, carton_pos + 3)
+        self.assertEqual(tuple(plans["carton"].pos),
+                         (carton_pos, carton_pos + 1, carton_pos + 2))
+        self.assertEqual(tuple(plans["carton"].ori),
+                         tuple(carton_pos + 3 + offset for offset in range(4)))
         self.assertEqual(tuple(plans["carton"].joint_pos), (carton_pos + 7, carton_pos + 8))
-        self.assertEqual(plans["robot"].pos, robot_pos)
-        self.assertEqual(plans["robot"].ori, robot_pos + 3)
+        self.assertEqual(tuple(plans["robot"].pos),
+                         (robot_pos, robot_pos + 1, robot_pos + 2))
+        self.assertEqual(tuple(plans["robot"].ori),
+                         tuple(robot_pos + 3 + offset for offset in range(4)))
         self.assertEqual(tuple(plans["robot"].joint_pos),
                          (robot_pos + 7, robot_pos + 8, robot_pos + 9))
         self.assertEqual(layout.width, len(flat))
@@ -271,7 +275,7 @@ class FlatStateFastInjectorWriteTest(unittest.TestCase):
         """对象关节数与布局不符时回退，避免静默写错后续对象。"""
         injector, carton, og, flat = self._injector()
         self.assertTrue(injector.inject(flat))
-        carton.n_joints = 1
+        carton.n_joints = 2
 
         self.assertFalse(injector.inject(
             _flat([0] * SCENE_BLOCK,
