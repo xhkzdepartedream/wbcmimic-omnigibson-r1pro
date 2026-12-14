@@ -362,5 +362,39 @@ class DecodeSectionTests(unittest.TestCase):
         self.assertLessEqual(result["base_yaw_step_max_deg"], 180.0)
 
 
+class CompactionSectionTests(unittest.TestCase):
+    """`_measure_compaction` 按控制器契约识别速度通道并保活恒速段。"""
+
+    def test_base_velocity_preserved_from_controller_meta(self):
+        actions = np.zeros((100, 6))
+        actions[30:60, 1] = 0.35  # 恒定底盘速度（列由 events['base_columns'] 指定）
+        meta = type("FakeMeta", (), {
+            "frames": 100,
+            "config": {"robots": [{"controller_config": {
+                "base": {"motor_type": "velocity"},
+                "arm": {"motor_type": "position"},
+            }}]},
+        })()
+        events = {"base_columns": [0, 1, 2], "gripper_columns": {}}
+        comp = PROBE._measure_compaction(actions, 0, 99, events, meta)
+        self.assertEqual(comp["stats"]["velocity_signals"], ["base"])
+        # 恒速段 30..60 全部保留（比不含 velocity 时 30 多帧更完整），零速段仍裁剪
+        self.assertLess(comp["compacted_frames"], 100)
+        self.assertGreaterEqual(comp["compacted_frames"], 35)
+
+    def test_position_only_group_not_treated_as_velocity(self):
+        actions = np.zeros((60, 4))
+        actions[20:40, 0] = 0.5
+        meta = type("FakeMeta", (), {
+            "frames": 60,
+            "config": {"robots": [{"controller_config": {
+                "base": {"motor_type": "position"},
+            }}]},
+        })()
+        events = {"base_columns": [0, 1], "gripper_columns": {}}
+        comp = PROBE._measure_compaction(actions, 0, 59, events, meta)
+        self.assertEqual(comp["stats"]["velocity_signals"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -59,6 +59,25 @@ def frame_deltas(signal: Any) -> np.ndarray:
     return np.r_[0.0, deltas].astype(np.float64)
 
 
+def frame_magnitudes(signal: Any) -> np.ndarray:
+    """计算逐帧信号幅值（展平取每帧各分量绝对值的最大值）。
+
+    算法与依据:
+      · 速度指令通道（如底盘线速度/偏航角速度）在恒速阶段相邻帧差接近零，
+        不能只靠 ``frame_deltas`` 判运动；按帧内最大绝对幅值可保活非零恒速段。
+    输入: signal: 形状 ``(N,)``/``(N, C)``/``(N, ...)`` 的逐帧数组。
+    输出: 形状 ``(N,)`` 的 float64 幅值数组。
+    失败行为: 输入非一维以上、含 NaN/无穷或帧数为 0 时抛 ``ValueError``。
+    """
+    array = np.asarray(signal, dtype=np.float64)
+    if array.ndim == 0 or array.shape[0] == 0:
+        raise ValueError("signal 至少需要一帧")
+    if not np.isfinite(array).all():
+        raise ValueError("signal 含 NaN 或无穷值")
+    flat = array.reshape(array.shape[0], -1)
+    return np.abs(flat).max(axis=-1).astype(np.float64)
+
+
 def _resolve_tol(motion_tol: Mapping[str, float] | float | None, name: str) -> float:
     """把逐信号或统一的运动容差解析成单个浮点容差。
 
@@ -201,6 +220,8 @@ def compact_trajectory(
     *,
     motion: Mapping[str, Any] | None = None,
     motion_tol: Mapping[str, float] | float | None = None,
+    velocity: Mapping[str, Any] | None = None,
+    velocity_tol: Mapping[str, float] | float | None = None,
     gripper: Any | None = None,
     gripper_dead_band: float = DEFAULT_GRIPPER_TOL,
     pin_indices: Iterable[int] = (),
@@ -215,6 +236,8 @@ def compact_trajectory(
     算法与依据:
       · 逐帧运动信号按 ``frame_deltas`` 判定活跃帧；一次位移跨相邻两帧，故两帧都算活跃，
         位移段首尾不被截掉。
+      · 可选速度信号按 ``frame_magnitudes`` 判定非零速度活跃帧；动作 ``t`` 推动状态 ``t→t+1``，
+        故同时保留 ``t`` 与 ``t+1``，保证恒速段及结束边界完整不被误裁。
       · 夹爪状态变化帧前后各保留 ``gripper_window`` 帧，``pin_indices`` 前后各保留 ``pin_window`` 帧，首末帧恒保留。
       · 仅当连续静止段长度达到 ``still_run_min`` 时才裁剪，每段只留首部 ``run_keep_head`` 与尾部 ``run_keep_tail`` 帧；
         段内已被夹爪/保护帧窗口覆盖的帧仍保留，因此事件零丢失。
@@ -222,6 +245,8 @@ def compact_trajectory(
       · frames: 原轨迹帧数。
       · motion: ``{信号名: 逐帧数组}``，任一信号在该帧有变化即视为活跃。
       · motion_tol: 统一容差或 ``{信号名: 容差}``；缺省按 ``DEFAULT_MOTION_TOL``。
+      · velocity: ``{速度信号名: 逐帧数组}``，任一速度幅值超过容差即视该步为活跃。
+      · velocity_tol: 统一速度容差或 ``{信号名: 容差}``；缺省按 ``DEFAULT_MOTION_TOL``。
       · gripper: 逐帧夹爪命令 ``(N,)`` 或 ``(N, k)``，``None`` 表示不参与。
       · gripper_dead_band: 夹爪电平判定的中间带半宽；电平翻转（闭↔开）帧才算状态变化。
       · pin_indices: 必须保留的帧号（如抓取帧、放盘帧）。
@@ -246,13 +271,32 @@ def compact_trajectory(
             raise ValueError(f"信号 {name} 帧数应为 {total}，收到 {deltas.shape[0]}")
         signals[str(name)] = deltas
 
+    velocity_signals: dict[str, np.ndarray] = {}
+    for name, signal in (velocity or {}).items():
+        magnitudes = frame_magnitudes(signal)
+        if magnitudes.shape[0] != total:
+            raise ValueError(f"速度信号 {name} 帧数应为 {total}，收到 {magnitudes.shape[0]}")
+        velocity_signals[str(name)] = magnitudes
+
     active = np.zeros(total, dtype=bool)
+    motion_active = np.zeros(total, dtype=bool)
     active_tol: dict[str, float] = {}
     for name, deltas in signals.items():
         tolerance = _resolve_tol(motion_tol, name)
         active_tol[name] = tolerance
         moving = deltas > tolerance
-        active |= moving | np.r_[moving[1:], False]
+        motion_active |= moving | np.r_[moving[1:], False]
+
+    vel_active = np.zeros(total, dtype=bool)
+    vel_tol: dict[str, float] = {}
+    for name, magnitudes in velocity_signals.items():
+        tolerance = _resolve_tol(velocity_tol, name)
+        vel_tol[name] = tolerance
+        moving = magnitudes > tolerance
+        # 动作 t 驱动状态 t→t+1：同时保活动作帧 t 与落地后状态帧 t+1。
+        vel_active |= moving | np.r_[False, moving[:-1]]
+
+    active = motion_active | vel_active
 
     keep_reason: dict[int, set[str]] = {}
 
@@ -264,7 +308,8 @@ def compact_trajectory(
                 keep_reason.setdefault(frame_index, set()).add(reason)
 
     mark((0, total - 1), "boundary")
-    mark(np.flatnonzero(active), "motion")
+    mark(np.flatnonzero(motion_active), "motion")
+    mark(np.flatnonzero(vel_active), "velocity")
 
     change_frames = np.zeros(0, dtype=np.int64)
     if gripper is not None:
@@ -317,6 +362,8 @@ def compact_trajectory(
         "ratio": float(keep.size) / float(total),
         "motion_signals": sorted(signals),
         "motion_tol": active_tol,
+        "velocity_signals": sorted(velocity_signals),
+        "velocity_tol": vel_tol,
         "gripper_change_frames": [int(frame) for frame in change_frames],
         "pin_indices": pins,
         "static_runs": len(runs),
@@ -333,6 +380,7 @@ __all__ = [
     "TrajectoryCompaction",
     "compact_trajectory",
     "frame_deltas",
+    "frame_magnitudes",
     "gripper_changes",
     "gripper_state_changes",
     "gripper_states",

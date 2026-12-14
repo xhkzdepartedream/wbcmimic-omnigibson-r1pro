@@ -721,6 +721,8 @@ def _measure_decode(actions: Any, states: Any, runtime: Any, session: Any, og: A
         "gripper_columns": {arm: int(contract[f"gripper_{arm}"]) for arm in arms},
         "gripper_range": {arm: [min(gripper[arm]), max(gripper[arm])] for arm in arms},
     }
+    if "base" in contract and contract["base"] is not None:
+        events["base_columns"] = [int(i) for i in np.asarray(contract["base"], dtype=int).reshape(-1)]
     for arm in arms:
         events[arm] = _phase_events(gripper[arm])
 
@@ -803,6 +805,58 @@ def _measure_decode(actions: Any, states: Any, runtime: Any, session: Any, og: A
     }
 
 
+def _velocity_action_channels(actions: Any, events: Mapping[str, Any], meta: Any) -> dict[str, Any] | None:
+    """从解码事件与录制元信息中识别速度型控制器动作列（如底盘速度）。
+
+    算法与依据:
+      · 优先核对 ``meta.config['robots'][*]['controller_config']`` 中 ``motor_type == 'velocity'``
+        的组名；若 ``meta.config`` 未声明，则仅当 ``events`` 给出 ``base_columns`` 时按底盘速度处理；
+      · 实际动作列索引取自 ``events['velocity_columns']`` 或 ``events['base_columns']``（来自运行时
+        ``controller_contract['action_idx']``），绝不硬编码下标。
+    输入: actions: 二维动作窗口数组；events: 解码事件字典；meta: 录制元信息。
+    输出: 传给 ``compact_trajectory(..., velocity=...)`` 的映射；无可识别速度通道时返回 ``None``。
+    """
+    import numpy as np
+
+    width = int(np.asarray(actions).shape[1]) if np.asarray(actions).ndim == 2 else 0
+    if width <= 0:
+        return None
+    velocity_groups: set[str] | None = None
+    config = getattr(meta, "config", None)
+    if isinstance(config, Mapping):
+        robots = config.get("robots") or []
+        detected: set[str] = set()
+        saw_ctrl_cfg = False
+        for robot_cfg in robots:
+            if not isinstance(robot_cfg, Mapping):
+                continue
+            ctrl_cfg = robot_cfg.get("controller_config")
+            if isinstance(ctrl_cfg, Mapping):
+                saw_ctrl_cfg = True
+                for group_name, spec in ctrl_cfg.items():
+                    if isinstance(spec, Mapping) and str(spec.get("motor_type", "")).lower() == "velocity":
+                        detected.add(str(group_name))
+        if saw_ctrl_cfg:
+            velocity_groups = detected
+
+    raw_mapping = events.get("velocity_columns")
+    candidates: dict[str, Any] = {}
+    if isinstance(raw_mapping, Mapping):
+        for group_name, cols in raw_mapping.items():
+            candidates[str(group_name)] = cols
+    if "base" not in candidates and events.get("base_columns") is not None:
+        candidates["base"] = events.get("base_columns")
+
+    out: dict[str, Any] = {}
+    for group_name, raw_cols in candidates.items():
+        if velocity_groups is not None and group_name not in velocity_groups:
+            continue
+        cols = [int(idx) for idx in raw_cols if 0 <= int(idx) < width]
+        if cols:
+            out[group_name] = np.asarray(actions)[:, cols]
+    return out or None
+
+
 def _measure_compaction(actions: Any, start: int, end: int, events: Mapping[str, Any],
                         meta: Any) -> dict[str, Any]:
     """在窗口动作序列上跑通用紧凑化，给出可用的截取窗口与压缩后帧数。
@@ -823,13 +877,14 @@ def _measure_compaction(actions: Any, start: int, end: int, events: Mapping[str,
         if index is not None and 0 <= int(index) < window.shape[1]:
             columns.append(int(index))
     gripper = window[:, columns] if columns else None
+    velocity = _velocity_action_channels(window, events, meta)
     pins: list[int] = []
     for arm in ("left", "right"):
         block = events.get(arm) or {}
         for key in ("close_starts", "release_starts"):
             pins.extend(int(offset) for offset in block.get(key, []))
-    result = compact_trajectory(len(window), motion={"action": window}, gripper=gripper,
-                                pin_indices=sorted(set(pins)), still_run_min=3)
+    result = compact_trajectory(len(window), motion={"action": window}, velocity=velocity,
+                                gripper=gripper, pin_indices=sorted(set(pins)), still_run_min=3)
     return {
         "source_frames": int(meta.frames),
         "window": [int(start), int(end)],

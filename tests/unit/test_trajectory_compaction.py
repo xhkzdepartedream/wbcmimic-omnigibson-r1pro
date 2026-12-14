@@ -16,6 +16,7 @@ from wbog.data.processing.trajectory_compaction import (
     TrajectoryCompaction,
     compact_trajectory,
     frame_deltas,
+    frame_magnitudes,
     gripper_changes,
     gripper_state_changes,
     gripper_states,
@@ -55,6 +56,24 @@ class FrameDeltaTests(unittest.TestCase):
             frame_deltas([])
         with self.assertRaises(ValueError):
             frame_deltas([0.0, np.nan])
+
+
+class FrameMagnitudeTests(unittest.TestCase):
+    """逐帧绝对幅值判定口径。"""
+
+    def test_frame_magnitudes_flattens_channels(self):
+        series = np.array([[0.0, -0.35], [0.18, 0.0], [0.0, 0.0]])
+        np.testing.assert_allclose(frame_magnitudes(series), [0.35, 0.18, 0.0])
+
+    def test_invalid_magnitude_signal_rejected(self):
+        with self.assertRaises(ValueError):
+            frame_magnitudes([])
+        with self.assertRaises(ValueError):
+            frame_magnitudes(np.array(1.0))
+        with self.assertRaises(ValueError):
+            frame_magnitudes([0.0, np.nan])
+        with self.assertRaises(ValueError):
+            frame_magnitudes([0.0, np.inf])
 
 
 class GripperChangeTests(unittest.TestCase):
@@ -173,6 +192,45 @@ class CompactTrajectoryTests(unittest.TestCase):
         """信号帧数与原帧数不符时报错。"""
         with self.assertRaises(ValueError):
             compact_trajectory(self.frames, motion={"short": np.zeros((3, 2))})
+        with self.assertRaises(ValueError):
+            compact_trajectory(self.frames, velocity={"short": np.zeros((3, 2))})
+
+    def test_constant_nonzero_velocity_preserved_while_zero_static_trimmed(self):
+        """恒速非零速度段（含末步落地帧 t+1）100% 保留，零速静止段正常裁剪。"""
+        frames = 120
+        actions = np.zeros((frames, 5))
+        actions[30:70, 2] = 0.35  # 连续 40 帧恒定角速度，相邻帧差为 0
+        result = compact_trajectory(
+            frames,
+            motion={"action": actions},
+            velocity={"base": actions[:, :3]},
+            motion_tol=0.002,
+            velocity_tol=0.002,
+        )
+        keep = set(int(i) for i in result.keep_indices)
+        # 29 (起动前帧) 到 70 (第 69 步推动的落地帧) 必须全部保留
+        for idx in range(29, 71):
+            self.assertIn(idx, keep)
+        self.assertEqual(result.stats["velocity_signals"], ["base"])
+        # 前后零速静止段仍被正常裁剪
+        self.assertGreater(result.stats["trimmed_static_runs"], 0)
+        self.assertNotIn(15, keep)
+        self.assertNotIn(95, keep)
+
+    def test_velocity_combined_with_motion_signals(self):
+        """速度与位置信号同时参与保活时取并集。"""
+        frames = 80
+        pos = np.zeros((frames, 2))
+        pos[10:20, 0] = np.linspace(0.0, 1.0, 10)
+        vel = np.zeros((frames, 3))
+        vel[45:60, 2] = -0.35
+        result = compact_trajectory(frames, motion={"pos": pos}, velocity={"base": vel})
+        keep = set(int(i) for i in result.keep_indices)
+        for idx in range(9, 20):
+            self.assertIn(idx, keep)
+        for idx in range(45, 61):
+            self.assertIn(idx, keep)
+        self.assertNotIn(32, keep)
 
 
 @unittest.skipUnless(REAL_RECORDING.is_file(), f"缺少真实 L3 录制：{REAL_RECORDING}")
