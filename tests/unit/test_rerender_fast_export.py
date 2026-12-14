@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -122,6 +123,30 @@ class DemoDryRunAndAutoDiscoveryTest(unittest.TestCase):
             ])
         plan2 = json.loads(buf2.getvalue())
         self.assertEqual([item["tag"] for item in plan2["selected"]], ["rand_00", "rand_02"])
+
+    def test_demo_camera_defaults_and_legacy_override(self):
+        """两参数出片自动省掉额外机载相机；显式关闭或要求机载画面仍创建 RGB。"""
+        from wbog.runtime.sim import environment
+
+        argv = [str(self.run_root), "--out", str(self.out_dir)]
+        with patch.object(environment, "read_l3_recording_scene"), \
+                patch.object(environment, "missing_object_classes", return_value={}), \
+                patch.object(environment, "missing_scene_class", return_value=None), \
+                patch.object(environment, "needs_flat_ground_plane", return_value=False), \
+                patch.object(environment, "build_l3_environment_config") as build, \
+                patch.object(rerender, "enable_offline_render_defaults", return_value={}), \
+                patch.object(environment, "create_omnigibson_session", side_effect=StopIteration):
+            for flag, extra, rgb in ((None, [], False), ("0", [], True), ("1", [], False),
+                                     (None, ["--views", "base,head+right_wrist"], True)):
+                with self.subTest(flag=flag, views=extra), patch.dict(os.environ):
+                    os.environ.pop("WBOG_FAST_L3", None)
+                    if flag is not None:
+                        os.environ["WBOG_FAST_L3"] = flag
+                    with self.assertRaises(StopIteration):
+                        demo.main(argv + extra)
+                    self.assertEqual(build.call_args.kwargs["robot_obs_modalities"],
+                                     ["rgb"] if rgb else None)
+                    self.assertEqual(os.environ.get("WBOG_FAST_L3"), flag)
 
     def test_live_review_uses_existing_scene_without_rebuilding_or_shutting_down(self):
         """交接现存场景时不重复建环境、装搁架或关机，编码错误须令任务失败。"""

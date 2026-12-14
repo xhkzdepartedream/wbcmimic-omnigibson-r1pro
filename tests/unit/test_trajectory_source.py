@@ -174,6 +174,8 @@ class PhysicalSourceTests(unittest.TestCase):
 
     def test_fast_source_preserves_full_boundary_and_fallback(self):
         """四帧内仅第二帧成功直写；模拟第三帧注入失败必须全量恢复。"""
+        from wbog.runtime.sim.environment import L3_REVIEW
+
         robot = mock.Mock(grasping_mode="physical", _ag_obj_in_hand={})
         obj = mock.Mock()
         obj.name = "payload"
@@ -192,16 +194,30 @@ class PhysicalSourceTests(unittest.TestCase):
                 capture_robot_state=mock.Mock(return_value=mock.Mock(base_pose_world=np.eye(4))),
                 command_eef_targets=mock.Mock(return_value=eef),
                 finger_command_from_action=mock.Mock(return_value=0.0)):
-            factory.return_value.inject.side_effect = [True, False]
-            for mode, calls in (("physical", 3), ("assisted", 4)):
-                robot.grasping_mode = mode
-                og.sim.load_state.reset_mock()
-                trajectory_source.record_source_path_from_hdf5_states(
-                    env, runtime, _source_path().actions, range(4), obj.name, None, d,
-                    active_arm="both", phase_override=(1, 3))
-                self.assertEqual(og.sim.load_state.call_count, calls)
-            self.assertEqual(factory.return_value.inject.call_args_list, [
-                mock.call(1, previous=None), mock.call(2, previous=1)])
+            for flag, review, mode, fast in (
+                (None, False, "physical", False), ("1", False, "physical", True),
+                (None, True, "physical", True), (None, True, "assisted", False),
+                ("1", False, "assisted", False),
+            ):
+                with self.subTest(flag=flag, review=review, mode=mode):
+                    if flag is None:
+                        os.environ.pop("WBOG_FAST_L3", None)
+                    else:
+                        os.environ["WBOG_FAST_L3"] = flag
+                    token = L3_REVIEW.set(({}, mock.Mock()) if review else None)
+                    robot.grasping_mode = mode
+                    og.sim.load_state.reset_mock()
+                    factory.reset_mock()
+                    factory.return_value.inject.side_effect = [True, False]
+                    try:
+                        trajectory_source.record_source_path_from_hdf5_states(
+                            env, runtime, _source_path().actions, range(4), obj.name, None, d,
+                            active_arm="both", phase_override=(1, 3))
+                    finally:
+                        L3_REVIEW.reset(token)
+                    self.assertEqual(og.sim.load_state.call_count, 3 if fast else 4)
+                    self.assertEqual(factory.return_value.inject.call_args_list, [
+                        mock.call(1, previous=None), mock.call(2, previous=1)] if fast else [])
 
 
 class PrefixCacheTests(unittest.TestCase):

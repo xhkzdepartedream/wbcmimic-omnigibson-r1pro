@@ -346,12 +346,13 @@ def record_source_path_from_hdf5_states(
 
     # 只加速显式分段的纯物理双臂：不以辅助吸附标记推断抓放边界。
     # 首尾全量恢复，保留下一阶段接手的完整末帧仿真状态。
+    from wbog.runtime.sim.environment import L3_REVIEW, FlatStateFastInjector
+
     injector = None
-    if (os.environ.get("WBOG_FAST_L3") == "1" and not cameras
+    fast = L3_REVIEW.get() is not None or os.environ.get("WBOG_FAST_L3") == "1"
+    if (fast and not cameras
             and active_arm == "both" and phase_override is not None
             and getattr(robot, "grasping_mode", None) == "physical"):
-        from wbog.runtime.sim.environment import FlatStateFastInjector
-
         injector = FlatStateFastInjector(og, env.scene)
     previous = None
     for index, (action, frame_state) in enumerate(zip(actions, states)):

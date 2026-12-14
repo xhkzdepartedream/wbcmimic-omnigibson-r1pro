@@ -59,28 +59,28 @@ $P -m unittest discover -s tests
 
 ### L3 冷启动到结果、状态流到审阅视频
 
-**仿真后立即看视频**，用 `--demo-out` 让仿真和回放共用一次场景初始化。在项目根运行下列命令，结果写入 `outputs/runs/review_r02`，成片为 `outputs/videos/review_r02/baseline_wbc_base.mp4`。
+**仿真后立即看视频**，加 `--demo-out` 即可。仿真和回放共用场景，符合条件的源轨迹也会自动快速解码。在项目根运行下列命令，结果写入 `outputs/runs/review_r02`，成片为 `outputs/videos/review_r02/baseline_wbc_base.mp4`。
 
 ```bash
-WBOG_FAST_L3=1 PYTHONPATH=.:.deps "$P" -m scripts.pipeline.run_task \
+PYTHONPATH=.:.deps "$P" -m scripts.pipeline.run_task \
   --task r02_shelf_restock --out outputs/runs/review_r02 \
   --demo-out outputs/videos/review_r02 -- --baseline-only
 ```
 
 `--demo-out` 支持已登记的 R02、R05、R06。请给 `--out` 和 `--demo-out` 分别指定新目录或空目录。它自动记录 `sim_states.npz`，在仿真结束后回放本轮有状态的轨迹，导出 `base` 640×480、步幅 3、10 fps 的 MP4 和 `preview_grid.png`。执行期间不采集该相机的图像。清单 `export_manifest.json` 中 `offline_render.reused_task_session` 为 `true` 即表示复用了场景。
 
-**只跑物理、给旧轨迹补视频或需要多视角**，按需使用下面的独立命令。续跑、执行相机和 `--save-all-frames` 也走这条路径。如果同会话编码失败，可以直接用已保存的状态重新出片，给视频指定新的输出目录。
+**只跑仿真**时用第一条命令，`WBOG_FAST_L3=1` 可开启加速。**给已有轨迹补视频**时只用第二条命令，默认加速，支持 `--episodes` 和 `--views`。续跑、执行相机和 `--save-all-frames` 也走这条路径。如果同会话编码失败，可以直接用已保存的状态重新出片，给视频指定新的输出目录。
 
 ```bash
 WBOG_FAST_L3=1 PYTHONPATH=.:.deps "$P" -m scripts.pipeline.run_task \
   --task r02_shelf_restock --out outputs/runs/perf_r02 --record-sim-states -- --baseline-only
-WBOG_FAST_L3=1 PYTHONPATH=.:.deps "$P" -m scripts.tools.render_demo_videos \
-  outputs/runs/perf_r02 --out outputs/videos/perf_r02 --episodes baseline_wbc
+PYTHONPATH=.:.deps "$P" -m scripts.tools.render_demo_videos \
+  outputs/runs/perf_r02 --out outputs/videos/perf_r02
 ```
 
 - **物理仿真**：无外置相机时启用无头模式并关闭 viewer；无机载传感器时才关闭逐步渲染。仅在纯物理双臂、显式抓放分段且不采集解码图像时使用真值直写，首尾及失败帧仍全量加载。辅助抓取仍逐帧完整解码。
-- **审阅视频**：只看随车视角时不额外创建机载 RGB，因此清单只含实际创建的传感器元数据。连续渲染时仅跳过位姿、关节角与关节速度完全相同的对象；跨轨首帧完整重置。训练 HDF5 不启用这两项优化。需要多视角时用一次 `--views base,head+right_wrist`，分开运行要多付一次冷启动。
-- **对照**。独立命令去掉 `WBOG_FAST_L3=1` 可恢复原会话和逐帧加载策略。用同一录制、窗口、相机和步幅，比较新目录的任务汇总、`sim_states.npz` 和 `export_manifest.json`。清单中的单轨 `seconds` 不含会话启动与编码器关闭。计时从命令启动算到任务汇总或 MP4 写完，同会话的追加出片时间为两者之差。
+- **审阅视频**的命令输出和 `export_manifest.json` 会报告 `fast_video`。快速出片只看随车视角时不额外创建机载 RGB，因此清单只含实际创建的传感器元数据。连续渲染时仅跳过位姿、关节角与关节速度完全相同的对象；跨轨首帧完整重置。训练 HDF5 不启用这两项优化。需要多视角时用一次 `--views base,head+right_wrist`，分开运行要多付一次冷启动。
+- **复现旧流程**时分两次运行，给两条独立命令各设 `WBOG_FAST_L3=0`。`--demo-out` 本身就会启用加速，优先于环境变量。用同一录制、窗口、相机和步幅，比较新目录的任务汇总、`sim_states.npz` 和 `export_manifest.json`。清单中的单轨 `seconds` 不含会话启动与编码器关闭。计时从命令启动算到任务汇总或 MP4 写完，同会话的追加出片时间为两者之差。
 
 ### QP 预设、YAML 覆盖与策略开关
 

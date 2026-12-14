@@ -37,7 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
     """构造极简审阅视频命令行解析器。"""
     parser = argparse.ArgumentParser(
         prog="render_demo_videos",
-        description="从 sim_states.npz 直出清晰 MP4 审阅视频与首/中/尾抽检拼图（默认 640x480, 10fps）")
+        description="从 sim_states.npz 快速导出 MP4 和首/中/尾拼图（默认 640x480, 10fps）。"
+                    "默认自动加速，独立导出时可设 WBOG_FAST_L3=0 对照旧路径。")
     parser.add_argument("run_root", help="运行根目录；其下含 sim_states.npz 的子目录为候选轨迹")
     parser.add_argument("--out", required=True, help="输出目录（自动写 MP4、preview_grid.png、export_manifest.json）")
     parser.add_argument("--views", default=DEFAULT_DEMO_VIEWS,
@@ -379,6 +380,7 @@ def main(argv: Sequence[str] | None = None, existing_session: Any = None) -> int
     manifest = render_demo_videos(args, plan, existing_session=existing_session)
     print(json.dumps({
         "out_dir": manifest["out_dir"],
+        "fast_video": manifest["fast_video"],
         "episodes": len(manifest["episodes"]),
         "failed": len(manifest["failed"]),
         "preview": (manifest.get("preview") or {}).get("path", ""),

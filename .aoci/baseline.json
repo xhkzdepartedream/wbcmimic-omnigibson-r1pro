@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-14T08:11:37Z",
+  "updated_at": "2026-12-14T08:44:14Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "09bab4d1ed82f6c307e8ccf85169398a88c9c56e2aec5a83f330d88290ccb3ed",
-      "size": 29630,
-      "normalized_sha256": "09bab4d1ed82f6c307e8ccf85169398a88c9c56e2aec5a83f330d88290ccb3ed"
+      "sha256": "5b9bfe199573dbfaf945ca6eb526772bb658a361e429b436ffab71d7909453ce",
+      "size": 29614,
+      "normalized_sha256": "5b9bfe199573dbfaf945ca6eb526772bb658a361e429b436ffab71d7909453ce"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -131,9 +131,9 @@
     },
     "scripts/pipeline/run_task.py": {
       "role": "index",
-      "sha256": "eff1d65b6fc809f86e413d928dd8eb33d46dce27b88f30ebac267f10d6e7985a",
-      "size": 8936,
-      "normalized_sha256": "eff1d65b6fc809f86e413d928dd8eb33d46dce27b88f30ebac267f10d6e7985a"
+      "sha256": "868d5234612bc704a26cd1047ba9539c9203d652b7874d88393526fac0db1d6e",
+      "size": 8979,
+      "normalized_sha256": "868d5234612bc704a26cd1047ba9539c9203d652b7874d88393526fac0db1d6e"
     },
     "scripts/pipeline/screen_room_candidates.py": {
       "role": "index",
@@ -179,15 +179,15 @@
     },
     "scripts/tools/render_demo_videos.py": {
       "role": "index",
-      "sha256": "cf2abd08e9f35e64719d2c5512450b59975f0ba485add0f19d6cc6340ce91cce",
-      "size": 16906,
-      "normalized_sha256": "cf2abd08e9f35e64719d2c5512450b59975f0ba485add0f19d6cc6340ce91cce"
+      "sha256": "4247e157b2c0a26713baea3ed2eeb4c046d350c74677df6aeb671ffa61593d3b",
+      "size": 17036,
+      "normalized_sha256": "4247e157b2c0a26713baea3ed2eeb4c046d350c74677df6aeb671ffa61593d3b"
     },
     "scripts/tools/rerender_export_dataset.py": {
       "role": "index",
-      "sha256": "49de900626994e2c9d5d705810ed89dc95153069d7abec48664a538394e9da36",
-      "size": 42403,
-      "normalized_sha256": "49de900626994e2c9d5d705810ed89dc95153069d7abec48664a538394e9da36"
+      "sha256": "5bde6f4d42ff65753f3cacdd09c32fe15bae171e93a3906bd47f055415cf0207",
+      "size": 42577,
+      "normalized_sha256": "5bde6f4d42ff65753f3cacdd09c32fe15bae171e93a3906bd47f055415cf0207"
     },
     "scripts/tools/summarize_run.py": {
       "role": "index",
@@ -959,9 +959,9 @@
     },
     "wbog/runtime/sim/trajectory_source.py": {
       "role": "index",
-      "sha256": "f78440b683be6215c3f53a26b38ed9159f225f001c12757a900048437b5c8967",
-      "size": 22619,
-      "normalized_sha256": "f78440b683be6215c3f53a26b38ed9159f225f001c12757a900048437b5c8967"
+      "sha256": "a70ca40dfba2419daa29fecc5551b5e4a2fd31aa750a877de6f8adfa7861b3fc",
+      "size": 22673,
+      "normalized_sha256": "a70ca40dfba2419daa29fecc5551b5e4a2fd31aa750a877de6f8adfa7861b3fc"
     },
     "wbog/runtime/sim/trajectory_stepper.py": {
       "role": "index",

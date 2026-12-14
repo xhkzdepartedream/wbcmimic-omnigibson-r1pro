@@ -556,7 +556,10 @@ def run_rerender_session(
     follow_key, robot_views = split_follow_and_robot_views(views)
     follow_spec = resolve_follow_camera_spec(follow_key, width, height)
     reuse = existing_session is not None
-    fast_video = video_only and (reuse or os.environ.get("WBOG_FAST_L3") == "1")
+    # 同会话审阅沿用任务快径。独立审阅默认加速，显式设 0 可复现旧路径。
+    fast_video = video_only and (reuse or os.environ.get("WBOG_FAST_L3") in (None, "1"))
+    if video_only:
+        manifest["fast_video"] = fast_video
     if reuse:
         if not video_only or robot_views or follow_spec is None:
             raise ValueError("任务会话只支持随车视角的审阅视频")

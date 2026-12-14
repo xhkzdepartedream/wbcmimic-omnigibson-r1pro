@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="打印支持执行的已注册任务并退出")
     parser.add_argument("--task", default=None, help="任务标识；见 --list-tasks")
     parser.add_argument("--out", default=None, help="运行目录；缺省由任务自身决定")
-    parser.add_argument("--demo-out", help="L3：状态落盘后在原场景导出 base MP4；须指定新的 --out 和视频目录")
+    parser.add_argument("--demo-out", help="L3 自动启用适用的仿真与解码加速，记录状态并在原场景导出 base MP4。须指定新的 --out 和视频目录")
     parser.add_argument("--qp-config", default=None,
                         help="速度 QP 覆盖 YAML 路径（支持 preset/overrides/frozen）；缺省不传")
     parser.add_argument("--qp-preset", default=None,
