@@ -5,6 +5,7 @@ omnigibson/torch 加载，并覆盖会话生命周期函数在纯 Python 假对�
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import textwrap
@@ -273,9 +274,9 @@ class L3TaskSessionAssemblyTest(unittest.TestCase):
         """装好假录制/假会话/假关停，只执行 ``body(events)`` 里的一段任务层代码。"""
         from wbog.runtime.sim import environment as envmod
 
-        fake_og = types.SimpleNamespace()
+        fake_og = types.SimpleNamespace(sim=mock.MagicMock())
         fake_env = object()
-        fake_robot = object()
+        fake_robot = types.SimpleNamespace(sensors=events.get("sensors", {}))
         fake_torch = object()
         events.update(fake_og=fake_og, fake_env=fake_env, runtimes=[])
 
@@ -348,6 +349,26 @@ class L3TaskSessionAssemblyTest(unittest.TestCase):
         self.assertFalse(events["shutdown_inside"])
         self.assertTrue(events["shutdown_after"])
         self.assertIs(events["shutdown_og"], events["fake_og"])
+
+    def test_fast_physics_skips_only_camera_free_steps(self):
+        """无相机才停逐步渲染；机载和外置视角均保留刷新。"""
+        from contextlib import ExitStack
+        from wbog.runtime.sim.environment import open_l3_task_session
+
+        macros = types.SimpleNamespace(gm=types.SimpleNamespace(RENDER_VIEWER_CAMERA=True))
+        with mock.patch.dict(os.environ, {"WBOG_FAST_L3": "1"}), mock.patch.dict(
+                sys.modules, {"omnigibson.macros": macros}):
+            for sensors, specs in (({}, []), ({"head": object()}, []), ({}, [{"name": "cam"}])):
+                with self.subTest(sensors=sensors, specs=specs), ExitStack() as stack:
+                    events = self._dispatch(
+                        lambda _: stack.enter_context(open_l3_task_session("rec.h5", camera_specs=specs)),
+                        {"sensors": sensors})
+                    render = events["fake_og"].sim.render_on_step
+                    if sensors or specs:
+                        render.assert_not_called()
+                    else:
+                        render.assert_called_once_with(False)
+                        self.assertFalse(macros.gm.RENDER_VIEWER_CAMERA)
 
     def test_shuts_down_and_propagates_when_body_raises(self):
         """块内抛异常：异常原样上抛，同时仍经过安全关停。"""

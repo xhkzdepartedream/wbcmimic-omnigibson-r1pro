@@ -430,7 +430,7 @@ class PipeVideoWriter:
             raise ValueError(
                 f"帧尺寸不符：期望 ({self.height}, {self.width})，实得 {cleaned.shape[:2]}")
         assert self._process.stdin is not None
-        self._process.stdin.write(cleaned.tobytes())
+        self._process.stdin.write(memoryview(cleaned).cast("B"))
         self.frames += 1
 
     def close(self) -> None:

@@ -277,6 +277,10 @@ class KinematicChain:
             if f["type"] == "prismatic":
                 J[:3, i] = a
             else:
-                J[:3, i] = np.cross(a, p - f["origin_root"])
+                # 单列固定三维叉积，避免每个关节都进入 np.cross 的广播和轴变换。
+                x, y, z = p - f["origin_root"]
+                J[0, i] = a[1] * z - a[2] * y
+                J[1, i] = a[2] * x - a[0] * z
+                J[2, i] = a[0] * y - a[1] * x
                 J[3:, i] = a
         return J, T

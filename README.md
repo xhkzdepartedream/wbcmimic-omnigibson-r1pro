@@ -57,6 +57,21 @@ $P -m scripts.tools.export_video outputs/runs/<运行>
 $P -m unittest discover -s tests
 ```
 
+### L3 冷启动到结果、状态流到审阅视频
+
+在含本分支代码的项目根运行，使用新输出目录。以下两条命令各自冷启动，不要求常驻服务或预先解码源轨迹。
+
+```bash
+WBOG_FAST_L3=1 PYTHONPATH=.:.deps "$P" -m scripts.pipeline.run_task \
+  --task r02_shelf_restock --out outputs/runs/perf_r02 --record-sim-states -- --baseline-only
+WBOG_FAST_L3=1 PYTHONPATH=.:.deps "$P" -m scripts.tools.render_demo_videos \
+  outputs/runs/perf_r02 --out outputs/videos/perf_r02 --episodes baseline_wbc
+```
+
+- **物理仿真**：无外置相机时启用无头模式并关闭 viewer；无机载传感器时才关闭逐步渲染。仅在纯物理双臂、显式抓放分段且不采集解码图像时使用真值直写，首尾及失败帧仍全量加载。辅助抓取仍逐帧完整解码。
+- **审阅视频**：只看随车视角时不额外创建机载 RGB，因此清单只含实际创建的传感器元数据。连续渲染时仅跳过位姿、关节角与关节速度完全相同的对象；跨轨首帧完整重置。训练 HDF5 不启用这两项优化。需要多视角时用一次 `--views base,head+right_wrist`，分开运行要多付一次冷启动。
+- **对照**：去掉 `WBOG_FAST_L3=1` 可恢复原会话和逐帧加载策略。用同一录制、窗口、相机和步幅，比较新目录的 `summary.json`、`sim_states.npz` 和 `export_manifest.json`。清单中的单轨 `seconds` 不含会话启动与编码器关闭，不能当作发令到成片耗时。
+
 ### QP 预设、YAML 覆盖与策略开关
 
 `--qp-preset` 选一套已验证的 QP 参数，`--qp-config <yaml>` 支持以精简 YAML（含 `preset`/`overrides`/`frozen`）统一声明白名单覆盖（例如 `configs/control/pink_t11_capj12.yaml`）；优先级严格为 **`默认值 < preset < --qp-config YAML < 显式 CLI 选项`**。不带预设与 YAML 时回落 `WholeBodyQpConfig()` 默认值，与历史行为位级一致（所有新策略默认关闭）。`--camera` 支持 `base` / `center` / `world` 简写或任务 YAML 中任意自定义机位键名。

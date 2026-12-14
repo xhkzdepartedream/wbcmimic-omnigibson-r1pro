@@ -349,6 +349,7 @@ def render_demo_videos(
         resolve_episode_views=lambda _item: list(views),
         episode_consumer=_consumer,
         after_session=_after,
+        video_only=True,
     )
 
 

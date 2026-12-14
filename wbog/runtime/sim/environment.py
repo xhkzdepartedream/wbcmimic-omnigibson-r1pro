@@ -19,7 +19,7 @@ import importlib.util
 import json
 import os
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
@@ -260,6 +260,7 @@ class FlatStateFastInjector:
         self._layout: FastStateLayout | None = None
         self._objects: dict[str, Any] = {}
         self.fast_injects = 0
+        self.unchanged_objects = 0
         self.layout_builds = 0
         self.fallbacks = 0
         self.reason = ""
@@ -270,6 +271,7 @@ class FlatStateFastInjector:
         """返回注入器运行计数，供 manifest 记录与验收比对。"""
         return {
             "fast_injects": self.fast_injects,
+            "unchanged_objects": self.unchanged_objects,
             "layout_builds": self.layout_builds,
             "full_loads": self.layout_builds,
             "fallbacks": self.fallbacks,
@@ -370,10 +372,11 @@ class FlatStateFastInjector:
         return self._layout
 
     # ---------------------------------------------------------------- 注入
-    def inject(self, flat: Any) -> bool:
+    def inject(self, flat: Any, *, previous: Any = None) -> bool:
         """把一帧扁平状态写进场景，返回是否成功（False 时调用方须回落全量加载）。
 
         输入: flat: 一维 numpy/序列，长度为当帧 ``state_size``。
+        仅连续纯渲染可传 previous（上一次成功直写的原始帧）；物理步进或全量恢复后不可传。
         输出: True 表示已写入位姿/关节并推过 Fabric；False 表示未写入。
         失败行为: 布局不符或写入异常时累加 ``fallbacks`` 并写 ``reason``，不抛异常。
         """
@@ -400,6 +403,11 @@ class FlatStateFastInjector:
                                           f"{int(getattr(obj, 'n_joints', 0) or 0)} "
                                           f"与布局 {len(plan.joint_pos)} 不符")
                     raise ValueError(self.reason_detail)
+                if previous is not None and len(previous) == layout.width:
+                    fields = plan.pos + plan.ori + plan.joint_pos + plan.joint_vel
+                    if all(array[i] == previous[i] for i in fields):
+                        self.unchanged_objects += 1
+                        continue
                 obj.root_link.set_position_orientation(
                     position=torch.tensor([float(array[i]) for i in plan.pos],
                                           dtype=torch.float32, device=device),
@@ -1019,7 +1027,16 @@ def open_l3_task_session(
     输出: 产出 ``L3TaskSession`` 的上下文管理器。
     失败行为: 录制不可读、替身无法替换或环境创建失败时异常原样抛出，且仍走安全关停。
     """
+    # 仅显式请求的无相机批处理走快径；有外置相机时保留原会话。
+    fast = not camera_specs and os.environ.get("WBOG_FAST_L3") == "1"
+    if fast:
+        os.environ.setdefault("OMNIGIBSON_HEADLESS", "1")
     import omnigibson as og
+
+    if fast:
+        from omnigibson.macros import gm
+
+        gm.RENDER_VIEWER_CAMERA = False
 
     from wbog.runtime.sim.r1pro_robot_runtime import R1ProRobotRuntime
 
@@ -1049,13 +1066,16 @@ def open_l3_task_session(
         assert_cameras_mounted_near_robot(simulation.env, simulation.robot)
         runtime = R1ProRobotRuntime(
             simulation.og, simulation.env, simulation.robot, simulation.torch)
-        yield L3TaskSession(
-            simulation=simulation,
-            runtime=runtime,
-            recording_scene=recording_scene,
-            missing_classes=missing,
-            config=config,
-        )
+        # 录制可自带机载传感器，不能仅凭外置相机为空就停止刷新。
+        skip_render = fast and not getattr(simulation.robot, "sensors", None)
+        with og.sim.render_on_step(False) if skip_render else nullcontext():
+            yield L3TaskSession(
+                simulation=simulation,
+                runtime=runtime,
+                recording_scene=recording_scene,
+                missing_classes=missing,
+                config=config,
+            )
 
 
 @dataclass(frozen=True)

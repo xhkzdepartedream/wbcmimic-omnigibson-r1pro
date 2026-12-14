@@ -286,6 +286,22 @@ class FlatStateFastInjectorWriteTest(unittest.TestCase):
         self.assertTrue(injector.inject(flat))
         self.assertEqual(carton.joint_velocities, [1.5, -3.0])
 
+    def test_skip_only_exactly_unchanged_render_state(self) -> None:
+        """同一轨重复姿态不重写；仅速度变化、变宽或重置后均须写入。"""
+        injector, carton, og, flat = self._injector()
+        self.assertTrue(injector.inject(flat))
+        self.assertTrue(injector.inject(flat, previous=flat.copy()))
+        self.assertEqual(carton.wakes, 1)
+        changed = flat.copy()
+        changed[-1] = 0.125
+        self.assertTrue(injector.inject(changed, previous=flat))
+        self.assertEqual(carton.joint_velocities, [0.0, 0.125])
+        self.assertTrue(injector.inject(changed, previous=changed + [0.0]))
+        self.assertTrue(injector.inject(changed))
+        self.assertEqual(carton.wakes, 4)
+        self.assertEqual(og.sim.syncs, 5)
+        self.assertEqual(injector.stats()["unchanged_objects"], 1)
+
     def test_sync_can_be_disabled(self) -> None:
         """``sync=False`` 时不调用 ``sync_physx_to_fabric``（供上层批量控制）。"""
         carton = _FakeEntity("carton", n_joints=0)

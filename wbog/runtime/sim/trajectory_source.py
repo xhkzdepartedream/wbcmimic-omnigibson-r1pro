@@ -1,6 +1,6 @@
 """通用源轨迹解码：逐帧动作/真值状态 → 世界系末端目标与抓取边界。
 
-本模块只依赖 core 几何、机器人状态读取与媒体导出，不导入任务包、不含单任务实体名；
+本模块复用 core 几何、机器人状态读取、环境快径与媒体导出，不导入任务包、不含单任务实体名；
 具体被搬运物与放置容器由调用方以 ``object_name`` / ``box_name`` 传入。阶段边界检测与
 抓取边沿跟踪都是纯逻辑（NumPy 即可），因此与仿真解耦，可被任意任务复用。
 """
@@ -318,7 +318,7 @@ def record_source_path_from_hdf5_states(
     """直接由 HDF5 逐帧真值 ``state`` 解码零底盘漂移的世界系末端目标。
 
     算法与依据:
-      · 长程移动 PnP 开环重放 ``action`` 会累积底盘速度积分漂移；本函数逐帧调用 ``og.sim.load_state`` 读取真实底盘位姿 ``T_world_base``，再叠加 ``action[k]`` 的绝对关节目标经正运动学解码 ``targets[k]``。
+      · 长程移动 PnP 开环重放 ``action`` 会累积底盘速度积分漂移；本函数逐帧恢复真值状态读取真实底盘位姿 ``T_world_base``，再叠加 ``action[k]`` 的绝对关节目标经正运动学解码 ``targets[k]``。
       · 若 ``load_state`` 未恢复 ``_ag_obj_in_hand`` 标记，单臂模式在指定手臂闭爪窗口内按物体相对首帧位移超过 ``motion_grasp_tol_m`` 兜底定位；双臂纯物理模式（``active_arm='both'``，夹爪可全程保持张开）支持显式 ``phase_override=(grasp_step, release_step)`` 或按物体起动与两手张开间距兜底定位。
     输入: env/runtime 为仿真与机器人运行时；actions 形状 (N, 23)；states 为长度 N 的逐帧序列化状态；object_name/box_name 为被搬运物与可选放置容器名；active_arm 为 `'left'`、`'right'` 或 `'both'`；phase_override 为可选 ``(grasp_step, release_step)``。
     输出: 含零漂移 ``targets`` 与抓取边界的 ``DecodedSourcePath``，并落盘 ``source_path.npz``。
@@ -344,10 +344,21 @@ def record_source_path_from_hdf5_states(
     held_flags = np.zeros(count, dtype=bool)
     tracker = GraspEdgeTracker()
 
+    # 只加速显式分段的纯物理双臂：不以辅助吸附标记推断抓放边界。
+    # 首尾全量恢复，保留下一阶段接手的完整末帧仿真状态。
+    injector = None
+    if (os.environ.get("WBOG_FAST_L3") == "1" and not cameras
+            and active_arm == "both" and phase_override is not None
+            and getattr(robot, "grasping_mode", None) == "physical"):
+        from wbog.runtime.sim.environment import FlatStateFastInjector
+
+        injector = FlatStateFastInjector(og, env.scene)
     for index, (action, frame_state) in enumerate(zip(actions, states)):
-        og.sim.load_state(torch.tensor(frame_state, dtype=torch.float32), serialized=True)
+        if (injector is None or index == 0 or index == count - 1
+                or not injector.inject(frame_state)):
+            og.sim.load_state(torch.tensor(frame_state, dtype=torch.float32), serialized=True)
         reading = runtime.read()
-        state = capture_robot_state(runtime, reading=reading)
+        state = capture_robot_state(runtime, reading=reading, include_relative_eef=False)
         decoded = command_eef_targets(action, runtime, state.base_pose_world)
         targets[index] = arm_targets(decoded)
         measured[index] = arm_targets({arm: reading["eef"][arm] for arm in ARMS})
@@ -431,6 +442,8 @@ def record_source_path_from_hdf5_states(
         "rotation_mean_rad": float(rotation.mean()),
         "rotation_max_rad": float(rotation.max()),
     }
+    if injector is not None:
+        decode_errors["fast_state"] = injector.stats()
     path = DecodedSourcePath(
         actions=np.asarray(actions, dtype=np.float64),
         targets=targets,

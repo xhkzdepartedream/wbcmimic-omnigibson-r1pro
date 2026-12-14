@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+from unittest import mock
 import tempfile
 import unittest
 from pathlib import Path
@@ -165,6 +167,40 @@ def _source_path(frames: int = 4) -> DecodedSourcePath:
         close_start=None,
         release_start=2,
     )
+
+
+class PhysicalSourceTests(unittest.TestCase):
+    """显式物理双臂解码的首尾、异常回落与吸附抓取隔离。"""
+
+    def test_fast_source_preserves_full_boundary_and_fallback(self):
+        """四帧内仅第二帧成功直写；模拟第三帧注入失败必须全量恢复。"""
+        robot = mock.Mock(grasping_mode="physical", _ag_obj_in_hand={})
+        obj = mock.Mock()
+        obj.name = "payload"
+        obj.get_position.return_value = np.zeros(3)
+        obj.get_orientation.return_value = np.array([0., 0., 0., 1.])
+        env = mock.Mock()
+        env.scene.objects, env.scene.robots = [obj], [robot]
+        runtime, og = mock.Mock(), mock.Mock()
+        eef = {arm: np.eye(4) for arm in trajectory_source.ARMS}
+        runtime.read.return_value = {"eef": eef}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(
+                os.environ, {"WBOG_FAST_L3": "1"}), mock.patch.dict(
+                sys.modules, {"omnigibson": og, "torch": mock.Mock()}), mock.patch(
+                "wbog.runtime.sim.environment.FlatStateFastInjector") as factory, mock.patch.multiple(
+                trajectory_source,
+                capture_robot_state=mock.Mock(return_value=mock.Mock(base_pose_world=np.eye(4))),
+                command_eef_targets=mock.Mock(return_value=eef),
+                finger_command_from_action=mock.Mock(return_value=0.0)):
+            factory.return_value.inject.side_effect = [True, False]
+            for mode, calls in (("physical", 3), ("assisted", 4)):
+                robot.grasping_mode = mode
+                og.sim.load_state.reset_mock()
+                trajectory_source.record_source_path_from_hdf5_states(
+                    env, runtime, _source_path().actions, range(4), obj.name, None, d,
+                    active_arm="both", phase_override=(1, 3))
+                self.assertEqual(og.sim.load_state.call_count, calls)
+            self.assertEqual(factory.return_value.inject.call_args_list, [mock.call(1), mock.call(2)])
 
 
 class PrefixCacheTests(unittest.TestCase):

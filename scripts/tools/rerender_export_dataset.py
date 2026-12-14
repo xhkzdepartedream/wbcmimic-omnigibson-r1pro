@@ -19,6 +19,7 @@ import json
 import os
 import sys
 import time
+import zipfile
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -263,9 +264,24 @@ def read_candidate(run_dir: Path) -> dict[str, Any]:
     """汇总一条候选的运行目录事实（帧数、抓取成功、通过标记与可见性结论）。"""
     record = read_json_if_present(run_dir / RECORD_FILENAME)
     visibility = read_json_if_present(run_dir / VISIBILITY_FILENAME)
-    with np.load(run_dir / STATES_FILENAME) as payload:
-        frames = int(np.asarray(payload["action"]).shape[0])
-        state_width = int(np.asarray(payload["state"]).shape[1])
+    # 筛选前只读 NPY 头，避免把整批轨迹（含未选中轨）全部解压一遍。
+    with zipfile.ZipFile(run_dir / STATES_FILENAME) as archive:
+        shapes = {}
+        for key in ("action", "state"):
+            with archive.open(f"{key}.npy") as stream:
+                version = np.lib.format.read_magic(stream)
+                if version == (1, 0):
+                    shape, _, dtype = np.lib.format.read_array_header_1_0(stream)
+                elif version == (2, 0):
+                    shape, _, dtype = np.lib.format.read_array_header_2_0(stream)
+                else:
+                    with np.load(run_dir / STATES_FILENAME) as payload:
+                        array = payload[key]
+                        shape, dtype = array.shape, array.dtype
+                if dtype.hasobject:
+                    raise ValueError(f"{key} 不允许含对象数组")
+                shapes[key] = shape
+    frames, state_width = int(shapes["action"][0]), int(shapes["state"][1])
     wbc = record.get("wbc") or {}
     grasp = wbc.get("grasp_triggered")
     passed = record.get("passed")
@@ -504,6 +520,7 @@ def run_rerender_session(
         tuple[Callable[[int, dict[str, np.ndarray]], None], Callable[[dict[str, Any]], dict[str, Any]]],
     ],
     after_session: Callable[[dict[str, Any]], None] | None = None,
+    video_only: bool = False,
 ) -> dict[str, Any]:
     """共享单会话重渲染引擎：被 VLA 导出与 Demo 视频导出共同复用。
 
@@ -544,13 +561,16 @@ def run_rerender_session(
         missing["__scene__"] = missing_scene
     flat_ground = needs_flat_ground_plane(scene)
     substitute = bool(missing) or flat_ground
+    # 仅外置视角的审阅视频无需额外创建三路机载 RGB；训练导出仍保留标定。
+    fast_video = video_only and os.environ.get("WBOG_FAST_L3") == "1"
+    follow_only = fast_video and not robot_views
     config = build_l3_environment_config(
         scene,
         keep_scene_robots=True,
         camera_specs=[follow_spec] if follow_spec is not None else [],
         substitute_missing_classes=substitute,
-        robot_obs_modalities=["rgb"],
-        robot_sensor_resolution=(int(width), int(height)))
+        robot_obs_modalities=None if follow_only else ["rgb"],
+        robot_sensor_resolution=None if follow_only else (int(width), int(height)))
     manifest["offline_render"] = enable_offline_render_defaults()
     session = create_omnigibson_session(config)
     try:
@@ -623,13 +643,16 @@ def run_rerender_session(
                         residual_black_frames = 0
                         fast_frames = 0
                         fast_fallbacks = 0
+                        previous = None
                         for position, index in enumerate(indices):
                             flat = states[index][:int(sizes[index])]
                             # 跨轨首帧（position==0）走一次全量 load_state，清除上轨 180° 瞬移与关节残影；
                             # 其余帧走直写快径（单轨仅多 0.08 s）。
-                            if position > 0 and injector.inject(flat):
+                            if position > 0 and injector.inject(flat, previous=previous):
                                 fast_frames += 1
+                                previous = flat if fast_video else None
                             else:
+                                previous = None
                                 if position > 0:
                                     fast_fallbacks += 1
                                 session.og.sim.load_state(

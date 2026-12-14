@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-14T03:47:31Z",
+  "updated_at": "2026-12-14T05:11:50Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "ff62e2737687568417936ec9d377366146372dacea7ff9c4ba1afc373ebe8cb2",
-      "size": 29560,
-      "normalized_sha256": "ff62e2737687568417936ec9d377366146372dacea7ff9c4ba1afc373ebe8cb2"
+      "sha256": "9d7f01d217876b9432954d1f4d419b751250bc2eb4b47919691bab862d33fe88",
+      "size": 29515,
+      "normalized_sha256": "9d7f01d217876b9432954d1f4d419b751250bc2eb4b47919691bab862d33fe88"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -179,15 +179,15 @@
     },
     "scripts/tools/render_demo_videos.py": {
       "role": "index",
-      "sha256": "cd2f655e0906e8e415a2c3c2c1ac9d79f0c433545b416b9dd814f364c88ae77e",
-      "size": 16419,
-      "normalized_sha256": "cd2f655e0906e8e415a2c3c2c1ac9d79f0c433545b416b9dd814f364c88ae77e"
+      "sha256": "fc360b7cf2ac24c535f7dac6e539cda95abc32f188a9ddc209c72fba6c18a3bc",
+      "size": 16444,
+      "normalized_sha256": "fc360b7cf2ac24c535f7dac6e539cda95abc32f188a9ddc209c72fba6c18a3bc"
     },
     "scripts/tools/rerender_export_dataset.py": {
       "role": "index",
-      "sha256": "4f96643a99d5b0340a326afdd32b13205b4bc7e877b00f5093e5ca96f475fe9d",
-      "size": 40087,
-      "normalized_sha256": "4f96643a99d5b0340a326afdd32b13205b4bc7e877b00f5093e5ca96f475fe9d"
+      "sha256": "121ab6cfb7ee48019f6dee37a7f37335d32fc8462b7a2aead287756192c1cb83",
+      "size": 41401,
+      "normalized_sha256": "121ab6cfb7ee48019f6dee37a7f37335d32fc8462b7a2aead287756192c1cb83"
     },
     "scripts/tools/summarize_run.py": {
       "role": "index",
@@ -503,9 +503,9 @@
     },
     "wbog/data/media/rgb_video_export.py": {
       "role": "index",
-      "sha256": "2ac0ea5b32b71bead1ea1551c0a8e919bf77df537ffe7f1eff8b1fcc54936a54",
-      "size": 19446,
-      "normalized_sha256": "2ac0ea5b32b71bead1ea1551c0a8e919bf77df537ffe7f1eff8b1fcc54936a54"
+      "sha256": "4bf66df1dd31c47900bb8ba9c99f1754e43d647ff694d98575676061c3800e9f",
+      "size": 19458,
+      "normalized_sha256": "4bf66df1dd31c47900bb8ba9c99f1754e43d647ff694d98575676061c3800e9f"
     },
     "wbog/data/processing/__init__.py": {
       "role": "index",
@@ -875,9 +875,9 @@
     },
     "wbog/runtime/robots/urdf_kinematics.py": {
       "role": "index",
-      "sha256": "ad60c81f8acdfdf1a2193f6fc967b7f4843848480524f93fe4a4ef796c311992",
-      "size": 12302,
-      "normalized_sha256": "ad60c81f8acdfdf1a2193f6fc967b7f4843848480524f93fe4a4ef796c311992"
+      "sha256": "2c4229e13540682d0c585620d0011a3911bccabb5a6f66976b22d7a11b30333f",
+      "size": 12533,
+      "normalized_sha256": "2c4229e13540682d0c585620d0011a3911bccabb5a6f66976b22d7a11b30333f"
     },
     "wbog/runtime/sim/__init__.py": {
       "role": "index",
@@ -905,9 +905,9 @@
     },
     "wbog/runtime/sim/environment.py": {
       "role": "index",
-      "sha256": "589bf12ea78b8cf53c079afa6a9b8d7348b8d45f53f5dcd15549f0c48b834fed",
-      "size": 61626,
-      "normalized_sha256": "589bf12ea78b8cf53c079afa6a9b8d7348b8d45f53f5dcd15549f0c48b834fed"
+      "sha256": "acb0e197214dea4e5cf77f6bcfba49607a64881bab2620dcd72d655b8433b487",
+      "size": 62797,
+      "normalized_sha256": "acb0e197214dea4e5cf77f6bcfba49607a64881bab2620dcd72d655b8433b487"
     },
     "wbog/runtime/sim/initial_state_updates.py": {
       "role": "index",
@@ -959,9 +959,9 @@
     },
     "wbog/runtime/sim/trajectory_source.py": {
       "role": "index",
-      "sha256": "1358831ab9523ecf2916a5c7b9194b6655962be43867f7e57798ce6151f4fa94",
-      "size": 21638,
-      "normalized_sha256": "1358831ab9523ecf2916a5c7b9194b6655962be43867f7e57798ce6151f4fa94"
+      "sha256": "75f681f7e14ef77c5c19a91bb4188ff311126e78ccecb6cc910a82539f199424",
+      "size": 22398,
+      "normalized_sha256": "75f681f7e14ef77c5c19a91bb4188ff311126e78ccecb6cc910a82539f199424"
     },
     "wbog/runtime/sim/trajectory_stepper.py": {
       "role": "index",
