@@ -240,6 +240,7 @@ def plan_demo_videos(args: argparse.Namespace) -> dict[str, Any]:
 def render_demo_videos(
     args: argparse.Namespace,
     plan: dict[str, Any],
+    *, existing_session: Any = None,
 ) -> dict[str, Any]:
     """在单次仿真会话中流式直出全部 MP4 并自动生成首/中/尾抽检拼图。"""
     from wbog.data.media.rgb_video_export import PipeVideoWriter, hstack_rgb_frames
@@ -350,12 +351,14 @@ def render_demo_videos(
         episode_consumer=_consumer,
         after_session=_after,
         video_only=True,
+        existing_session=existing_session,
     )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, existing_session: Any = None) -> int:
     """入口：``--dry-run`` 输出计划与耗时预估，否则直出 MP4 与抽检拼图。"""
-    engine.ensure_headless_env()
+    if existing_session is None:
+        engine.ensure_headless_env()
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.stride < 1:
@@ -368,10 +371,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return 0
     if not plan["selected"]:
+        if existing_session is not None:
+            raise RuntimeError("本次任务未生成可供回放的 sim_states.npz")
         print(json.dumps({"dry_run": False, "selected": [], "skipped": plan["skipped"]},
                          ensure_ascii=False, indent=2))
         return 0
-    manifest = render_demo_videos(args, plan)
+    manifest = render_demo_videos(args, plan, existing_session=existing_session)
     print(json.dumps({
         "out_dir": manifest["out_dir"],
         "episodes": len(manifest["episodes"]),
@@ -379,6 +384,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "preview": (manifest.get("preview") or {}).get("path", ""),
         "manifest": str(Path(manifest["out_dir"]) / engine.MANIFEST_FILENAME),
     }, ensure_ascii=False, indent=2))
+    if existing_session is not None and (
+            manifest["failed"] or any(row.get("mp4_error") for row in manifest["episodes"])):
+        return 1
     return 0 if manifest["episodes"] else 1
 
 

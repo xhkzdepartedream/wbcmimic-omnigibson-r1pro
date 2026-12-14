@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 import sys
@@ -521,13 +521,14 @@ def run_rerender_session(
     ],
     after_session: Callable[[dict[str, Any]], None] | None = None,
     video_only: bool = False,
+    existing_session: Any = None,
 ) -> dict[str, Any]:
     """共享单会话重渲染引擎：被 VLA 导出与 Demo 视频导出共同复用。
 
     流程:
-      1. 关窗口/关 viewer → 按 ``recording`` 建 L3 会话（含缺失类替身与平地兜底）；
+      1. 按 ``recording`` 建无头 L3 会话，或借用任务已建好的场景与随车相机；
       2. 校验渲染预算 → 绑定随车/机载相机 → 挂载距离防呆 → 停用未用相机；
-      3. 执行可选任务场景补齐钩子 → 建立 ``FlatStateFastInjector``（失败自动回退 ``load_state``）；
+      3. 仅新建场景执行可选补齐钩子 → 建立 ``FlatStateFastInjector``（失败自动回退 ``load_state``）；
       4. 逐轨抽帧、单遍渲染、黑帧自动重试，并实时流式交给 ``episode_consumer`` 落盘。
     """
     from wbog.data.storage.json_files import atomic_write_json
@@ -554,28 +555,35 @@ def run_rerender_session(
 
     follow_key, robot_views = split_follow_and_robot_views(views)
     follow_spec = resolve_follow_camera_spec(follow_key, width, height)
-    scene = read_l3_recording_scene(recording)
-    missing = dict(missing_object_classes(scene.scene))
-    missing_scene = missing_scene_class(scene.scene)
-    if missing_scene is not None:
-        missing["__scene__"] = missing_scene
-    flat_ground = needs_flat_ground_plane(scene)
-    substitute = bool(missing) or flat_ground
-    # 仅外置视角的审阅视频无需额外创建三路机载 RGB；训练导出仍保留标定。
-    fast_video = video_only and os.environ.get("WBOG_FAST_L3") == "1"
-    follow_only = fast_video and not robot_views
-    config = build_l3_environment_config(
-        scene,
-        keep_scene_robots=True,
-        camera_specs=[follow_spec] if follow_spec is not None else [],
-        substitute_missing_classes=substitute,
-        robot_obs_modalities=None if follow_only else ["rgb"],
-        robot_sensor_resolution=None if follow_only else (int(width), int(height)))
-    manifest["offline_render"] = enable_offline_render_defaults()
-    session = create_omnigibson_session(config)
+    reuse = existing_session is not None
+    fast_video = video_only and (reuse or os.environ.get("WBOG_FAST_L3") == "1")
+    if reuse:
+        if not video_only or robot_views or follow_spec is None:
+            raise ValueError("任务会话只支持随车视角的审阅视频")
+        session = existing_session
+        manifest["offline_render"] = {"reused_task_session": True}
+    else:
+        scene = read_l3_recording_scene(recording)
+        missing = dict(missing_object_classes(scene.scene))
+        missing_scene = missing_scene_class(scene.scene)
+        if missing_scene is not None:
+            missing["__scene__"] = missing_scene
+        flat_ground = needs_flat_ground_plane(scene)
+        substitute = bool(missing) or flat_ground
+        # 仅外置视角的审阅视频无需额外创建三路机载 RGB；训练导出仍保留标定。
+        follow_only = fast_video and not robot_views
+        config = build_l3_environment_config(
+            scene,
+            keep_scene_robots=True,
+            camera_specs=[follow_spec] if follow_spec is not None else [],
+            substitute_missing_classes=substitute,
+            robot_obs_modalities=None if follow_only else ["rgb"],
+            robot_sensor_resolution=None if follow_only else (int(width), int(height)))
+        manifest["offline_render"] = enable_offline_render_defaults()
+        session = create_omnigibson_session(config)
     try:
-        with safe_simulation_shutdown(session.og):
-            if flat_ground and substitute:
+        with nullcontext() if reuse else safe_simulation_shutdown(session.og):
+            if not reuse and flat_ground and substitute:
                 ensure_invisible_ground_plane(session.og)
             budget = validate_render_budget(
                 scene_object_count=len(session.env.scene.objects),
@@ -604,7 +612,7 @@ def run_rerender_session(
                 robot_sensors=robot_sensors,
                 external=ext_cameras)
             manifest["task"] = task_id
-            if task_id:
+            if task_id and not reuse:
                 from wbog.tasks.task_registry import task_rerender_preparer
 
                 preparer = task_rerender_preparer(task_id)
@@ -646,8 +654,7 @@ def run_rerender_session(
                         previous = None
                         for position, index in enumerate(indices):
                             flat = states[index][:int(sizes[index])]
-                            # 跨轨首帧（position==0）走一次全量 load_state，清除上轨 180° 瞬移与关节残影；
-                            # 其余帧走直写快径（单轨仅多 0.08 s）。
+                            # 首帧完整恢复，跨轨或回退后不使用上一帧的位姿缓存。
                             if position > 0 and injector.inject(flat, previous=previous):
                                 fast_frames += 1
                                 previous = flat if fast_video else None
@@ -659,8 +666,16 @@ def run_rerender_session(
                                     session.torch.tensor(flat.tolist(),
                                                          dtype=session.torch.float32),
                                     serialized=True)
+                                if fast_video:
+                                    session.og.sim.sync_physx_to_fabric()
                             if position == 0:
                                 flush_render_pipeline(session.og, passes=3)
+                                if fast_video:
+                                    # 跨轨瞬移后，相机可能先看到新背景、下一次读回才有物体。
+                                    # 丢弃过渡画面，只刷新渲染，不推进物理或消耗轨迹帧。
+                                    for view in episode_views:
+                                        _sensor_rgb(bindings[view][1])
+                                    flush_render_pipeline(session.og, passes=3)
                             else:
                                 session.og.sim.render()
                             frames, retried, residual_black = capture_views_with_black_retry(

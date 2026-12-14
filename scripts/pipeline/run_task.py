@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 import sys
+from functools import partial
+from pathlib import Path
 from typing import Sequence
 
 from wbog.tasks.task_registry import (
@@ -45,6 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="打印支持执行的已注册任务并退出")
     parser.add_argument("--task", default=None, help="任务标识；见 --list-tasks")
     parser.add_argument("--out", default=None, help="运行目录；缺省由任务自身决定")
+    parser.add_argument("--demo-out", help="L3：状态落盘后在原场景导出 base MP4；须指定新的 --out 和视频目录")
     parser.add_argument("--qp-config", default=None,
                         help="速度 QP 覆盖 YAML 路径（支持 preset/overrides/frozen）；缺省不传")
     parser.add_argument("--qp-preset", default=None,
@@ -128,7 +131,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     except UnknownTaskCliError as exc:
         print(f"run_task: {exc}", file=sys.stderr)
         return 2
-    return int(entry(build_task_arguments(args) + strip_passthrough_separator(extra)))
+    forwarded = strip_passthrough_separator(extra)
+    if args.demo_out is None:
+        return int(entry(build_task_arguments(args) + forwarded))
+
+    from scripts.tools import render_demo_videos as demo
+    from wbog.runtime.sim.environment import L3_REVIEW
+
+    if args.task not in registered_run_tasks(l3_only=True):
+        parser.error("--demo-out 需要使用 L3 单会话的任务")
+    if not args.out or not args.demo_out or Path(args.out).resolve() == Path(args.demo_out).resolve():
+        parser.error("请分别指定不同的 --out 和 --demo-out 目录")
+    if args.camera not in (None, "none") or args.save_all_frames:
+        parser.error("--demo-out 不能与执行相机或 --save-all-frames 同用")
+    if any(arg.split("=", 1)[0] in {"--out", "--camera", "--resume", "--save-all-frames"}
+           for arg in forwarded):
+        parser.error("--demo-out 不支持续跑或在 -- 后覆盖输出目录和相机参数")
+    for directory in (Path(args.out), Path(args.demo_out)):
+        if directory.exists() and (not directory.is_dir() or any(directory.iterdir())):
+            parser.error(f"同会话出片需要新目录或空目录：{directory}")
+    args.record_sim_states = True
+    spec = demo.engine.resolve_follow_camera_spec(
+        demo.DEFAULT_DEMO_VIEWS, *demo.parse_size(demo.DEFAULT_DEMO_SIZE))
+    render = partial(demo.main, [args.out, "--out", args.demo_out, "--task", args.task])
+    token = L3_REVIEW.set((spec, render))
+    try:
+        return int(entry(build_task_arguments(args) + forwarded))
+    finally:
+        L3_REVIEW.reset(token)
 
 
 if __name__ == "__main__":

@@ -353,10 +353,15 @@ def record_source_path_from_hdf5_states(
         from wbog.runtime.sim.environment import FlatStateFastInjector
 
         injector = FlatStateFastInjector(og, env.scene)
+    previous = None
     for index, (action, frame_state) in enumerate(zip(actions, states)):
         if (injector is None or index == 0 or index == count - 1
-                or not injector.inject(frame_state)):
+                or not injector.inject(frame_state, previous=previous)):
             og.sim.load_state(torch.tensor(frame_state, dtype=torch.float32), serialized=True)
+            previous = None
+        else:
+            # 此段只读真值，不推进物理，连续成功注入间可复用未移动的对象。
+            previous = frame_state
         reading = runtime.read()
         state = capture_robot_state(runtime, reading=reading, include_relative_eef=False)
         decoded = command_eef_targets(action, runtime, state.base_pose_world)

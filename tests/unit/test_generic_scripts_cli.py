@@ -14,7 +14,7 @@ import unittest
 from contextlib import redirect_stdout
 from dataclasses import asdict, replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -154,6 +154,27 @@ class GenericScriptsCliTests(unittest.TestCase):
             parsed2 = json.loads(buf2.getvalue())
             self.assertFalse(parsed2["passed"])
             self.assertFalse(parsed2["visibility"]["passed"])
+
+    def test_demo_out_binds_only_this_run_and_validates_before_launch(self):
+        """同会话出片自动采状态，拒绝不兼容任务、相机和旧目录，不污染下一次调用。"""
+        from wbog.runtime.sim.environment import L3_REVIEW
+
+        with tempfile.TemporaryDirectory() as root, patch.object(run_task, "task_run_entry") as get:
+            argv = ["--task", "r02_shelf_restock", "--out", root + "/run",
+                    "--demo-out", root + "/videos"]
+            get.return_value = Mock(return_value=0)
+            self.assertEqual(run_task.main(argv), 0)
+            self.assertIn("--record-sim-states", get.return_value.call_args.args[0])
+            self.assertIsNone(L3_REVIEW.get())
+            for bad in (argv + ["--camera", "base"], argv + ["--", "--resume"],
+                        ["--task", TASK_ID, *argv[2:]]):
+                with self.assertRaises(SystemExit):
+                    run_task.main(bad)
+            Path(root, "videos").mkdir()
+            Path(root, "videos", "old.mp4").touch()
+            with self.assertRaises(SystemExit):
+                run_task.main(argv)
+            get.return_value.assert_called_once()
 
     def test_run_task_qp_defaults_defer_to_task_layer(self):
         """通用入口的 QP 选项缺省全为 None，任务层用旧 PnP 等价默认值回落。

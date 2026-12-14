@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T14:32:01Z",
-  "updated_at": "2026-12-14T05:11:50Z",
+  "updated_at": "2026-12-14T08:11:37Z",
   "files": {
     "README.md": {
       "role": "index",
@@ -11,9 +11,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "9d7f01d217876b9432954d1f4d419b751250bc2eb4b47919691bab862d33fe88",
-      "size": 29515,
-      "normalized_sha256": "9d7f01d217876b9432954d1f4d419b751250bc2eb4b47919691bab862d33fe88"
+      "sha256": "09bab4d1ed82f6c307e8ccf85169398a88c9c56e2aec5a83f330d88290ccb3ed",
+      "size": 29630,
+      "normalized_sha256": "09bab4d1ed82f6c307e8ccf85169398a88c9c56e2aec5a83f330d88290ccb3ed"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -131,9 +131,9 @@
     },
     "scripts/pipeline/run_task.py": {
       "role": "index",
-      "sha256": "b04acccedbfca807c0a4b3e1d3811586fa6e4eb5d9aeb599763cb753fd0fe106",
-      "size": 7247,
-      "normalized_sha256": "b04acccedbfca807c0a4b3e1d3811586fa6e4eb5d9aeb599763cb753fd0fe106"
+      "sha256": "eff1d65b6fc809f86e413d928dd8eb33d46dce27b88f30ebac267f10d6e7985a",
+      "size": 8936,
+      "normalized_sha256": "eff1d65b6fc809f86e413d928dd8eb33d46dce27b88f30ebac267f10d6e7985a"
     },
     "scripts/pipeline/screen_room_candidates.py": {
       "role": "index",
@@ -179,15 +179,15 @@
     },
     "scripts/tools/render_demo_videos.py": {
       "role": "index",
-      "sha256": "fc360b7cf2ac24c535f7dac6e539cda95abc32f188a9ddc209c72fba6c18a3bc",
-      "size": 16444,
-      "normalized_sha256": "fc360b7cf2ac24c535f7dac6e539cda95abc32f188a9ddc209c72fba6c18a3bc"
+      "sha256": "cf2abd08e9f35e64719d2c5512450b59975f0ba485add0f19d6cc6340ce91cce",
+      "size": 16906,
+      "normalized_sha256": "cf2abd08e9f35e64719d2c5512450b59975f0ba485add0f19d6cc6340ce91cce"
     },
     "scripts/tools/rerender_export_dataset.py": {
       "role": "index",
-      "sha256": "121ab6cfb7ee48019f6dee37a7f37335d32fc8462b7a2aead287756192c1cb83",
-      "size": 41401,
-      "normalized_sha256": "121ab6cfb7ee48019f6dee37a7f37335d32fc8462b7a2aead287756192c1cb83"
+      "sha256": "49de900626994e2c9d5d705810ed89dc95153069d7abec48664a538394e9da36",
+      "size": 42403,
+      "normalized_sha256": "49de900626994e2c9d5d705810ed89dc95153069d7abec48664a538394e9da36"
     },
     "scripts/tools/summarize_run.py": {
       "role": "index",
@@ -905,9 +905,9 @@
     },
     "wbog/runtime/sim/environment.py": {
       "role": "index",
-      "sha256": "acb0e197214dea4e5cf77f6bcfba49607a64881bab2620dcd72d655b8433b487",
-      "size": 62797,
-      "normalized_sha256": "acb0e197214dea4e5cf77f6bcfba49607a64881bab2620dcd72d655b8433b487"
+      "sha256": "505612df3cfccf35bc25626606550456afac003b50be98c18041b7135c6c76eb",
+      "size": 63581,
+      "normalized_sha256": "505612df3cfccf35bc25626606550456afac003b50be98c18041b7135c6c76eb"
     },
     "wbog/runtime/sim/initial_state_updates.py": {
       "role": "index",
@@ -959,9 +959,9 @@
     },
     "wbog/runtime/sim/trajectory_source.py": {
       "role": "index",
-      "sha256": "75f681f7e14ef77c5c19a91bb4188ff311126e78ccecb6cc910a82539f199424",
-      "size": 22398,
-      "normalized_sha256": "75f681f7e14ef77c5c19a91bb4188ff311126e78ccecb6cc910a82539f199424"
+      "sha256": "f78440b683be6215c3f53a26b38ed9159f225f001c12757a900048437b5c8967",
+      "size": 22619,
+      "normalized_sha256": "f78440b683be6215c3f53a26b38ed9159f225f001c12757a900048437b5c8967"
     },
     "wbog/runtime/sim/trajectory_stepper.py": {
       "role": "index",
@@ -1295,9 +1295,9 @@
     },
     "wbog/tasks/task_registry.py": {
       "role": "index",
-      "sha256": "70ab52097283a62ce784fb4433fedcdd7b5118b2bdd58ab9414017671889d90c",
-      "size": 20735,
-      "normalized_sha256": "70ab52097283a62ce784fb4433fedcdd7b5118b2bdd58ab9414017671889d90c"
+      "sha256": "7f177403401bcad0e052f1758d36d4b5f277284fe28e040fe10d33f7a61ae289",
+      "size": 21089,
+      "normalized_sha256": "7f177403401bcad0e052f1758d36d4b5f277284fe28e040fe10d33f7a61ae289"
     },
     "wbog/util.py": {
       "role": "index",

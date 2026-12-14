@@ -370,6 +370,37 @@ class L3TaskSessionAssemblyTest(unittest.TestCase):
                         render.assert_called_once_with(False)
                         self.assertFalse(macros.gm.RENDER_VIEWER_CAMERA)
 
+    def test_review_runs_between_physics_and_shutdown(self):
+        """任务成功才调用出片，关停只由原会话负责，出片失败传回调用方。"""
+        from wbog.runtime.sim.environment import L3_REVIEW, open_l3_task_session
+
+        macros = types.SimpleNamespace(gm=types.SimpleNamespace(RENDER_VIEWER_CAMERA=True))
+        events = {}
+        finish = mock.Mock(side_effect=lambda simulation: int(events.get("shutdown", False)))
+        token = L3_REVIEW.set(({"name": "base"}, finish))
+        self.addCleanup(L3_REVIEW.reset, token)
+
+        def body(events):
+            with open_l3_task_session("rec.h5") as session:
+                self.assertFalse(events["config_kwargs"]["camera_specs"][0]["include_in_obs"])
+                finish.assert_not_called()
+            finish.assert_called_once_with(session.simulation)
+            self.assertTrue(events["shutdown"])
+            finish.reset_mock()
+            with self.assertRaisesRegex(ValueError, "physics"):
+                with open_l3_task_session("rec.h5"):
+                    raise ValueError("physics")
+            finish.assert_not_called()
+            finish.side_effect = None
+            finish.return_value = 1
+            with self.assertRaisesRegex(RuntimeError, "export_manifest"):
+                with open_l3_task_session("rec.h5"):
+                    pass
+
+        with mock.patch.dict(os.environ, {}), mock.patch.dict(
+                sys.modules, {"omnigibson.macros": macros}):
+            self._dispatch(body, events)
+
     def test_shuts_down_and_propagates_when_body_raises(self):
         """块内抛异常：异常原样上抛，同时仍经过安全关停。"""
         from wbog.runtime.sim.environment import open_l3_task_session

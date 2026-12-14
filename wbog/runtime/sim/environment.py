@@ -20,8 +20,9 @@ import json
 import os
 import sys
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Iterable, Iterator, Mapping, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 import h5py
 
@@ -376,7 +377,7 @@ class FlatStateFastInjector:
         """把一帧扁平状态写进场景，返回是否成功（False 时调用方须回落全量加载）。
 
         输入: flat: 一维 numpy/序列，长度为当帧 ``state_size``。
-        仅连续纯渲染可传 previous（上一次成功直写的原始帧）；物理步进或全量恢复后不可传。
+        仅连续回放或解码可传 previous（上一次成功直写的原始帧）；物理步进或全量恢复后不可传。
         输出: True 表示已写入位姿/关节并推过 Fabric；False 表示未写入。
         失败行为: 布局不符或写入异常时累加 ``fallbacks`` 并写 ``reason``，不抛异常。
         """
@@ -1004,6 +1005,12 @@ class L3TaskSession:
         return self.simulation.torch
 
 
+# 由入口在本次任务范围内绑定，避免运行时反向依赖脚本或持有跨批次会话。
+L3_REVIEW: ContextVar[tuple[dict[str, Any], Callable[[SimulationSession], int]] | None] = (
+    ContextVar("l3_review", default=None)
+)
+
+
 @contextmanager
 def open_l3_task_session(
     recording: str,
@@ -1022,13 +1029,18 @@ def open_l3_task_session(
         上下文退出时才关停，所以调用方可以在 ``with`` 块里反复 ``sim.load_state``。
     输入:
       · recording: L3 录制 HDF5 路径；demo: 读取的演示组名。
-      · camera_specs: 随会话建的外部相机规格序列（空序列即「完全关相机」）。
+      · camera_specs: 执行时的外部相机；L3_REVIEW 只允许在此为空时预挂独立审阅相机。
       · substitute_missing_classes: 缺失类是否换替身；``None`` 表示有缺失就换（历史口径）。
     输出: 产出 ``L3TaskSession`` 的上下文管理器。
     失败行为: 录制不可读、替身无法替换或环境创建失败时异常原样抛出，且仍走安全关停。
     """
-    # 仅显式请求的无相机批处理走快径；有外置相机时保留原会话。
-    fast = not camera_specs and os.environ.get("WBOG_FAST_L3") == "1"
+    review = L3_REVIEW.get()
+    if review and camera_specs:
+        raise ValueError("同会话出片不能同时启用执行相机")
+    fast = not camera_specs and (review is not None or os.environ.get("WBOG_FAST_L3") == "1")
+    if review:
+        # 只供末尾回放使用，不让 env.step 每步为该相机取观测。
+        camera_specs = [dict(review[0], include_in_obs=False)]
     if fast:
         os.environ.setdefault("OMNIGIBSON_HEADLESS", "1")
     import omnigibson as og
@@ -1076,6 +1088,9 @@ def open_l3_task_session(
                 missing_classes=missing,
                 config=config,
             )
+        # 物理作用域正常退出后才回放；由本层统一关停，不能在回调里退出 Kit。
+        if review and review[1](simulation) != 0:
+            raise RuntimeError("审阅视频未完整导出，请查看 export_manifest.json")
 
 
 @dataclass(frozen=True)

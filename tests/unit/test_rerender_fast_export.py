@@ -13,6 +13,8 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import patch, Mock
 from pathlib import Path
 
 import numpy as np
@@ -120,6 +122,43 @@ class DemoDryRunAndAutoDiscoveryTest(unittest.TestCase):
             ])
         plan2 = json.loads(buf2.getvalue())
         self.assertEqual([item["tag"] for item in plan2["selected"]], ["rand_00", "rand_02"])
+
+    def test_live_review_uses_existing_scene_without_rebuilding_or_shutting_down(self):
+        """交接现存场景时不重复建环境、装搁架或关机，编码错误须令任务失败。"""
+        from wbog.runtime.sim import environment
+
+        cam = Mock()
+        stale = np.full((480, 640, 3), 64, np.uint8)
+        current = np.full_like(stale, 128)
+        cam.get_obs.side_effect = [({"rgb": stale}, {})] + [({"rgb": current}, {})] * 21
+        cam.get_position_orientation.return_value = (np.array([0., 0., 2.]), None)
+        robot = SimpleNamespace(sensors={}, get_position_orientation=lambda: (np.zeros(3), None))
+        env = SimpleNamespace(scene=SimpleNamespace(objects=[]),
+                              _external_sensors=[{"r1pro_base_follow": cam}])
+        session = SimpleNamespace(env=env, robot=robot, og=Mock(), torch=Mock())
+        argv = [str(self.run_root), "--out", str(self.out_dir), "--episodes", "rand_00"]
+        with patch.object(environment, "create_omnigibson_session") as create, \
+                patch.object(environment, "safe_simulation_shutdown") as shutdown, \
+                patch.object(environment, "FlatStateFastInjector") as inject, \
+                patch("wbog.tasks.task_registry.task_rerender_preparer") as prepare, \
+                patch("wbog.data.media.rgb_video_export.PipeVideoWriter") as writer:
+            inject.return_value.stats.return_value = {}
+            writer.return_value.output = "movie.mp4"
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(demo.main(argv, session), 0)
+                self.assertEqual(writer.return_value.write.call_count, 10)
+                self.assertEqual(cam.get_obs.call_count, 11)
+                np.testing.assert_array_equal(writer.return_value.write.call_args_list[0].args[0], current)
+                self.assertEqual(session.og.sim.load_state.call_count, 1)
+                calls = [call[0] for call in session.og.sim.method_calls]
+                start = calls.index("load_state")
+                self.assertEqual(calls[start:start + 5], [
+                    "load_state", "sync_physx_to_fabric", "render", "render", "render"])
+                writer.return_value.close.side_effect = RuntimeError("encoder")
+                self.assertEqual(demo.main(argv, session), 1)
+            create.assert_not_called()
+            prepare.assert_not_called()
+            shutdown.assert_not_called()
 
     def test_missing_recording_or_unknown_episode_fails_fast(self) -> None:
         """缺摘要且未传 ``--recording``，或点名不存在轨迹，均在离线阶段以退出码 2 拒绝。"""

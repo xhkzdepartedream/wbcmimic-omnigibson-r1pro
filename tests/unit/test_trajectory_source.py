@@ -200,7 +200,8 @@ class PhysicalSourceTests(unittest.TestCase):
                     env, runtime, _source_path().actions, range(4), obj.name, None, d,
                     active_arm="both", phase_override=(1, 3))
                 self.assertEqual(og.sim.load_state.call_count, calls)
-            self.assertEqual(factory.return_value.inject.call_args_list, [mock.call(1), mock.call(2)])
+            self.assertEqual(factory.return_value.inject.call_args_list, [
+                mock.call(1, previous=None), mock.call(2, previous=1)])
 
 
 class PrefixCacheTests(unittest.TestCase):

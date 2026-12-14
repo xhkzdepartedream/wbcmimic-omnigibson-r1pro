@@ -160,6 +160,7 @@ _TASK_RUN_ENTRIES: dict[str, TaskRunEntry] = {}
 _TASK_ASSESS_ENTRIES: dict[str, TaskAssessEntry] = {}
 _TASK_RERENDER_PREPARERS: dict[str, RerenderScenePreparer] = {}
 _TASK_RECORDING_HINTS: dict[str, str] = {}
+_L3_SESSION_TASKS: set[str] = set()
 
 
 def strip_passthrough_separator(extra: Sequence[str]) -> list[str]:
@@ -186,6 +187,7 @@ def register_task_cli(
     assess: TaskAssessEntry | None = None,
     prepare_rerender_scene: RerenderScenePreparer | None = None,
     recording_hint: str = "",
+    l3_session: bool = False,
 ) -> None:
     """登记一个任务的命令行执行与离线评估适配器。
 
@@ -195,6 +197,7 @@ def register_task_cli(
       · assess: 评估适配器，签名为 ``assess(run_dir, argv) -> AssessmentOutcome``。
       · prepare_rerender_scene: 可选重渲染场景准备钩子，签名为 ``prepare(session, run_root) -> None``；
         仅重渲染给出 ``--task`` 且该任务登记了钩子时调用，默认 None。
+      · l3_session: 执行器是否在单个 open_l3_task_session 内写完全部状态与汇总。
       · recording_hint: 可选录制路径识别片段，用于离线重渲染从历史目录的 ``recording`` 反推 ``task_id``。
     失败行为:
       · task_id 为空、三个适配器都未给、适配器不可调用或重复登记同一任务时抛 ``ValueError``。
@@ -216,6 +219,8 @@ def register_task_cli(
         raise ValueError(f"任务重渲染准备钩子已登记: {task_id}")
     if run is not None:
         _TASK_RUN_ENTRIES[task_id] = run
+        if l3_session:
+            _L3_SESSION_TASKS.add(task_id)
     if assess is not None:
         _TASK_ASSESS_ENTRIES[task_id] = assess
     if prepare_rerender_scene is not None:
@@ -225,13 +230,13 @@ def register_task_cli(
         _TASK_RECORDING_HINTS[task_id] = hint
 
 
-def registered_run_tasks() -> tuple[str, ...]:
+def registered_run_tasks(*, l3_only: bool = False) -> tuple[str, ...]:
     """列出已登记执行入口的任务标识。
 
     输出: 返回按名称排序的任务标识元组。
     失败行为: 本函数不做 I/O，正常路径不抛异常。
     """
-    return tuple(sorted(_TASK_RUN_ENTRIES))
+    return tuple(sorted(_L3_SESSION_TASKS if l3_only else _TASK_RUN_ENTRIES))
 
 
 def registered_assess_tasks() -> tuple[str, ...]:
@@ -378,6 +383,7 @@ def _r05_dishwasher_prepare_rerender_scene(session: Any, run_root: str) -> None:
 register_task_cli(
     "r05_dishwasher",
     run=_r05_dishwasher_run_entry,
+    l3_session=True,
     assess=_r05_dishwasher_assess_entry,
     prepare_rerender_scene=_r05_dishwasher_prepare_rerender_scene,
     recording_hint="r05-dishwasher",
@@ -409,6 +415,7 @@ def _r06_tray_assess_entry(run_dir: str, argv: Sequence[str]) -> AssessmentOutco
 register_task_cli(
     "r06_tray",
     run=_r06_tray_run_entry,
+    l3_session=True,
     assess=_r06_tray_assess_entry,
     recording_hint="r06-tray",
 )
@@ -444,6 +451,7 @@ def _r02_shelf_restock_assess_entry(run_dir: str, argv: Sequence[str]) -> Assess
 register_task_cli(
     "r02_shelf_restock",
     run=_r02_shelf_restock_run_entry,
+    l3_session=True,
     assess=_r02_shelf_restock_assess_entry,
     recording_hint="r02-shelf-restock",
 )
